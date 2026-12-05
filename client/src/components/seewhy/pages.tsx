@@ -120,67 +120,142 @@ const INIT_GUESTS = [
   { id:6, name:'SixSuit_J',    role:'GUEST', muted:true,  cam:true,  speaking:false, bitrate:380, latency:145 },
 ];
 
+type LayoutMode = 'grid'|'spotlight'|'cinema'|'pip';
+type SceneMode = 'solo'|'interview'|'panel'|'cinema';
+
+function SignalBars({ bitrate }: { bitrate: number }) {
+  const bars = bitrate > 700 ? 4 : bitrate > 450 ? 3 : bitrate > 200 ? 2 : bitrate > 0 ? 1 : 0;
+  const color = bars >= 3 ? C.emerald : bars >= 2 ? C.amber : C.crimson;
+  return (
+    <div style={{ display:'flex', alignItems:'flex-end', gap:1.5, height:12 }}>
+      {[1,2,3,4].map(b => (
+        <div key={b} style={{ width:3, height:3+(b*2), borderRadius:1, background:b<=bars?color:`${C.ghost}44` }} />
+      ))}
+    </div>
+  );
+}
+
+function fmt(s: number) { const m=Math.floor(s/60); return `${String(m).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`; }
+
 export function PanelPage({ isLive }: { isLive:boolean }) {
   const [guests, setGuests] = useState(INIT_GUESTS);
-  const [layout, setLayout] = useState<'grid'|'spotlight'>('grid');
+  const [layout, setLayout] = useState<LayoutMode>('grid');
+  const [scene, setScene] = useState<SceneMode>('panel');
   const [spotlight, setSpotlight] = useState(1);
   const [guestName, setGuestName] = useState('');
+  const [onAirSecs, setOnAirSecs] = useState(0);
+  const [greenRoom, setGreenRoom] = useState([{ id:99, name:'NewGuest_X', waiting:true }]);
+  const [bitrateSim, setBitrateSim] = useState(5200);
   const viewers = useViewers();
 
   useEffect(() => {
     const iv = setInterval(() => {
       setGuests(gs => gs.map(g => ({ ...g, speaking:g.cam&&!g.muted&&Math.random()>0.75, bitrate:g.cam?Math.floor(350+Math.random()*550):0, latency:g.cam?Math.floor(30+Math.random()*140):0 })));
+      setBitrateSim(b => Math.max(3800, Math.min(6500, b + Math.floor(Math.random()*400-200))));
     }, 2500);
     return () => clearInterval(iv);
   }, []);
 
+  useEffect(() => {
+    if (!isLive) return;
+    const iv = setInterval(() => setOnAirSecs(s => s + 1), 1000);
+    return () => clearInterval(iv);
+  }, [isLive]);
+
   const toggle = (id: number, field: 'muted'|'cam') => setGuests(gs => gs.map(g => g.id===id?{...g,[field]:!g[field]}:g));
   const kick = (id: number) => setGuests(gs => gs.filter(g => g.id!==id));
   const addGuest = () => { if (!guestName.trim()||guests.length>=20) return; setGuests(gs => [...gs,{id:Date.now(),name:guestName,role:'GUEST',muted:false,cam:true,speaking:false,bitrate:450,latency:80}]); setGuestName(''); };
+  const promoteFromGreen = (id: number) => { const gr = greenRoom.find(g=>g.id===id); if (!gr) return; setGuests(gs => [...gs,{id:gr.id,name:gr.name,role:'GUEST',muted:false,cam:true,speaking:false,bitrate:480,latency:70}]); setGreenRoom(r=>r.filter(g=>g.id!==id)); };
+
+  const stageGuests = scene==='solo'?guests.slice(0,1):scene==='interview'?guests.slice(0,2):guests;
+  const cols = layout==='cinema'?'1fr':layout==='pip'?'1fr':'repeat(auto-fill,minmax(220px,1fr))';
 
   return (
     <div style={{ display:'grid', gridTemplateColumns:'1fr 300px', gap:16, animation:'fadeUp .35s ease' }}>
       <div>
-        <div style={{ display:'flex', alignItems:'center', gap:12, marginBottom:14 }}>
-          <div>
-            <div style={{ fontFamily:"'Bebas Neue'", fontSize:24, letterSpacing:'.08em', color:C.gold }}>📡 LIVE PANEL STAGE</div>
-            <div style={{ fontSize:10, color:C.ghost, fontFamily:"'IBM Plex Mono'" }}>MediaSoup SFU · {guests.length}/20 guests · WebRTC</div>
-          </div>
-          <div style={{ marginLeft:'auto', display:'flex', gap:8, alignItems:'center' }}>
-            <span style={{ fontSize:12, color:C.ghost }}>👁 <b style={{ color:C.snow }}>{viewers.toLocaleString()}</b></span>
-            {(['grid','spotlight'] as const).map(l => <Btn key={l} size="sm" variant={layout===l?'gold':'ghost'} onClick={() => setLayout(l)}>{l.toUpperCase()}</Btn>)}
-            {isLive && <Badge color={C.crimson}><LiveDot size={6}/>ON AIR</Badge>}
+        {/* Stats bar */}
+        <div style={{ display:'flex', gap:16, marginBottom:14, padding:'10px 14px', background:C.bg2, borderRadius:10, border:`1px solid ${C.border}` }}>
+          {[['STAGE BITRATE', `${(bitrateSim/1000).toFixed(1)} Mbps`, C.sky],['AVG PACKET LOSS','0.6%',C.emerald],['ACTIVE SOURCES',String(guests.filter(g=>g.cam).length),C.gold],['ON-AIR TIME', isLive?fmt(onAirSecs):'--:--', isLive?C.crimson:C.dim]].map(([lbl,val,col])=>(
+            <div key={lbl} style={{ flex:1, minWidth:0 }}>
+              <div style={{ fontSize:8, color:C.dim, fontFamily:"'IBM Plex Mono'", letterSpacing:'.1em', textTransform:'uppercase', marginBottom:2 }}>{lbl}</div>
+              <div style={{ fontFamily:"'Orbitron'", fontSize:14, fontWeight:700, color:col as string }}>{val}</div>
+            </div>
+          ))}
+          {isLive && <div style={{ display:'flex', alignItems:'center', gap:6, padding:'4px 10px', background:`${C.crimson}22`, border:`1px solid ${C.crimson}44`, borderRadius:7 }}><LiveDot size={8}/><span style={{ fontSize:11, fontWeight:700, color:C.crimson }}>ON AIR</span></div>}
+          <div style={{ display:'flex', alignItems:'center', gap:5, padding:'4px 10px', background:`${C.violet}18`, border:`1px solid ${C.violet}33`, borderRadius:7 }}>
+            <LiveDot color={C.violet} size={6}/><span style={{ fontSize:9, color:C.violet, fontWeight:700 }}>CO-STREAM</span><span style={{ fontSize:10, color:C.snow }}>👥 {viewers.toLocaleString()}</span>
           </div>
         </div>
-        <div style={{ display:'grid', gridTemplateColumns:layout==='grid'?'repeat(4,1fr)':layout==='spotlight'?'1fr':'repeat(4,1fr)', gap:8 }}>
-          {(layout==='spotlight' ? guests.slice(0,1) : guests).map(g => {
+
+        {/* Layout + Scene tabs */}
+        <div style={{ display:'flex', gap:6, marginBottom:14, flexWrap:'wrap' }}>
+          <div style={{ display:'flex', gap:4, padding:'4px', background:C.bg2, borderRadius:8, border:`1px solid ${C.border}` }}>
+            {(['grid','spotlight','cinema','pip'] as const).map(l => (
+              <button key={l} onClick={() => setLayout(l)} style={{ background:layout===l?C.goldSoft:'transparent', border:`1px solid ${layout===l?C.goldDim:'transparent'}`, color:layout===l?C.gold:C.ghost, borderRadius:5, padding:'3px 10px', fontSize:9, fontFamily:"'IBM Plex Mono'", fontWeight:700, cursor:'pointer', textTransform:'uppercase', letterSpacing:'.06em' }}>{l}</button>
+            ))}
+          </div>
+          <div style={{ display:'flex', gap:4, padding:'4px', background:C.bg2, borderRadius:8, border:`1px solid ${C.border}` }}>
+            {(['solo','interview','panel','cinema'] as const).map(s => (
+              <button key={s} onClick={() => setScene(s)} style={{ background:scene===s?`${C.violet}22`:'transparent', border:`1px solid ${scene===s?C.violet:'transparent'}`, color:scene===s?C.violet:C.ghost, borderRadius:5, padding:'3px 10px', fontSize:9, fontFamily:"'IBM Plex Mono'", fontWeight:700, cursor:'pointer', textTransform:'uppercase', letterSpacing:'.06em' }}>{s}</button>
+            ))}
+          </div>
+        </div>
+
+        {/* Stage grid */}
+        <div style={{ position:'relative', display:'grid', gridTemplateColumns:cols, gap:layout==='cinema'?0:8 }}>
+          {stageGuests.map((g, idx) => {
             const col = GUEST_COLORS_P[g.id % GUEST_COLORS_P.length];
+            const isBig = layout==='pip' && idx===0;
             return (
-              <div key={g.id} className="sw-guest-tile" onClick={() => setSpotlight(g.id)} style={{ position:'relative', background:g.cam?`${col}12`:C.bg2, border:`2px solid ${g.speaking?C.emerald:spotlight===g.id?C.gold:C.border}`, borderRadius:10, overflow:'hidden', aspectRatio:'16/9', animation:g.speaking?'speak 1.5s ease infinite':undefined, cursor:'pointer' }}>
+              <div key={g.id} className="sw-guest-tile" onClick={() => setSpotlight(g.id)} style={{ position:'relative', background:g.cam?`${col}12`:C.bg2, border:`2px solid ${g.speaking?C.emerald:spotlight===g.id?C.gold:C.border}`, borderRadius:layout==='cinema'?0:10, overflow:'hidden', aspectRatio:'16/9', animation:g.speaking?'speak 1.5s ease infinite':undefined, cursor:'pointer', zIndex:isBig?2:1, gridColumn:isBig?'1/-1':undefined }}>
                 <div style={{ width:'100%', height:'100%', display:'flex', alignItems:'center', justifyContent:'center' }}>
-                  {g.cam ? <div style={{ width:44, height:44, borderRadius:'50%', background:col, display:'flex', alignItems:'center', justifyContent:'center', fontSize:18, fontWeight:700, color:C.bg0 }}>{g.name[0]}</div>
+                  {g.cam ? <div style={{ width:isBig?80:44, height:isBig?80:44, borderRadius:'50%', background:col, display:'flex', alignItems:'center', justifyContent:'center', fontSize:isBig?28:18, fontWeight:700, color:C.bg0 }}>{g.name[0]}</div>
                     : <div style={{ textAlign:'center' }}><div style={{ fontSize:20, opacity:0.3 }}>📷</div></div>}
                 </div>
-                <div style={{ position:'absolute', bottom:0, left:0, right:0, background:'linear-gradient(transparent,rgba(0,0,0,.8))', padding:'12px 9px 7px' }}>
-                  <div style={{ display:'flex', alignItems:'center', gap:4 }}>
+                <div style={{ position:'absolute', bottom:0, left:0, right:0, background:'linear-gradient(transparent,rgba(0,0,0,.85))', padding:'14px 10px 8px' }}>
+                  <div style={{ display:'flex', alignItems:'center', gap:5 }}>
                     <span style={{ fontSize:11, fontWeight:700, color:col, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', flex:1 }}>{g.name}</span>
                     <Badge color={g.role==='HOST'?C.gold:C.ghost} style={{ fontSize:7, padding:'1px 5px' }}>{g.role}</Badge>
+                    <SignalBars bitrate={g.bitrate} />
                   </div>
                   {g.cam && <div style={{ fontFamily:"'IBM Plex Mono'", fontSize:8, color:C.dim }}>{g.bitrate}kb/s · {g.latency}ms</div>}
                 </div>
                 <div className="sw-guest-actions" style={{ position:'absolute', inset:0, background:'rgba(0,0,0,.65)', display:'flex', alignItems:'center', justifyContent:'center', gap:5, opacity:0, transition:'opacity .18s' }}>
-                  <button onClick={e => { e.stopPropagation(); toggle(g.id,'muted'); }} style={{ background:g.muted?`${C.crimson}33`:C.bg3, border:`1px solid ${g.muted?C.crimson:C.border}`, color:g.muted?C.crimson:C.ghost, borderRadius:6, padding:'4px 9px', cursor:'pointer', fontSize:12 }}>{g.muted?'🔇':'🎙'}</button>
-                  <button onClick={e => { e.stopPropagation(); kick(g.id); }} style={{ background:`${C.crimson}22`, border:`1px solid ${C.crimson}44`, color:C.crimson, borderRadius:6, padding:'4px 9px', cursor:'pointer', fontSize:12 }}>✕</button>
+                  <button onClick={e => { e.stopPropagation(); toggle(g.id,'muted'); }} style={{ background:g.muted?`${C.crimson}33`:C.bg3, border:`1px solid ${g.muted?C.crimson:C.border}`, color:g.muted?C.crimson:C.ghost, borderRadius:6, padding:'4px 9px', cursor:'pointer', fontSize:12, minHeight:44 }}>{g.muted?'🔇':'🎙'}</button>
+                  <button onClick={e => { e.stopPropagation(); kick(g.id); }} style={{ background:`${C.crimson}22`, border:`1px solid ${C.crimson}44`, color:C.crimson, borderRadius:6, padding:'4px 9px', cursor:'pointer', fontSize:12, minHeight:44 }}>✕</button>
                 </div>
               </div>
             );
           })}
-          {layout==='spotlight' && guests.slice(1).map(g => {
+          {/* PiP floating tiles */}
+          {layout==='pip' && stageGuests.slice(1).map((g, i) => {
             const col = GUEST_COLORS_P[g.id % GUEST_COLORS_P.length];
-            return <div key={g.id} onClick={() => setSpotlight(g.id)} style={{ background:`${col}12`, border:`1px solid ${col}33`, borderRadius:8, aspectRatio:'4/3', display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer' }}><div style={{ fontSize:10, fontWeight:700, color:col }}>{g.name[0]}</div></div>;
+            return (
+              <div key={`pip-${g.id}`} style={{ position:'absolute', bottom:12, right:12+(i*90), width:80, height:50, background:`${col}22`, border:`2px solid ${g.speaking?C.emerald:col}66`, borderRadius:7, display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer', zIndex:10 }} onClick={() => setSpotlight(g.id)}>
+                <div style={{ fontSize:16, fontWeight:700, color:col }}>{g.name[0]}</div>
+              </div>
+            );
           })}
-          {Array(Math.max(0,4-guests.length)).fill(null).map((_,i) => <div key={`e${i}`} style={{ aspectRatio:'16/9', background:C.bg2, border:`1px dashed ${C.border}`, borderRadius:10, display:'flex', alignItems:'center', justifyContent:'center', color:C.muted, fontSize:24 }}>+</div>)}
+          {Array(Math.max(0,4-stageGuests.length)).fill(null).map((_,i) => <div key={`e${i}`} style={{ aspectRatio:'16/9', background:C.bg2, border:`1px dashed ${C.border}`, borderRadius:10, display:'flex', alignItems:'center', justifyContent:'center', color:C.muted, fontSize:24 }}>+</div>)}
         </div>
+
+        {/* Green room */}
+        {greenRoom.length > 0 && (
+          <Card style={{ marginTop:14, padding:12 }}>
+            <div style={{ display:'flex', alignItems:'center', gap:8, marginBottom:8 }}>
+              <Lbl>GREEN ROOM</Lbl>
+              <Badge color={C.emerald}>{greenRoom.length} waiting</Badge>
+            </div>
+            {greenRoom.map(g => (
+              <div key={g.id} style={{ display:'flex', alignItems:'center', gap:8, padding:'7px 0', borderBottom:`1px solid ${C.border}` }}>
+                <div style={{ width:28, height:28, borderRadius:'50%', background:C.emerald, display:'flex', alignItems:'center', justifyContent:'center', fontSize:11, fontWeight:700, color:C.bg0 }}>{g.name[0]}</div>
+                <span style={{ flex:1, fontSize:12, color:C.snow }}>{g.name}</span>
+                <Btn size="sm" variant="emerald" onClick={() => promoteFromGreen(g.id)}>Bring On Stage</Btn>
+              </div>
+            ))}
+          </Card>
+        )}
+
         <Card style={{ marginTop:14, padding:13 }}>
           <Lbl>GUEST INVITE</Lbl>
           <div style={{ background:C.bg3, borderRadius:8, padding:'8px 12px', fontFamily:"'IBM Plex Mono'", fontSize:11, color:C.gold }}>https://seewhy.live/join/sw-live-001</div>
@@ -196,10 +271,11 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
           <Divider style={{ marginBottom:10 }} />
           {guests.map(g => (
             <div key={g.id} style={{ display:'flex', alignItems:'center', gap:7, padding:'6px 0', borderBottom:`1px solid ${C.border}` }}>
-              <div style={{ width:22, height:22, borderRadius:'50%', background:GUEST_COLORS_P[g.id%GUEST_COLORS_P.length], display:'flex', alignItems:'center', justifyContent:'center', fontSize:10, fontWeight:700, color:C.bg0, flexShrink:0 }}>{g.name[0]}</div>
+              <div style={{ width:28, height:28, borderRadius:'50%', background:GUEST_COLORS_P[g.id%GUEST_COLORS_P.length], display:'flex', alignItems:'center', justifyContent:'center', fontSize:10, fontWeight:700, color:C.bg0, flexShrink:0 }}>{g.name[0]}</div>
               <div style={{ flex:1, minWidth:0 }}><div style={{ fontSize:11, fontWeight:600, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{g.name}</div><div style={{ fontSize:9, color:C.dim }}>{g.role} · {g.latency}ms</div></div>
-              <button onClick={() => toggle(g.id,'muted')} style={{ background:'none', border:'none', cursor:'pointer', fontSize:13, opacity:g.muted?1:0.4 }}>🔇</button>
-              <button onClick={() => kick(g.id)} style={{ background:'none', border:'none', cursor:'pointer', fontSize:11, color:C.crimson, opacity:0.6 }}>✕</button>
+              <SignalBars bitrate={g.bitrate} />
+              <button onClick={() => toggle(g.id,'muted')} style={{ background:'none', border:'none', cursor:'pointer', fontSize:13, opacity:g.muted?1:0.4, minHeight:44, minWidth:44 }}>🔇</button>
+              <button onClick={() => kick(g.id)} style={{ background:'none', border:'none', cursor:'pointer', fontSize:11, color:C.crimson, opacity:0.6, minHeight:44, minWidth:44 }}>✕</button>
             </div>
           ))}
           <div style={{ marginTop:8, fontSize:10, color:C.dim, textAlign:'center' }}>{guests.length}/20 · {20-guests.length} slots open</div>

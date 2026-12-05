@@ -3,6 +3,7 @@ import { C, GLOBAL_CSS } from './seewhy/design';
 import { AppCtx } from './seewhy/context';
 import { setViewers, emitChat } from './seewhy/state';
 import { TopNav, WatchPartyPage, PanelPage, PKBattlePage, EmbedPlayerPage, MonetizePage, DestinationsPage, AnalyticsPage } from './seewhy/pages';
+import { StudioPage } from './seewhy/Studio';
 
 export default function SeeWhyLive() {
   const [page, setPage] = useState('watchparty');
@@ -43,6 +44,7 @@ export default function SeeWhyLive() {
       case 'monetize':     return <MonetizePage totalRevenue={totalRevenue} tipTotal={tipTotal} />;
       case 'destinations': return <DestinationsPage />;
       case 'analytics':    return <AnalyticsPage tipTotal={tipTotal} />;
+      case 'studio':       return <StudioPage />;
       default:             return <WatchPartyPage />;
     }
   };

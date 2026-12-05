@@ -57,6 +57,7 @@ export const LANGUAGES = [
 export const PAGES = [
   { id:"watchparty",   icon:"🎞", label:"WATCH PARTY" },
   { id:"panel",        icon:"📡", label:"LIVE PANEL" },
+  { id:"studio",       icon:"🎙", label:"STUDIO" },
   { id:"pkbattle",     icon:"⚔️", label:"PK BATTLE" },
   { id:"embed",        icon:"▶",  label:"EMBED + PAYWALL" },
   { id:"monetize",     icon:"💎", label:"MONETIZE" },
