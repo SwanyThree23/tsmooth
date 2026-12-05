@@ -1,12 +1,23 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useNavigate, useLocation, Navigate } from 'react-router-dom';
 import { C, GLOBAL_CSS } from './seewhy/design';
 import { AppCtx } from './seewhy/context';
 import { setViewers, emitChat } from './seewhy/state';
 import { TopNav, WatchPartyPage, PanelPage, PKBattlePage, EmbedPlayerPage, MonetizePage, DestinationsPage, AnalyticsPage } from './seewhy/pages';
 import { StudioPage } from './seewhy/Studio';
 
+const VALID_PAGES = ['watchparty','panel','studio','pkbattle','embed','monetize','destinations','analytics'];
+
 export default function SeeWhyLive() {
-  const [page, setPage] = useState('watchparty');
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  // Derive active page from URL: /seewhy/panel → 'panel'
+  const pathSegment = location.pathname.split('/').filter(Boolean).pop() ?? '';
+  const page = VALID_PAGES.includes(pathSegment) ? pathSegment : 'watchparty';
+
+  const setPage = useCallback((p: string) => navigate(`/seewhy/${p}`), [navigate]);
+
   const [isLive, setIsLive] = useState(false);
   const [totalRevenue, setTotalRevenue] = useState(4160);
   const [tipTotal, setTipTotal] = useState(234000);
@@ -35,6 +46,11 @@ export default function SeeWhyLive() {
 
   const ctx = useMemo(() => ({ username, addTip, addRevenue, totalRevenue, tipTotal }), [username, addTip, addRevenue, totalRevenue, tipTotal]);
 
+  // Redirect unknown sub-paths to watchparty
+  if (pathSegment && !VALID_PAGES.includes(pathSegment)) {
+    return <Navigate to="/seewhy/watchparty" replace />;
+  }
+
   const renderPage = () => {
     switch (page) {
       case 'watchparty':   return <WatchPartyPage />;
@@ -52,16 +68,17 @@ export default function SeeWhyLive() {
   return (
     <AppCtx.Provider value={ctx}>
       <style>{GLOBAL_CSS}</style>
-      <div style={{ minHeight:'100vh', background:C.bg0, color:C.snow, fontFamily:"'DM Sans',sans-serif" }}>
+      {/* sw-module class applies 44×44 tap-target rules from GLOBAL_CSS */}
+      <div className="sw-module" style={{ minHeight:'100vh', background:C.bg0, color:C.snow, fontFamily:"'DM Sans',sans-serif", overflowY:'auto' }}>
         <TopNav page={page} setPage={setPage} isLive={isLive} setIsLive={setIsLive} />
-        <main style={{ marginTop:74, padding:'20px 24px', minHeight:'calc(100vh - 74px)' }}>
+        <main style={{ marginTop:74, padding:'20px 24px', minHeight:'calc(100vh - 74px)', paddingBottom:'calc(24px + env(safe-area-inset-bottom, 0px))' }}>
           {renderPage()}
         </main>
-        {/* Live revenue ticker */}
-        <div style={{ position:'fixed', bottom:16, right:16, background:`${C.emerald}18`, border:`1px solid ${C.emerald}44`, borderRadius:10, padding:'8px 14px', zIndex:300 }}>
-          <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'", marginBottom:2 }}>LIVE REVENUE</div>
+        {/* Live revenue ticker — includes iOS home-bar inset */}
+        <div style={{ position:'fixed', bottom:'calc(16px + env(safe-area-inset-bottom, 0px))', right:16, background:`${C.emerald}18`, border:`1px solid ${C.emerald}44`, borderRadius:10, padding:'8px 14px', zIndex:300 }}>
+          <div style={{ fontSize:11, color:C.dim, fontFamily:"'IBM Plex Mono'", marginBottom:2 }}>LIVE REVENUE</div>
           <div style={{ fontFamily:"'Orbitron'", fontSize:16, color:C.emerald, fontWeight:700 }}>
-            ${(totalRevenue/100).toFixed(2)} <span style={{ fontSize:10, color:C.dim }}>creator</span>
+            ${(totalRevenue/100).toFixed(2)} <span style={{ fontSize:11, color:C.dim }}>creator</span>
           </div>
         </div>
       </div>

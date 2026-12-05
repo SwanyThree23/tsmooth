@@ -4,9 +4,10 @@ import { C } from './design';
 type BtnVariant = 'gold'|'burgundy'|'emerald'|'crimson'|'sky'|'violet'|'amber'|'ghost'|'dark';
 type BtnSize = 'sm'|'md'|'lg';
 
-export const Btn = ({ children, variant='gold' as BtnVariant, size='md' as BtnSize, onClick, disabled, style, full }: {
+export const Btn = ({ children, variant='gold' as BtnVariant, size='md' as BtnSize, onClick, disabled, style, full, 'aria-label': ariaLabel }: {
   children: React.ReactNode; variant?: BtnVariant; size?: BtnSize;
   onClick?: () => void; disabled?: boolean; style?: React.CSSProperties; full?: boolean;
+  'aria-label'?: string;
 }) => {
   const vars: Record<BtnVariant,{bg:string;color:string;border?:string}> = {
     gold:{bg:C.gold,color:C.bg0}, burgundy:{bg:C.burgundy,color:'#fff'},
@@ -17,16 +18,18 @@ export const Btn = ({ children, variant='gold' as BtnVariant, size='md' as BtnSi
     dark:{bg:C.bg3,color:C.snow,border:`1px solid ${C.border}`},
   };
   const v = vars[variant];
-  const pad = size==='sm'?'4px 12px':size==='lg'?'13px 32px':'8px 20px';
-  const fs = size==='sm'?10:size==='lg'?14:12;
+  const pad = size==='sm'?'0 12px':size==='lg'?'0 32px':'0 20px';
+  const fs = size==='sm'?12:size==='lg'?14:12;
+  const h = size==='sm'?44:size==='lg'?48:44;
   return (
-    <button onClick={onClick} disabled={disabled} style={{
+    <button onClick={onClick} disabled={disabled} aria-label={ariaLabel} style={{
       background:v.bg, color:v.color, border:v.border||'none',
       padding:pad, fontSize:fs, fontFamily:"'DM Sans',sans-serif",
       fontWeight:700, borderRadius:7, cursor:disabled?'not-allowed':'pointer',
       opacity:disabled?0.45:1, transition:'all .17s',
       display:'inline-flex', alignItems:'center', justifyContent:'center',
-      gap:6, letterSpacing:'.02em', width:full?'100%':undefined, ...style
+      gap:6, letterSpacing:'.02em', width:full?'100%':undefined,
+      height:h, minHeight:h, minWidth:44, ...style
     }}>{children}</button>
   );
 };
@@ -89,7 +92,7 @@ export const Sel = ({ value, onChange, options, style }: {
 );
 
 export const Lbl = ({ children, color }: { children: React.ReactNode; color?: string }) => (
-  <div style={{ fontSize:9, fontWeight:700, color:color||C.dim, letterSpacing:'.1em',
+  <div style={{ fontSize:11, fontWeight:700, color:color||C.dim, letterSpacing:'.1em',
     textTransform:'uppercase', fontFamily:"'IBM Plex Mono'", marginBottom:6 }}>{children}</div>
 );
 

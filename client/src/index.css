@@ -69,3 +69,63 @@ code {
 .animate-fade-in {
   animation: fadeIn 0.3s ease-out;
 }
+
+/* ═══ iOS / Android WebView – mobile readiness ═══ */
+
+/* Prevent overscroll bounce; only scroll the content container */
+html, body {
+  overscroll-behavior: none;
+  overflow: hidden;
+  height: 100%;
+}
+
+#root {
+  height: 100%;
+  overflow: hidden;
+}
+
+/* Suppress text selection on chrome UI; keep chat/article text selectable */
+button, [role="button"], nav, label,
+.no-select { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+
+/* Prevent iOS viewport auto-zoom on input focus (requires font-size ≥ 16px on touch) */
+@media (hover: none) and (pointer: coarse) {
+  input, textarea, select { font-size: 16px !important; }
+}
+
+/* Safe-area inset helpers for iPhone notch / Dynamic Island / home bar */
+.sw-safe-top  { padding-top:  env(safe-area-inset-top,  0px); }
+.sw-safe-bot  { padding-bottom: env(safe-area-inset-bottom, 0px); }
+
+/* Keyboard focus ring (web / external keyboard on iPad) */
+:focus-visible { outline: 2px solid #D4AF37; outline-offset: 2px; }
+
+/* ── CSS custom-property tokens ── */
+/* Dark (default, matches brand) */
+:root {
+  --sw-bg0:    #08070A;
+  --sw-bg1:    #0F0D14;
+  --sw-bg2:    #17151F;
+  --sw-bg3:    #211E2E;
+  --sw-gold:   #D4AF37;
+  --sw-snow:   #EEE8FF;
+  --sw-ghost:  #9591AA;
+  --sw-dim:    #7B7794;
+  --sw-border: #2E2940;
+  --sw-crimson:#F03E3E;
+  --sw-emerald:#0ECF7C;
+}
+
+/* Light mode — SeeWhy Live adapts while keeping gold accent */
+@media (prefers-color-scheme: light) {
+  :root {
+    --sw-bg0:    #F4F2FF;
+    --sw-bg1:    #EDEBFC;
+    --sw-bg2:    #E5E2FA;
+    --sw-bg3:    #DDD9F6;
+    --sw-snow:   #1A1830;
+    --sw-ghost:  #3D3A5C;
+    --sw-dim:    #5C5875;
+    --sw-border: #C8C4E8;
+  }
+}

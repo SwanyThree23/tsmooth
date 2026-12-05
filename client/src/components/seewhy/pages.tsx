@@ -23,12 +23,12 @@ export function TopNav({ page, setPage, isLive, setIsLive }: {
         </div>
         <div style={{ display:'flex', gap:2, flex:1, overflowX:'auto' }}>
           {PAGES.map(p => (
-            <button key={p.id} className="sw-nav" onClick={() => setPage(p.id)} style={{
+            <button key={p.id} className="sw-nav" onClick={() => setPage(p.id)} aria-label={p.label} aria-current={page===p.id?'page':undefined} style={{
               background:page===p.id?C.goldSoft:'transparent', border:`1px solid ${page===p.id?C.goldDim:'transparent'}`,
-              color:page===p.id?C.gold:C.ghost, borderRadius:7, padding:'5px 14px', fontSize:10,
+              color:page===p.id?C.gold:C.ghost, borderRadius:7, padding:'0 14px', fontSize:12,
               fontFamily:"'IBM Plex Mono'", fontWeight:700, letterSpacing:'.07em', cursor:'pointer',
-              transition:'all .17s', display:'flex', alignItems:'center', gap:5, whiteSpace:'nowrap'
-            }}><span>{p.icon}</span>{p.label}</button>
+              transition:'all .17s', display:'inline-flex', alignItems:'center', gap:5, whiteSpace:'nowrap'
+            }}><span aria-hidden="true">{p.icon}</span>{p.label}</button>
           ))}
         </div>
         <div style={{ display:'flex', gap:10, alignItems:'center', marginLeft:20, flexShrink:0 }}>
@@ -177,13 +177,13 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
         <div style={{ display:'flex', gap:16, marginBottom:14, padding:'10px 14px', background:C.bg2, borderRadius:10, border:`1px solid ${C.border}` }}>
           {[['STAGE BITRATE', `${(bitrateSim/1000).toFixed(1)} Mbps`, C.sky],['AVG PACKET LOSS','0.6%',C.emerald],['ACTIVE SOURCES',String(guests.filter(g=>g.cam).length),C.gold],['ON-AIR TIME', isLive?fmt(onAirSecs):'--:--', isLive?C.crimson:C.dim]].map(([lbl,val,col])=>(
             <div key={lbl} style={{ flex:1, minWidth:0 }}>
-              <div style={{ fontSize:8, color:C.dim, fontFamily:"'IBM Plex Mono'", letterSpacing:'.1em', textTransform:'uppercase', marginBottom:2 }}>{lbl}</div>
+              <div style={{ fontSize:11, color:C.dim, fontFamily:"'IBM Plex Mono'", letterSpacing:'.1em', textTransform:'uppercase', marginBottom:2 }}>{lbl}</div>
               <div style={{ fontFamily:"'Orbitron'", fontSize:14, fontWeight:700, color:col as string }}>{val}</div>
             </div>
           ))}
           {isLive && <div style={{ display:'flex', alignItems:'center', gap:6, padding:'4px 10px', background:`${C.crimson}22`, border:`1px solid ${C.crimson}44`, borderRadius:7 }}><LiveDot size={8}/><span style={{ fontSize:11, fontWeight:700, color:C.crimson }}>ON AIR</span></div>}
           <div style={{ display:'flex', alignItems:'center', gap:5, padding:'4px 10px', background:`${C.violet}18`, border:`1px solid ${C.violet}33`, borderRadius:7 }}>
-            <LiveDot color={C.violet} size={6}/><span style={{ fontSize:9, color:C.violet, fontWeight:700 }}>CO-STREAM</span><span style={{ fontSize:10, color:C.snow }}>👥 {viewers.toLocaleString()}</span>
+            <LiveDot color={C.violet} size={6}/><span style={{ fontSize:11, color:C.violet, fontWeight:700 }}>CO-STREAM</span><span style={{ fontSize:12, color:C.snow }}>👥 {viewers.toLocaleString()}</span>
           </div>
         </div>
 
@@ -191,12 +191,12 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
         <div style={{ display:'flex', gap:6, marginBottom:14, flexWrap:'wrap' }}>
           <div style={{ display:'flex', gap:4, padding:'4px', background:C.bg2, borderRadius:8, border:`1px solid ${C.border}` }}>
             {(['grid','spotlight','cinema','pip'] as const).map(l => (
-              <button key={l} onClick={() => setLayout(l)} style={{ background:layout===l?C.goldSoft:'transparent', border:`1px solid ${layout===l?C.goldDim:'transparent'}`, color:layout===l?C.gold:C.ghost, borderRadius:5, padding:'3px 10px', fontSize:9, fontFamily:"'IBM Plex Mono'", fontWeight:700, cursor:'pointer', textTransform:'uppercase', letterSpacing:'.06em' }}>{l}</button>
+              <button key={l} onClick={() => setLayout(l)} aria-label={`Layout: ${l}`} aria-pressed={layout===l} style={{ background:layout===l?C.goldSoft:'transparent', border:`1px solid ${layout===l?C.goldDim:'transparent'}`, color:layout===l?C.gold:C.ghost, borderRadius:5, padding:'0 10px', fontSize:11, fontFamily:"'IBM Plex Mono'", fontWeight:700, cursor:'pointer', textTransform:'uppercase', letterSpacing:'.06em', minHeight:44 }}>{l}</button>
             ))}
           </div>
           <div style={{ display:'flex', gap:4, padding:'4px', background:C.bg2, borderRadius:8, border:`1px solid ${C.border}` }}>
             {(['solo','interview','panel','cinema'] as const).map(s => (
-              <button key={s} onClick={() => setScene(s)} style={{ background:scene===s?`${C.violet}22`:'transparent', border:`1px solid ${scene===s?C.violet:'transparent'}`, color:scene===s?C.violet:C.ghost, borderRadius:5, padding:'3px 10px', fontSize:9, fontFamily:"'IBM Plex Mono'", fontWeight:700, cursor:'pointer', textTransform:'uppercase', letterSpacing:'.06em' }}>{s}</button>
+              <button key={s} onClick={() => setScene(s)} aria-label={`Scene: ${s}`} aria-pressed={scene===s} style={{ background:scene===s?`${C.violet}22`:'transparent', border:`1px solid ${scene===s?C.violet:'transparent'}`, color:scene===s?C.violet:C.ghost, borderRadius:5, padding:'0 10px', fontSize:11, fontFamily:"'IBM Plex Mono'", fontWeight:700, cursor:'pointer', textTransform:'uppercase', letterSpacing:'.06em', minHeight:44 }}>{s}</button>
             ))}
           </div>
         </div>
@@ -215,14 +215,14 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
                 <div style={{ position:'absolute', bottom:0, left:0, right:0, background:'linear-gradient(transparent,rgba(0,0,0,.85))', padding:'14px 10px 8px' }}>
                   <div style={{ display:'flex', alignItems:'center', gap:5 }}>
                     <span style={{ fontSize:11, fontWeight:700, color:col, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', flex:1 }}>{g.name}</span>
-                    <Badge color={g.role==='HOST'?C.gold:C.ghost} style={{ fontSize:7, padding:'1px 5px' }}>{g.role}</Badge>
+                    <Badge color={g.role==='HOST'?C.gold:C.ghost} style={{ fontSize:9, padding:'1px 5px' }}>{g.role}</Badge>
                     <SignalBars bitrate={g.bitrate} />
                   </div>
-                  {g.cam && <div style={{ fontFamily:"'IBM Plex Mono'", fontSize:8, color:C.dim }}>{g.bitrate}kb/s · {g.latency}ms</div>}
+                  {g.cam && <div style={{ fontFamily:"'IBM Plex Mono'", fontSize:11, color:C.dim }}>{g.bitrate}kb/s · {g.latency}ms</div>}
                 </div>
                 <div className="sw-guest-actions" style={{ position:'absolute', inset:0, background:'rgba(0,0,0,.65)', display:'flex', alignItems:'center', justifyContent:'center', gap:5, opacity:0, transition:'opacity .18s' }}>
-                  <button onClick={e => { e.stopPropagation(); toggle(g.id,'muted'); }} style={{ background:g.muted?`${C.crimson}33`:C.bg3, border:`1px solid ${g.muted?C.crimson:C.border}`, color:g.muted?C.crimson:C.ghost, borderRadius:6, padding:'4px 9px', cursor:'pointer', fontSize:12, minHeight:44 }}>{g.muted?'🔇':'🎙'}</button>
-                  <button onClick={e => { e.stopPropagation(); kick(g.id); }} style={{ background:`${C.crimson}22`, border:`1px solid ${C.crimson}44`, color:C.crimson, borderRadius:6, padding:'4px 9px', cursor:'pointer', fontSize:12, minHeight:44 }}>✕</button>
+                  <button onClick={e => { e.stopPropagation(); toggle(g.id,'muted'); }} aria-label={g.muted?`Unmute ${g.name}`:`Mute ${g.name}`} style={{ background:g.muted?`${C.crimson}33`:C.bg3, border:`1px solid ${g.muted?C.crimson:C.border}`, color:g.muted?C.crimson:C.ghost, borderRadius:6, padding:'0 12px', cursor:'pointer', fontSize:14, minHeight:44, minWidth:44 }}>{g.muted?'🔇':'🎙'}</button>
+                  <button onClick={e => { e.stopPropagation(); kick(g.id); }} aria-label={`Remove ${g.name}`} style={{ background:`${C.crimson}22`, border:`1px solid ${C.crimson}44`, color:C.crimson, borderRadius:6, padding:'0 12px', cursor:'pointer', fontSize:14, minHeight:44, minWidth:44 }}>✕</button>
                 </div>
               </div>
             );
@@ -272,13 +272,13 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
           {guests.map(g => (
             <div key={g.id} style={{ display:'flex', alignItems:'center', gap:7, padding:'6px 0', borderBottom:`1px solid ${C.border}` }}>
               <div style={{ width:28, height:28, borderRadius:'50%', background:GUEST_COLORS_P[g.id%GUEST_COLORS_P.length], display:'flex', alignItems:'center', justifyContent:'center', fontSize:10, fontWeight:700, color:C.bg0, flexShrink:0 }}>{g.name[0]}</div>
-              <div style={{ flex:1, minWidth:0 }}><div style={{ fontSize:11, fontWeight:600, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{g.name}</div><div style={{ fontSize:9, color:C.dim }}>{g.role} · {g.latency}ms</div></div>
+              <div style={{ flex:1, minWidth:0 }}><div style={{ fontSize:12, fontWeight:600, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{g.name}</div><div style={{ fontSize:11, color:C.dim }}>{g.role} · {g.latency}ms</div></div>
               <SignalBars bitrate={g.bitrate} />
-              <button onClick={() => toggle(g.id,'muted')} style={{ background:'none', border:'none', cursor:'pointer', fontSize:13, opacity:g.muted?1:0.4, minHeight:44, minWidth:44 }}>🔇</button>
-              <button onClick={() => kick(g.id)} style={{ background:'none', border:'none', cursor:'pointer', fontSize:11, color:C.crimson, opacity:0.6, minHeight:44, minWidth:44 }}>✕</button>
+              <button onClick={() => toggle(g.id,'muted')} aria-label={g.muted?`Unmute ${g.name}`:`Mute ${g.name}`} style={{ background:'none', border:'none', cursor:'pointer', fontSize:14, opacity:g.muted?1:0.4, minHeight:44, minWidth:44 }}>🔇</button>
+              <button onClick={() => kick(g.id)} aria-label={`Remove ${g.name}`} style={{ background:'none', border:'none', cursor:'pointer', fontSize:14, color:C.crimson, opacity:0.6, minHeight:44, minWidth:44 }}>✕</button>
             </div>
           ))}
-          <div style={{ marginTop:8, fontSize:10, color:C.dim, textAlign:'center' }}>{guests.length}/20 · {20-guests.length} slots open</div>
+          <div style={{ marginTop:8, fontSize:12, color:C.dim, textAlign:'center' }}>{guests.length}/20 · {20-guests.length} slots open</div>
         </Card>
         <Chat height={320} compact />
       </div>

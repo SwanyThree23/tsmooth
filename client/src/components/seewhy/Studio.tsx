@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { C } from './design';
-import { Card, Btn, Badge, LiveDot, Lbl, Divider } from './primitives';
+import { Card, Btn, Badge, Lbl, Divider } from './primitives';
 
 // ── Keyless RTMP credential generator ───────────────────────────────────────
 function genKey(): string {
@@ -78,7 +78,7 @@ function PollCard({ poll, onVote }: { poll: Poll; onVote: (i: number) => void })
       <div style={{ fontSize: 12, fontWeight: 700, color: C.snow, marginBottom: 10 }}>{poll.q}</div>
       {poll.opts.map((opt, i) => (
         <div key={i} style={{ marginBottom: 7 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: C.ghost, marginBottom: 3 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: C.ghost, marginBottom: 3 }}>
             <span>{opt}</span><span>{Math.round(poll.votes[i] / total * 100)}%</span>
           </div>
           <div style={{ position: 'relative', height: 22, background: C.bg3, borderRadius: 5, overflow: 'hidden', cursor: poll.open ? 'pointer' : 'default' }}
@@ -133,15 +133,15 @@ export function StudioPage() {
         <Lbl>Keyless RTMP Ingest</Lbl>
         <div style={{ fontSize: 11, color: C.ghost, marginBottom: 10 }}>No vendor account required — credentials generated on-device.</div>
         <div style={{ marginBottom: 8 }}>
-          <div style={{ fontSize: 10, color: C.dim, marginBottom: 4, fontFamily: "'IBM Plex Mono'" }}>RTMP URL</div>
-          <div style={{ background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 7, padding: '8px 12px', fontFamily: "'IBM Plex Mono'", fontSize: 11, color: C.sky, wordBreak: 'break-all' }}>{RTMP_HOST}</div>
+          <div style={{ fontSize: 11, color: C.dim, marginBottom: 4, fontFamily: "'IBM Plex Mono'" }}>RTMP URL</div>
+          <div style={{ background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 7, padding: '8px 12px', fontFamily: "'IBM Plex Mono'", fontSize: 12, color: C.sky, wordBreak: 'break-all' }}>{RTMP_HOST}</div>
         </div>
         <div style={{ marginBottom: 12 }}>
-          <div style={{ fontSize: 10, color: C.dim, marginBottom: 4, fontFamily: "'IBM Plex Mono'" }}>STREAM KEY</div>
+          <div style={{ fontSize: 11, color: C.dim, marginBottom: 4, fontFamily: "'IBM Plex Mono'" }}>STREAM KEY</div>
           <div style={{ display: 'flex', gap: 8 }}>
             <div style={{ flex: 1, background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 7, padding: '8px 12px', fontFamily: "'IBM Plex Mono'", fontSize: 11, color: C.gold }}>{streamKey}</div>
-            <Btn variant="ghost" size="sm" onClick={() => setStreamKey(genKey())}>Regen</Btn>
-            <Btn variant="sky" size="sm" onClick={() => downloadOBSProfile(RTMP_HOST, streamKey)}>Send to OBS ↓</Btn>
+            <Btn variant="ghost" size="sm" aria-label="Regenerate stream key" onClick={() => setStreamKey(genKey())}>Regen</Btn>
+            <Btn variant="sky" size="sm" aria-label="Download OBS profile JSON" onClick={() => downloadOBSProfile(RTMP_HOST, streamKey)}>Send to OBS ↓</Btn>
           </div>
         </div>
         <Divider />

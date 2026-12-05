@@ -70,7 +70,7 @@ function AppRoutes() {
         <Route path="invoices" element={<Invoices />} />
         <Route path="tasks" element={<Tasks />} />
         <Route path="notes" element={<Notes />} />
-        <Route path="seewhy" element={<SeeWhyLive />} />
+        <Route path="seewhy/*" element={<SeeWhyLive />} />
       </Route>
     </Routes>
   );

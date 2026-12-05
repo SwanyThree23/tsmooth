@@ -5,7 +5,7 @@ export const C = {
   burgundy:"#800020", burgundyLo:"rgba(128,0,32,0.25)",
   emerald:"#0ECF7C", crimson:"#F03E3E", sky:"#38C4F5",
   violet:"#8B5CF6", amber:"#F59E0B", rose:"#F472B6", lime:"#84CC16", cyan:"#06B6D4",
-  snow:"#EEE8FF", ghost:"#9591AA", dim:"#5C5875", muted:"#3A3650",
+  snow:"#EEE8FF", ghost:"#9591AA", dim:"#7B7794", muted:"#3A3650",
 };
 
 export const GLOBAL_CSS = `
@@ -23,10 +23,14 @@ export const GLOBAL_CSS = `
 @keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
 @keyframes slideLeft{from{opacity:0;transform:translateX(20px)}to{opacity:1;transform:translateX(0)}}
 .sw-nav:hover{color:#D4AF37!important;background:rgba(212,175,55,0.08)!important}
+.sw-nav{min-height:44px;display:inline-flex;align-items:center;}
 .sw-chat-msg:hover{background:#211E2E!important}
 .sw-guest-tile:hover .sw-guest-actions{opacity:1!important}
 .sw-dest-row:hover{background:#211E2E!important}
 .sw-tier-card:hover{transform:translateY(-4px);box-shadow:0 12px 40px rgba(212,175,55,.2)!important}
+/* 44×44 tap targets for all interactive elements in the module */
+.sw-module button{min-height:44px;min-width:44px;}
+.sw-module button.sw-inline{min-height:unset;min-width:unset;}
 `;
 
 export const REV_DATA = [
