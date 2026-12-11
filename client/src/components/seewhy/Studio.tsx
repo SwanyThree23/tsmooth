@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import type React from 'react';
 import { C } from './design';
 import { Card, Btn, Badge, Lbl, Divider } from './primitives';
-import { RecordingList } from './Recording';
+import { RecordingList, useChunkRecorder } from './Recording';
 
 // ── Audio level meter ─────────────────────────────────────────────────────────
 function AudioMeter({ level }: { level: number }) {
@@ -145,6 +145,8 @@ export function StudioPage() {
   const [ingress, setIngress] = useState<'idle' | 'connecting' | 'live'>('idle');
   const [isLive, setIsLive] = useState(false);
   const [goLiveError, setGoLiveError] = useState<string | null>(null);
+  const [recSessionId, setRecSessionId] = useState<string | null>(null);
+  const { recording: hostRecording, start: startHostRec, stop: stopHostRec } = useChunkRecorder(recSessionId, streamKey);
   const [checklist, setChecklist] = useState({ audio: false, scene: false, encoder: false, test: false });
   const [poll, setPoll] = useState<Poll | null>(null);
   const [pollQ, setPollQ] = useState('');
@@ -283,17 +285,32 @@ export function StudioPage() {
     if (!canGoLive) return;
     setGoLiveError(null);
     try {
+      const token = localStorage.getItem('token');
       const res = await fetch('/api/streaming/start', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('token')}` },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ platforms: { rtmp: true }, streamKey }),
       });
       if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.error || 'Failed to start stream'); }
       setIsLive(true);
+
+      // Start host recording session
+      if (previewStream && token) {
+        const recRes = await fetch('/api/recordings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ streamKey, participant: 'Host', role: 'HOST' }),
+        });
+        if (recRes.ok) {
+          const { data } = await recRes.json();
+          setRecSessionId(data.id);
+          await startHostRec(previewStream);
+        }
+      }
     } catch (err: unknown) {
       setGoLiveError(err instanceof Error ? err.message : 'Failed to go live');
     }
-  }, [canGoLive, streamKey]);
+  }, [canGoLive, streamKey, previewStream, startHostRec]);
 
   const createPoll = () => {
     const opts = pollOpts.split(',').map(s => s.trim()).filter(Boolean);
@@ -432,7 +449,7 @@ export function StudioPage() {
             <div style={{ background: `${C.crimson}18`, border: `1px solid ${C.crimson}44`, borderRadius: 7, padding: '7px 12px', fontSize: 11, color: '#fca5a5', marginBottom: 8 }}>{goLiveError}</div>
           )}
           {isLive ? (
-            <Btn variant="burgundy" size="lg" full onClick={() => setIsLive(false)}>⏹ END STREAM</Btn>
+            <Btn variant="burgundy" size="lg" full onClick={() => { setIsLive(false); stopHostRec(); setRecSessionId(null); }}>⏹ END STREAM{hostRecording ? ' ● REC' : ''}</Btn>
           ) : (
             <Btn variant={canGoLive ? 'emerald' : 'ghost'} size="lg" full disabled={!canGoLive} onClick={goLive}>
               {allChecked && !previewStream ? '🎥 Camera required' : allChecked ? '🔴 GO LIVE' : `Complete checklist (${Object.values(checklist).filter(Boolean).length}/4)`}
