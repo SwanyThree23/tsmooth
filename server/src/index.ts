@@ -34,6 +34,7 @@ import alertsRoutes from './routes/alerts';
 import auraRoutes from './routes/aura';
 import goldenWallRoutes from './routes/goldenwall';
 import subscriptionsRoutes from './routes/subscriptions';
+import analyticsRoutes from './routes/analytics';
 
 import { errorHandler } from './middleware/errorHandler';
 
@@ -94,6 +95,9 @@ io.on('connection', (socket) => {
   socket.on('chat:typing', (data) => {
     socket.to(data.roomId).emit('chat:typing', { userId: data.userId, name: data.name });
   });
+  socket.on('chat:message', (data: { roomId?: string; source?: string; username?: string; text?: string; ts?: number }) => {
+    if (data.roomId) socket.to(data.roomId).emit('chat:message', data);
+  });
 
   // Streaming events
   socket.on('stream:status', (data) => { io.emit('stream:status', data); });
@@ -137,6 +141,7 @@ app.use('/api/alerts', alertsRoutes);
 app.use('/api/aura', auraRoutes);
 app.use('/api/golden-wall', goldenWallRoutes);
 app.use('/api/subscriptions', subscriptionsRoutes);
+app.use('/api/analytics', analyticsRoutes);
 
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString(), version: '2.0.0' });

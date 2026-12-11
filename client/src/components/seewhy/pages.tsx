@@ -851,7 +851,28 @@ export function DestinationsPage() {
   const [ingestActive, setIngestActive] = useState(false);
   const [ingestBitrate, setIngestBitrate] = useState(0);
   const [newName, setNewName] = useState('');
+  const [newRtmpUrl, setNewRtmpUrl] = useState('');
   const [newKey, setNewKey] = useState('');
+  const streamKey = localStorage.getItem('sw-stream-key') || '';
+
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    if (!token || !streamKey) return;
+    fetch(`/api/destinations?streamKey=${encodeURIComponent(streamKey)}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then(r => r.json())
+      .then(d => {
+        if (d.success && d.data.length > 0) {
+          setDests(d.data.map((r: { id: string; label: string; platform: string; enabled: boolean; reach: number }) => ({
+            id: String(r.id), name: r.label, icon: '▶', color: C.sky,
+            rtmp: 'rtmp://***/**', key: '****', enabled: r.enabled,
+            bitrate: 0, health: 0, viewers: r.reach ?? 0,
+          })));
+        }
+      })
+      .catch(() => {});
+  }, [streamKey]);
 
   useEffect(() => {
     if (!ingestActive) return;
@@ -864,7 +885,36 @@ export function DestinationsPage() {
 
   const toggleDest = (id: string) => {
     if (!ingestActive) return;
+    const token = localStorage.getItem('token');
+    if (token) {
+      fetch(`/api/destinations/${id}/toggle`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => {});
+    }
     setDests(ds => ds.map(d => d.id===id?{...d,enabled:!d.enabled,bitrate:!d.enabled?2400:0,health:!d.enabled?97:0,viewers:!d.enabled?Math.floor(Math.random()*200+20):0}:d));
+  };
+
+  const addDest = () => {
+    if (!newName || !newKey) return;
+    const token = localStorage.getItem('token');
+    if (token && streamKey) {
+      fetch('/api/destinations', {
+        method: 'POST',
+        headers: { 'Content-Type':'application/json', Authorization:`Bearer ${token}` },
+        body: JSON.stringify({ streamKey, label: newName, platform: 'custom', rtmpUrl: newRtmpUrl || 'rtmp://custom', rtmpKey: newKey }),
+      })
+        .then(r => r.json())
+        .then(d => {
+          if (d.success) {
+            setDests(ds => [...ds, { id: String(d.data.id), name: newName, icon:'▶', color:C.sky, rtmp: newRtmpUrl || 'rtmp://custom', key: newKey, enabled:false, bitrate:0, health:0, viewers:0 }]);
+          }
+        })
+        .catch(() => {});
+    } else {
+      setDests(ds => [...ds, { id:'d'+Date.now(), name:newName, icon:'▶', color:C.sky, rtmp:newRtmpUrl||'rtmp://custom', key:newKey, enabled:false, bitrate:0, health:0, viewers:0 }]);
+    }
+    setNewName(''); setNewRtmpUrl(''); setNewKey('');
   };
 
   return (
@@ -924,8 +974,9 @@ export function DestinationsPage() {
           <Lbl color={C.gold}>ADD DESTINATION</Lbl>
           <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
             <Inp value={newName} onChange={e => setNewName(e.target.value)} placeholder="Channel name" />
+            <Inp value={newRtmpUrl} onChange={e => setNewRtmpUrl(e.target.value)} placeholder="RTMP URL (rtmp://…)" />
             <Inp value={newKey} onChange={e => setNewKey(e.target.value)} placeholder="Stream key" />
-            <Btn full onClick={() => { if (!newName||!newKey) return; setDests(ds => [...ds,{id:'d'+Date.now(),name:newName,icon:'▶',color:C.sky,rtmp:'rtmp://custom',key:newKey,enabled:false,bitrate:0,health:0,viewers:0}]); setNewName(''); setNewKey(''); }}>+ ADD</Btn>
+            <Btn full onClick={addDest}>+ ADD</Btn>
           </div>
         </Card>
         <Card>
@@ -950,14 +1001,38 @@ export function DestinationsPage() {
 // ═══════════════════════════════════════════════════════════════════════════════
 export function AnalyticsPage({ tipTotal }: { tipTotal:number }) {
   const [hist] = useState(() => Array(24).fill(null).map((_,i) => ({ h:i, v:Math.floor(50+Math.random()*300+(i>18?200:0)) })));
+  const [grossCents, setGrossCents] = useState(0);
+  const [creatorCents, setCreatorCents] = useState(0);
+  const [liveTipTotal, setLiveTipTotal] = useState(tipTotal);
+
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    const streamId = localStorage.getItem('activeStreamId');
+    if (!token || !streamId || streamId === 'demo') return;
+    fetch(`/api/analytics/${streamId}`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.json())
+      .then(d => {
+        if (d.success) {
+          setGrossCents(d.data.revenue.grossCents);
+          setCreatorCents(d.data.revenue.creatorCents);
+          setLiveTipTotal(d.data.revenue.tipTotal);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   const tG = REV_DATA.reduce((a,r) => a+r.gross, 0);
   const tC = REV_DATA.reduce((a,r) => a+r.creator, 0);
+  const displayGross   = grossCents   > 0 ? `$${(grossCents/100).toFixed(2)}`   : `$${tG.toLocaleString()}`;
+  const displayCreator = creatorCents > 0 ? `$${(creatorCents/100).toFixed(2)}` : `$${tC.toLocaleString()}`;
+  const displayTips    = `$${(liveTipTotal/100).toFixed(2)}`;
+
   return (
     <div style={{ animation:'fadeUp .35s ease' }}>
       <div style={{ fontFamily:"'Bebas Neue'", fontSize:24, letterSpacing:'.08em', color:C.gold, marginBottom:4 }}>📊 ANALYTICS DASHBOARD</div>
-      <div style={{ fontSize:10, color:C.ghost, fontFamily:"'IBM Plex Mono'", marginBottom:16 }}>Supabase rxlgywvfclyjdfyvfvyc · Real-time · 90/10 enforced</div>
+      <div style={{ fontSize:10, color:C.ghost, fontFamily:"'IBM Plex Mono'", marginBottom:16 }}>Real-time · 90/10 enforced</div>
       <div style={{ display:'grid', gridTemplateColumns:'repeat(4,1fr)', gap:10, marginBottom:16 }}>
-        {[['GROSS',`$${tG.toLocaleString()}`,C.gold],['CREATOR',`$${tC.toLocaleString()}`,C.emerald],['PEAK','890',C.sky],['TIPS',`$${(tipTotal/100).toFixed(2)}`,C.amber]].map(([l,v,c]) => (
+        {[['GROSS',displayGross,C.gold],['CREATOR',displayCreator,C.emerald],['PEAK','890',C.sky],['TIPS',displayTips,C.amber]].map(([l,v,c]) => (
           <Card key={String(l)} style={{ padding:14 }}>
             <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, color:String(c) }}>{v}</div>
             <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'", fontWeight:700 }}>{l}</div>
