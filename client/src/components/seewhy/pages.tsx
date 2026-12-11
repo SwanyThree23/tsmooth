@@ -239,6 +239,53 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
   // Tick every 2s to refresh green room join-time display
   useEffect(() => { const iv = setInterval(() => setTick(t => t + 1), 2000); return () => clearInterval(iv); }, []);
 
+  // Poll RTMP ingest status from stream key stored by Studio
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    const key = localStorage.getItem('sw-stream-key');
+    if (!token || !key) return;
+    const check = async () => {
+      try {
+        const res = await fetch(`/api/ingest/status?key=${encodeURIComponent(key)}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.ok) { const { data } = await res.json(); setRtmpLive(data.live ?? false); }
+      } catch { /* ignore */ }
+    };
+    check();
+    const iv = setInterval(check, 3000);
+    return () => clearInterval(iv);
+  }, []);
+
+  // Load roster from API on mount and when going live
+  const loadRoster = useCallback(async () => {
+    const token = localStorage.getItem('token');
+    const key = localStorage.getItem('sw-stream-key');
+    if (!token || !key) return;
+    try {
+      const res = await fetch(`/api/stage/roster?streamKey=${encodeURIComponent(key)}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return;
+      const { data } = await res.json();
+      if (data.onStage?.length) {
+        setGuests(data.onStage.map((p: { id: string; name: string; role: string }) => ({
+          id: p.id.slice(0, 8).split('').reduce((a: number, c: string) => a + c.charCodeAt(0), 0),
+          name: p.name, role: p.role, muted: false, cam: true, speaking: false, bitrate: 480, latency: 70, audioLevel: 0,
+        })));
+      }
+      if (data.waiting?.length) {
+        setGreenRoom(data.waiting.map((p: { id: string; name: string }) => ({ id: p.id, name: p.name, waiting: true })));
+      }
+    } catch { /* fall back to local state */ }
+  }, []);
+
+  useEffect(() => { loadRoster(); }, [loadRoster]);
+  useEffect(() => { if (isLive) loadRoster(); }, [isLive, loadRoster]);
+
+  // Tick every 2s to refresh green room join-time display
+  useEffect(() => { const iv = setInterval(() => setTick(t => t + 1), 2000); return () => clearInterval(iv); }, []);
+
   useEffect(() => {
     const iv = setInterval(() => {
       setGuests(gs => gs.map(g => ({
