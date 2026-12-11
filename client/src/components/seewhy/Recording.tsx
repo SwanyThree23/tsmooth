@@ -50,7 +50,7 @@ export function RetentionBadge({ retainUntil }: { retainUntil: string }) {
 function seededHeights(id: string, count: number): number[] {
   let hash = 0;
   for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
-  return Array.from({ length: count }, (_, i) => {
+  return Array.from({ length: count }, () => {
     hash = (hash ^ (hash >> 13)) >>> 0;
     hash = (hash * 1664525 + 1013904223) >>> 0;
     return 20 + (hash % 80);
@@ -103,8 +103,8 @@ export function ClipTrimModal({ chunk, onClose, onSave }: {
       const rect = strip.getBoundingClientRect();
       const pct = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
       const t = pct * totalDur;
-      if (handle === 'in') setInSecs(prev => Math.min(t, outSecs - 1));
-      else setOutSecs(prev => Math.max(t, inSecs + 1));
+      if (handle === 'in') setInSecs(Math.min(t, outSecs - 1));
+      else setOutSecs(Math.max(t, inSecs + 1));
     };
     const onUp = () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); };
     window.addEventListener('mousemove', onMove);
