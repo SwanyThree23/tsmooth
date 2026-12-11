@@ -31,6 +31,9 @@ import stageRoutes from './routes/stage';
 import destinationsRoutes from './routes/destinations';
 import whipRoutes from './routes/whip';
 import alertsRoutes from './routes/alerts';
+import auraRoutes from './routes/aura';
+import goldenWallRoutes from './routes/goldenwall';
+import subscriptionsRoutes from './routes/subscriptions';
 
 import { errorHandler } from './middleware/errorHandler';
 
@@ -131,6 +134,9 @@ app.use('/api/stage', stageRoutes);
 app.use('/api/destinations', destinationsRoutes);
 app.use('/api/whip', whipRoutes);
 app.use('/api/alerts', alertsRoutes);
+app.use('/api/aura', auraRoutes);
+app.use('/api/golden-wall', goldenWallRoutes);
+app.use('/api/subscriptions', subscriptionsRoutes);
 
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString(), version: '2.0.0' });

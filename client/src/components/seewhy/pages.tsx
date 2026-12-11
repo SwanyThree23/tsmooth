@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { socketService } from '../../services/socket';
 import { BarChart, Bar, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts';
 import { C, REV_DATA, PAGES, TICKER } from './design';
 import { Btn, Card, Badge, LiveDot, Lbl, MV, Inp, Divider } from './primitives';
@@ -257,31 +258,6 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
     return () => clearInterval(iv);
   }, []);
 
-  // Load roster from API on mount and when going live
-  const loadRoster = useCallback(async () => {
-    const token = localStorage.getItem('token');
-    const key = localStorage.getItem('sw-stream-key');
-    if (!token || !key) return;
-    try {
-      const res = await fetch(`/api/stage/roster?streamKey=${encodeURIComponent(key)}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!res.ok) return;
-      const { data } = await res.json();
-      if (data.onStage?.length) {
-        setGuests(data.onStage.map((p: { id: string; name: string; role: string }) => ({
-          id: p.id.slice(0, 8).split('').reduce((a: number, c: string) => a + c.charCodeAt(0), 0),
-          name: p.name, role: p.role, muted: false, cam: true, speaking: false, bitrate: 480, latency: 70, audioLevel: 0,
-        })));
-      }
-      if (data.waiting?.length) {
-        setGreenRoom(data.waiting.map((p: { id: string; name: string }) => ({ id: p.id, name: p.name, waiting: true })));
-      }
-    } catch { /* fall back to local state */ }
-  }, []);
-
-  useEffect(() => { loadRoster(); }, [loadRoster]);
-  useEffect(() => { if (isLive) loadRoster(); }, [isLive, loadRoster]);
 
   // Tick every 2s to refresh green room join-time display
   useEffect(() => { const iv = setInterval(() => setTick(t => t + 1), 2000); return () => clearInterval(iv); }, []);
@@ -1039,24 +1015,39 @@ const DEMO_ENTRIES: GoldenEntry[] = [
 
 export function GoldenWallPage() {
   const [entries, setEntries] = useState<GoldenEntry[]>(DEMO_ENTRIES);
+  const streamId = localStorage.getItem('activeStreamId') || 'demo';
 
   useEffect(() => {
-    const names = ['@nova_waves','@techkid_x','@smoothvibes','@daydream_co','@levelup_life'];
-    const messages = ['Absolutely fire! 🔥','You deserve it!','100% support 💪','Big love from ATL','Let the wall grow!'];
-    const tiers = ['Fan','Supporter','Ride or Die'] as const;
-    const iv = setInterval(() => {
-      const tier = tiers[Math.floor(Math.random()*3)];
-      const amts: Record<string,number[]> = { Fan:[200,300,500], Supporter:[1000,1500,2000], 'Ride or Die':[3000,5000,10000] };
-      const amount = amts[tier][Math.floor(Math.random()*3)];
+    const token = localStorage.getItem('token');
+    if (token && streamId !== 'demo') {
+      fetch(`/api/golden-wall/${streamId}`, { headers: { Authorization: `Bearer ${token}` } })
+        .then(r => r.json())
+        .then(d => {
+          if (d.success && d.data.length > 0) {
+            setEntries(d.data.map((e: { id:number; user:string; amount_cents:number; message:string; entry_type:string; tier:string; created_at:string }) => ({
+              id: e.id, user: e.user, amount: e.amount_cents,
+              message: e.message, type: e.entry_type as 'tip'|'gift',
+              tier: e.tier as 'Fan'|'Supporter'|'Ride or Die',
+              ts: new Date(e.created_at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}),
+            })));
+          }
+        })
+        .catch(() => {});
+    }
+
+    const socket = socketService.connect();
+    socket.emit('room:join', `stream:${streamId}`);
+    const onEntry = (e: { id:number; user:string; amountCents:number; message:string; entryType:string; tier:string; ts:string }) => {
       setEntries(prev => [{
-        id: Date.now(), type: (Math.random()>.5?'tip':'gift') as 'tip'|'gift',
-        user: names[Math.floor(Math.random()*5)],
-        message: messages[Math.floor(Math.random()*5)],
-        amount, tier, ts: new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}),
-      }, ...prev].slice(0,50));
-    }, 5000);
-    return () => clearInterval(iv);
-  }, []);
+        id: e.id, user: e.user, amount: e.amountCents,
+        message: e.message, type: e.entryType as 'tip'|'gift',
+        tier: e.tier as 'Fan'|'Supporter'|'Ride or Die',
+        ts: new Date(e.ts).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}),
+      }, ...prev].slice(0, 50));
+    };
+    socketService.on('golden_wall:entry', onEntry);
+    return () => { socketService.off('golden_wall:entry', onEntry); };
+  }, [streamId]);
 
   const totalCents = entries.reduce((s,e) => s+e.amount, 0);
 
@@ -1139,19 +1130,66 @@ interface AuraMsg { id:number; mode:AuraMode; text:string; ts:string; trigger:st
 export function AuraPage() {
   const [mode, setMode] = useState<AuraMode>('HYPE');
   const [enabled, setEnabled] = useState(false);
-  const [callCount, setCallCount] = useState(7);
-  const [log, setLog] = useState<AuraMsg[]>([
-    { id:1, mode:'HYPE', text:"Welcome everyone to the stream! Let's make some NOISE! 🔥", ts:'2:00 PM', trigger:'stream_start' },
-    { id:2, mode:'HYPE', text:"Someone just tipped $20! The generosity in this chat is UNREAL!", ts:'2:04 PM', trigger:'tip_received' },
-    { id:3, mode:'HYPE', text:"New viewer in the building! Let's show them what this community is about!", ts:'2:09 PM', trigger:'new_viewer' },
-  ]);
+  const [callCount, setCallCount] = useState(0);
+  const [triggering, setTriggering] = useState(false);
+  const [log, setLog] = useState<AuraMsg[]>([]);
+  const streamId = localStorage.getItem('activeStreamId') || 'demo';
 
-  const triggerAura = () => {
-    if (callCount >= 20) return;
-    const samples = AURA_SAMPLES[mode];
-    const text = samples[Math.floor(Math.random()*samples.length)];
-    setLog(prev => [{ id:Date.now(), mode, text, ts:new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}), trigger:'manual' }, ...prev]);
-    setCallCount(c => c+1);
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    if (!token || streamId === 'demo') {
+      setLog([
+        { id:1, mode:'HYPE', text:"Welcome everyone to the stream! Let's make some NOISE! 🔥", ts:'2:00 PM', trigger:'stream_start' },
+        { id:2, mode:'HYPE', text:"Someone just tipped — the generosity in this chat is UNREAL!", ts:'2:04 PM', trigger:'tip_received' },
+        { id:3, mode:'HYPE', text:"New viewer in the building! Let's show them what this community is about!", ts:'2:09 PM', trigger:'new_viewer' },
+      ]);
+      setCallCount(7);
+      return;
+    }
+    fetch(`/api/aura/log/${streamId}`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.json())
+      .then(d => {
+        if (d.success) {
+          setLog(d.data.map((e: { id:number; mode:string; response:string; trigger_type:string; created_at:string }) => ({
+            id: e.id, mode: e.mode as AuraMode, text: e.response, trigger: e.trigger_type,
+            ts: new Date(e.created_at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}),
+          })));
+          setCallCount(d.data.length % 20);
+        }
+      })
+      .catch(() => {});
+
+    const socket = socketService.connect();
+    socket.emit('room:join', `stream:${streamId}`);
+    const onAura = (e: { mode:string; text:string; trigger:string }) => {
+      setLog(prev => [{ id:Date.now(), mode:e.mode as AuraMode, text:e.text, trigger:e.trigger, ts:new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}) }, ...prev]);
+      setCallCount(c => Math.min(c+1,20));
+    };
+    socketService.on('aura:message', onAura);
+    return () => { socketService.off('aura:message', onAura); };
+  }, [streamId]);
+
+  const triggerAura = async () => {
+    if (callCount >= 20 || triggering) return;
+    const token = localStorage.getItem('token');
+    if (!token || streamId === 'demo') {
+      const samples = AURA_SAMPLES[mode];
+      const text = samples[Math.floor(Math.random()*samples.length)];
+      setLog(prev => [{ id:Date.now(), mode, text, ts:new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}), trigger:'manual' }, ...prev]);
+      setCallCount(c => c+1);
+      return;
+    }
+    setTriggering(true);
+    try {
+      const r = await fetch('/api/aura/trigger', {
+        method:'POST',
+        headers:{ 'Content-Type':'application/json', Authorization:`Bearer ${token}` },
+        body: JSON.stringify({ streamId, mode, trigger:'manual' }),
+      });
+      const d = await r.json();
+      if (d.success) setCallCount(d.data.callCount);
+    } catch {}
+    setTriggering(false);
   };
 
   const selectedMode = AURA_MODES.find(m => m.key===mode)!;
@@ -1221,7 +1259,7 @@ export function AuraPage() {
           color:callCount>=20?C.dim:selectedMode.color, fontWeight:600, fontSize:13,
           cursor:callCount>=20?'not-allowed':'pointer', padding:'12px 0',
         }}>
-          {callCount>=20?'CAP REACHED':'TRIGGER NOW'}
+          {callCount>=20?'CAP REACHED':triggering?'THINKING…':'TRIGGER NOW'}
         </button>
       </div>
 
