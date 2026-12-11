@@ -3,7 +3,6 @@ name: Deploy to VPS
 on:
   push:
     branches:
-      - claude/build-tsmooth-productions-Io9rh
       - main
 
 jobs:
