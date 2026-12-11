@@ -3,6 +3,7 @@ import { C, LANGUAGES } from './design';
 import { Btn, Inp, Sel } from './primitives';
 import { useChatBus, emitChat, startAutoChat, CHAT_INIT, translate } from './state';
 import { useApp } from './context';
+import { ReportModal } from './SafetyPanel';
 
 export default function UniversalChat({ height=400, pkSide=null as string|null, compact=false }) {
   const messages = useChatBus();
@@ -12,6 +13,7 @@ export default function UniversalChat({ height=400, pkSide=null as string|null, 
   const [filterLang, setFilterLang] = useState('all');
   const [translateAll, setTranslateAll] = useState(true);
   const [tipTarget, setTipTarget] = useState<string|null>(null);
+  const [reportTarget, setReportTarget] = useState<string|null>(null);
   const chatRef = useRef<HTMLDivElement>(null);
   const app = useApp();
 
@@ -61,6 +63,12 @@ export default function UniversalChat({ height=400, pkSide=null as string|null, 
                 <span style={{ fontSize:11, fontWeight:700, color:m.color||C.ghost }}>{m.user}</span>
                 {m.role==='host' && <span style={{ fontSize:9, background:`${C.gold}22`, color:C.gold, borderRadius:4, padding:'1px 5px', fontWeight:700 }}>HOST</span>}
                 <span style={{ fontFamily:"'IBM Plex Mono'", fontSize:11, color:C.dim, marginLeft:'auto' }}>{m.ts}</span>
+                <button
+                  onClick={e => { e.stopPropagation(); setReportTarget(m.user); }}
+                  aria-label={`Report ${m.user}`}
+                  className="sw-report-btn"
+                  style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 11, padding: '0 2px', minHeight: 20, color: 'transparent' }}
+                >⚑</button>
               </div>
               <span style={{ fontSize:12, color:C.snow, lineHeight:1.4 }}>
                 {translateAll ? translate(m.content, myLang, m.lang) : m.content}
@@ -111,6 +119,7 @@ export default function UniversalChat({ height=400, pkSide=null as string|null, 
           ))}
         </div>
       </div>
+      {reportTarget && <ReportModal targetUser={reportTarget} onClose={() => setReportTarget(null)} />}
     </div>
   );
 }

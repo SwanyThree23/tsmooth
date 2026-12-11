@@ -31,6 +31,8 @@ export const GLOBAL_CSS = `
 /* 44×44 tap targets for all interactive elements in the module */
 .sw-module button{min-height:44px;min-width:44px;}
 .sw-module button.sw-inline{min-height:unset;min-width:unset;}
+.sw-chat-msg:hover .sw-report-btn{color:rgba(240,62,62,0.4)!important}
+.sw-report-btn:hover{color:#F03E3E!important}
 `;
 
 export const REV_DATA = [

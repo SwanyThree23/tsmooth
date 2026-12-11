@@ -2,6 +2,21 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { C } from './design';
 import { Card, Btn, Badge, Lbl, Divider } from './primitives';
 
+// ── Audio level meter ─────────────────────────────────────────────────────────
+function AudioMeter({ level }: { level: number }) {
+  const bars = 12;
+  return (
+    <div style={{ display: 'flex', gap: 2, alignItems: 'flex-end', height: 24 }}>
+      {Array.from({ length: bars }, (_, i) => {
+        const threshold = (i + 1) / bars;
+        const active = level > threshold;
+        const color = i < 6 ? C.emerald : i < 10 ? C.amber : C.crimson;
+        return <div key={i} style={{ width: 5, height: 4 + i * 1.5, background: active ? color : C.bg3, borderRadius: 1, transition: 'background .08s' }} />;
+      })}
+    </div>
+  );
+}
+
 // ── Keyless RTMP credential generator ───────────────────────────────────────
 function genKey(): string {
   const seg = () => Math.random().toString(36).slice(2, 8).toUpperCase();
@@ -133,6 +148,46 @@ export function StudioPage() {
   const [showConfetti, setShowConfetti] = useState(false);
   const ingressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Camera pipeline
+  const [previewStream, setPreviewStream] = useState<MediaStream | null>(null);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [audioLevel, setAudioLevel] = useState(0);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const rafRef = useRef<number | null>(null);
+
+  const startCamera = useCallback(async () => {
+    setCameraError(null);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      setPreviewStream(stream);
+      if (videoRef.current) { videoRef.current.srcObject = stream; videoRef.current.play(); }
+      const ctx = new AudioContext();
+      const src = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      src.connect(analyser);
+      analyserRef.current = analyser;
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      const tick = () => {
+        analyser.getByteFrequencyData(data);
+        const avg = data.reduce((a, b) => a + b, 0) / data.length / 255;
+        setAudioLevel(avg);
+        rafRef.current = requestAnimationFrame(tick);
+      };
+      tick();
+    } catch (e: any) {
+      setCameraError(e.message || 'Camera access denied');
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      if (previewStream) previewStream.getTracks().forEach(t => t.stop());
+    };
+  }, [previewStream]);
+
   const simulateIngress = useCallback(() => {
     setIngress('connecting');
     ingressTimer.current = setTimeout(() => setIngress('live'), 3200);
@@ -183,6 +238,38 @@ export function StudioPage() {
           </div>
         </div>
         <Divider />
+      </Card>
+
+      {/* Camera preview */}
+      <Card style={{ marginBottom: 16 }}>
+        <Lbl>Camera Preview</Lbl>
+        <div style={{ fontSize: 11, color: C.ghost, marginBottom: 10 }}>Real-time preview with audio meter — confirm before going live.</div>
+        <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start' }}>
+          <div style={{ position: 'relative', width: 220, aspectRatio: '16/9', background: C.bg3, borderRadius: 8, overflow: 'hidden', border: `1px solid ${C.border}`, flexShrink: 0 }}>
+            {previewStream ? (
+              <video ref={videoRef} autoPlay muted playsInline style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+            ) : (
+              <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 32 }}>📷</div>
+            )}
+          </div>
+          <div style={{ flex: 1 }}>
+            {!previewStream && (
+              <Btn variant="sky" onClick={startCamera} style={{ marginBottom: 10 }}>Start Camera &amp; Mic</Btn>
+            )}
+            {previewStream && (
+              <div style={{ marginBottom: 10 }}>
+                <div style={{ fontSize: 11, color: C.ghost, marginBottom: 6, fontFamily: "'IBM Plex Mono'" }}>MIC LEVEL</div>
+                <AudioMeter level={audioLevel} />
+              </div>
+            )}
+            {cameraError && (
+              <div style={{ background: `${C.crimson}18`, border: `1px solid ${C.crimson}44`, borderRadius: 7, padding: '8px 12px', fontSize: 11, color: '#fca5a5' }}>{cameraError}</div>
+            )}
+            {previewStream && (
+              <Btn variant="ghost" size="sm" onClick={() => { previewStream.getTracks().forEach(t => t.stop()); setPreviewStream(null); setAudioLevel(0); }} style={{ marginTop: 8 }}>Stop Preview</Btn>
+            )}
+          </div>
+        </div>
       </Card>
 
       {/* Pre-flight checklist */}

@@ -5,6 +5,7 @@ import { Btn, Card, Badge, LiveDot, Lbl, MV, Inp, Divider } from './primitives';
 import { useViewers } from './state';
 import Chat from './Chat';
 import { useApp } from './context';
+import AgeGate from '../AgeGate';
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // TOP NAV
@@ -138,6 +139,8 @@ function SignalBars({ bitrate }: { bitrate: number }) {
 function fmt(s: number) { const m=Math.floor(s/60); return `${String(m).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`; }
 
 export function PanelPage({ isLive }: { isLive:boolean }) {
+  const [hostVerified, setHostVerified] = useState(false);
+  const [hostDenied, setHostDenied] = useState(false);
   const [guests, setGuests] = useState(INIT_GUESTS);
   const [layout, setLayout] = useState<LayoutMode>('grid');
   const [scene, setScene] = useState<SceneMode>('panel');
@@ -169,6 +172,18 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
 
   const stageGuests = scene==='solo'?guests.slice(0,1):scene==='interview'?guests.slice(0,2):guests;
   const cols = layout==='cinema'?'1fr':layout==='pip'?'1fr':'repeat(auto-fill,minmax(220px,1fr))';
+
+  if (!hostVerified) {
+    return hostDenied ? (
+      <div style={{ display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', minHeight:400, gap:16 }}>
+        <div style={{ fontSize:48 }}>🔞</div>
+        <div style={{ fontSize:16, fontWeight:700, color:C.snow }}>Hosting requires 21+</div>
+        <div style={{ fontSize:13, color:C.ghost, textAlign:'center', maxWidth:360, lineHeight:1.6 }}>You must be 21 or older to host or co-host a room on SeeWhy Live. You can still view streams as a viewer.</div>
+      </div>
+    ) : (
+      <AgeGate minAge={21} context="You must be 21 or older to host or co-host a room on SeeWhy Live." onConfirm={() => setHostVerified(true)} onDeny={() => setHostDenied(true)} />
+    );
+  }
 
   return (
     <div style={{ display:'grid', gridTemplateColumns:'1fr 300px', gap:16, animation:'fadeUp .35s ease' }}>
