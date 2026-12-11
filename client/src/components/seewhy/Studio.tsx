@@ -146,7 +146,7 @@ export function StudioPage() {
   const [pollQ, setPollQ] = useState('');
   const [pollOpts, setPollOpts] = useState('Yes,No,Maybe');
   const [showConfetti, setShowConfetti] = useState(false);
-  const ingressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // Camera pipeline
   const [previewStream, setPreviewStream] = useState<MediaStream | null>(null);
@@ -188,12 +188,33 @@ export function StudioPage() {
     };
   }, [previewStream]);
 
-  const simulateIngress = useCallback(() => {
-    setIngress('connecting');
-    ingressTimer.current = setTimeout(() => setIngress('live'), 3200);
-  }, []);
+  // Poll /api/ingest/status every 2 s; stop when live, restart when key changes
+  useEffect(() => {
+    if (pollRef.current) clearInterval(pollRef.current);
+    setIngress('idle');
 
-  useEffect(() => () => { if (ingressTimer.current) clearTimeout(ingressTimer.current); }, []);
+    const token = localStorage.getItem('token');
+    if (!token) return;
+
+    const check = async () => {
+      try {
+        const res = await fetch(`/api/ingest/status?key=${encodeURIComponent(streamKey)}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok) return;
+        const { data } = await res.json();
+        setIngress(data.live ? 'live' : 'idle');
+        if (data.live && pollRef.current) {
+          clearInterval(pollRef.current);
+          pollRef.current = null;
+        }
+      } catch { /* network hiccup — keep polling */ }
+    };
+
+    check();
+    pollRef.current = setInterval(check, 2000);
+    return () => { if (pollRef.current) clearInterval(pollRef.current); };
+  }, [streamKey]);
 
   const allChecked = Object.values(checklist).every(Boolean);
   const checkItem = (k: keyof typeof checklist) => setChecklist(p => ({ ...p, [k]: !p[k] }));
@@ -218,7 +239,7 @@ export function StudioPage() {
         <Badge color={ingress === 'live' ? C.emerald : ingress === 'connecting' ? C.amber : C.ghost}>
           {ingress === 'live' ? '● INGRESS CONNECTED' : ingress === 'connecting' ? '◌ CONNECTING…' : '○ INGRESS IDLE'}
         </Badge>
-        {ingress !== 'live' && <Btn variant="emerald" size="sm" onClick={simulateIngress}>Simulate Connect</Btn>}
+        {ingress === 'idle' && <span style={{ fontSize: 11, color: C.dim }}>Point OBS at the RTMP URL below to connect</span>}
       </div>
 
       {/* RTMP Credentials */}
