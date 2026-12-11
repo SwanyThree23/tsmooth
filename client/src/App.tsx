@@ -21,6 +21,7 @@ import TipJar from './components/TipJar';
 import Leaderboard from './components/Leaderboard';
 import RTMPFanout from './components/RTMPFanout';
 import SeeWhyLive from './components/SeeWhyLive';
+import EmbedPlayer from './components/EmbedPlayer';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, isLoading } = useAuth();
@@ -44,6 +45,7 @@ function AppRoutes() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+      <Route path="/embed/:streamKey" element={<EmbedPlayer />} />
       <Route
         path="/"
         element={
