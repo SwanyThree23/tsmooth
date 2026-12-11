@@ -30,6 +30,7 @@ import recordingsRoutes from './routes/recordings';
 import stageRoutes from './routes/stage';
 import destinationsRoutes from './routes/destinations';
 import whipRoutes from './routes/whip';
+import alertsRoutes from './routes/alerts';
 
 import { errorHandler } from './middleware/errorHandler';
 
@@ -129,6 +130,7 @@ app.use('/api/recordings', recordingsRoutes);
 app.use('/api/stage', stageRoutes);
 app.use('/api/destinations', destinationsRoutes);
 app.use('/api/whip', whipRoutes);
+app.use('/api/alerts', alertsRoutes);
 
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString(), version: '2.0.0' });
