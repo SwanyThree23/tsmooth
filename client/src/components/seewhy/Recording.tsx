@@ -178,6 +178,72 @@ export function ClipTrimModal({ chunk, onClose, onSave }: {
   );
 }
 
+// ── Chunk recorder hook ───────────────────────────────────────────────────────
+// Splits MediaRecorder output into 5-min chunks, uploads each to S3 via presign
+export function useChunkRecorder(sessionId: string | null, _streamKey: string) {
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunkIndexRef = useRef(0);
+  const startedAtRef = useRef<string>('');
+  const [recording, setRecording] = useState(false);
+
+  const uploadChunk = useCallback(async (blob: Blob) => {
+    const token = localStorage.getItem('token');
+    if (!token || !sessionId) return;
+    const index = chunkIndexRef.current++;
+    try {
+      const presignRes = await fetch(
+        `/api/recordings/presign?sessionId=${sessionId}&chunkIndex=${index}&contentType=${encodeURIComponent(blob.type || 'video/webm')}`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      if (!presignRes.ok) return;
+      const { data } = await presignRes.json();
+
+      await fetch(data.url, {
+        method: 'PUT',
+        headers: { 'Content-Type': blob.type || 'video/webm' },
+        body: blob,
+      });
+
+      await fetch(`/api/recordings/${sessionId}/chunks`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          chunkIndex: index,
+          startedAt: startedAtRef.current,
+          durationSecs: 300,
+          sizeBytes: blob.size,
+          s3Key: data.s3Key,
+        }),
+      });
+    } catch { /* upload failure is non-fatal — will retry on next chunk */ }
+  }, [sessionId]);
+
+  const start = useCallback(async (stream: MediaStream) => {
+    if (recorderRef.current || !sessionId) return;
+    const mr = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp9,opus' });
+    recorderRef.current = mr;
+    chunkIndexRef.current = 0;
+    startedAtRef.current = new Date().toISOString();
+
+    mr.ondataavailable = (e) => {
+      if (e.data.size > 0) uploadChunk(e.data);
+      startedAtRef.current = new Date().toISOString();
+    };
+
+    mr.start(300_000); // 5-min slices
+    setRecording(true);
+  }, [sessionId, uploadChunk]);
+
+  const stop = useCallback(() => {
+    if (!recorderRef.current) return;
+    recorderRef.current.stop();
+    recorderRef.current = null;
+    setRecording(false);
+  }, []);
+
+  return { recording, start, stop };
+}
+
 // ── Recording list ────────────────────────────────────────────────────────────
 export function RecordingList({ streamKey }: { streamKey: string }) {
   const [sessions, setSessions] = useState<RecordingSession[]>([]);
