@@ -3003,12 +3003,37 @@ const DEMO_CLIPS: Clip[] = [
 ];
 
 export function ClipsPage() {
+  const token = localStorage.getItem('token');
   const [clips, setClips] = useState<Clip[]>(DEMO_CLIPS);
   const [filter, setFilter] = useState<'all'|'drafts'|'published'>('all');
   const [editing, setEditing] = useState<string|null>(null);
 
-  const updateClip = (id: string, patch: Partial<Clip>) =>
+  useEffect(() => {
+    if (!token) return;
+    fetch('/api/clips', { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.json())
+      .then(d => {
+        if (d.success && d.data.length > 0) {
+          setClips(d.data.map((c: { id: number; title: string; stream_title: string; stream_date: string; duration_secs: number; in_pct: number; out_pct: number; published: boolean }) => ({
+            id: String(c.id), title: c.title, streamTitle: c.stream_title,
+            streamDate: new Date(c.stream_date).toLocaleDateString(),
+            durationSecs: c.duration_secs, inPct: c.in_pct, outPct: c.out_pct, published: c.published,
+          })));
+        }
+      })
+      .catch(() => {});
+  }, [token]);
+
+  const updateClip = (id: string, patch: Partial<Clip>) => {
     setClips(cs => cs.map(c => c.id === id ? { ...c, ...patch } : c));
+    if (!token) return;
+    const { inPct, outPct, published, title } = patch;
+    fetch(`/api/clips/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type':'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ inPct, outPct, published, title }),
+    }).catch(() => {});
+  };
   const fmtS = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   const displayed = clips.filter(c =>
     filter === 'all' || (filter === 'published' ? c.published : !c.published)
@@ -3061,7 +3086,10 @@ export function ClipsPage() {
                   <Btn size="sm" variant="ghost" onClick={() => setEditing(isEditing ? null : clip.id)}>✂ {isEditing ? 'Done' : 'Trim'}</Btn>
                   {!clip.published && <Btn size="sm" variant="emerald" onClick={() => updateClip(clip.id, { published: true })}>▶ Publish</Btn>}
                   <Btn size="sm" variant="ghost" onClick={() => navigator.clipboard.writeText(`https://seewhylive.online/clip/${clip.id}`)}>📤 Share</Btn>
-                  <Btn size="sm" variant="ghost" style={{ color:C.crimson }} onClick={() => setClips(cs => cs.filter(c => c.id !== clip.id))}>🗑</Btn>
+                  <Btn size="sm" variant="ghost" style={{ color:C.crimson }} onClick={() => {
+                    setClips(cs => cs.filter(c => c.id !== clip.id));
+                    if (token) fetch(`/api/clips/${clip.id}`, { method:'DELETE', headers:{ Authorization:`Bearer ${token}` } }).catch(()=>{});
+                  }}>🗑</Btn>
                 </div>
               </div>
             </div>
@@ -3394,7 +3422,33 @@ export function SettingsPage() {
   const [emails, setEmails] = useState({ sub:true, tip:true, follow:false, raid:true, pk:true });
   const [saved, setSaved] = useState(false);
 
-  const save = () => { setSaved(true); setTimeout(() => setSaved(false), 2500); };
+  const token2 = localStorage.getItem('token');
+
+  useEffect(() => {
+    if (!token2) return;
+    fetch('/api/user-settings', { headers: { Authorization: `Bearer ${token2}` } })
+      .then(r => r.json())
+      .then(d => {
+        if (d.success && d.data) {
+          const s = d.data;
+          if (s.stream_title_tpl) setStreamTitle(s.stream_title_tpl);
+          if (s.default_privacy) setDefaultPrivacy(s.default_privacy as 'public'|'members'|'private');
+          setEmails({ sub: s.email_subs, tip: s.email_tips, follow: s.email_follows, raid: s.email_raids, pk: s.email_milestones });
+        }
+      })
+      .catch(() => {});
+  }, [token2]);
+
+  const save = () => {
+    if (token2) {
+      fetch('/api/user-settings', {
+        method: 'PUT',
+        headers: { 'Content-Type':'application/json', Authorization: `Bearer ${token2}` },
+        body: JSON.stringify({ streamTitleTpl: streamTitle, defaultPrivacy, emailTips: emails.tip, emailSubs: emails.sub, emailFollows: emails.follow, emailRaids: emails.raid, emailMilestones: emails.pk }),
+      }).catch(() => {});
+    }
+    setSaved(true); setTimeout(() => setSaved(false), 2500);
+  };
 
   const AVATAR_COLORS = [C.gold, C.violet, C.emerald, C.crimson, C.sky, C.amber, C.accent];
 
@@ -3513,6 +3567,7 @@ const DEFAULT_GIFTS: Gift[] = [
 const GIFT_ICONS = ['💝','🌟','🔥','💎','👑','🚀','💰','🏆','🎯','🎲','⚡','🌈','🦁','🐉','🎸','🏅'] as const;
 
 export function GiftShopPage() {
+  const token = localStorage.getItem('token');
   const [gifts, setGifts] = useState<Gift[]>(DEFAULT_GIFTS);
   const [editingId, setEditingId] = useState<string|null>(null);
   const [addOpen, setAddOpen] = useState(false);
@@ -3520,12 +3575,44 @@ export function GiftShopPage() {
   const [newName, setNewName] = useState('');
   const [newPrice, setNewPrice] = useState('300');
 
-  const updateGift = (id: string, patch: Partial<Gift>) =>
+  useEffect(() => {
+    if (!token) return;
+    fetch('/api/gift-shop', { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.json())
+      .then(d => {
+        if (d.success && d.data.length > 0) {
+          setGifts(d.data.map((g: { id: number; icon: string; name: string; price_cents: number; active: boolean }) => ({
+            id: String(g.id), icon: g.icon, name: g.name, priceCents: g.price_cents, active: g.active,
+          })));
+        }
+      })
+      .catch(() => {});
+  }, [token]);
+
+  const updateGift = (id: string, patch: Partial<Gift>) => {
     setGifts(gs => gs.map(g => g.id===id ? {...g,...patch} : g));
+    if (!token) return;
+    const { name, priceCents, active, icon } = patch;
+    fetch(`/api/gift-shop/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type':'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ name, priceCents, active, icon }),
+    }).catch(() => {});
+  };
 
   const addGift = () => {
-    const price = Math.max(1, parseInt(newPrice, 10) || 0);
-    setGifts(gs => [...gs, { id:`g${Date.now()}`, icon:newIcon, name:newName||'Custom', priceCents:price, active:true }]);
+    const price = Math.max(50, parseInt(newPrice, 10) || 50);
+    if (!token) {
+      setGifts(gs => [...gs, { id:`g${Date.now()}`, icon:newIcon, name:newName||'Custom', priceCents:price, active:true }]);
+    } else {
+      fetch('/api/gift-shop', {
+        method: 'POST',
+        headers: { 'Content-Type':'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ icon:newIcon, name:newName||'Custom', priceCents:price }),
+      }).then(r => r.json()).then(d => {
+        if (d.success) setGifts(gs => [...gs, { id:String(d.data.id), icon:d.data.icon, name:d.data.name, priceCents:d.data.price_cents, active:d.data.active }]);
+      }).catch(() => {});
+    }
     setAddOpen(false); setNewName(''); setNewPrice('300');
   };
 
@@ -3595,7 +3682,10 @@ export function GiftShopPage() {
                 <div style={{ display:'flex', gap:6 }}>
                   <button onClick={() => setEditingId(isEditing?null:g.id)} style={{ flex:1, background:isEditing?`${C.gold}22`:C.bg3, border:`1px solid ${isEditing?C.gold:C.border}`, color:isEditing?C.gold:C.ghost, borderRadius:7, padding:'5px 0', fontSize:10, fontWeight:700, cursor:'pointer' }}>{isEditing?'✓ Save':'✏ Edit'}</button>
                   <button onClick={() => updateGift(g.id, {active:!g.active})} style={{ flex:1, background:g.active?`${C.emerald}18`:C.bg3, border:`1px solid ${g.active?C.emerald:C.border}`, color:g.active?C.emerald:C.ghost, borderRadius:7, padding:'5px 0', fontSize:10, fontWeight:700, cursor:'pointer' }}>{g.active?'ON':'OFF'}</button>
-                  <button onClick={() => setGifts(gs => gs.filter(x => x.id!==g.id))} style={{ background:C.bg3, border:`1px solid ${C.border}`, color:C.dim, borderRadius:7, padding:'5px 8px', fontSize:10, cursor:'pointer' }}>🗑</button>
+                  <button onClick={() => {
+                    setGifts(gs => gs.filter(x => x.id!==g.id));
+                    if (token) fetch(`/api/gift-shop/${g.id}`, { method:'DELETE', headers:{ Authorization:`Bearer ${token}` } }).catch(()=>{});
+                  }} style={{ background:C.bg3, border:`1px solid ${C.border}`, color:C.dim, borderRadius:7, padding:'5px 8px', fontSize:10, cursor:'pointer' }}>🗑</button>
                 </div>
               </div>
             </div>
@@ -3939,14 +4029,24 @@ const SW_SOFTWARE_GUIDES = {
 } as const;
 
 export function StreamKeyPage() {
-  const rawKey = localStorage.getItem('sw-stream-key') ?? 'sw_live_a3f9b2c8d1e4f7g8';
+  const token = localStorage.getItem('token');
+  const [streamKey, setStreamKey] = useState('');
+  const [loading, setLoading] = useState(true);
   const [revealed, setRevealed] = useState(false);
   const [rotating, setRotating] = useState(false);
   const [rotated, setRotated] = useState(false);
   const [copied, setCopied] = useState<string|null>(null);
+
+  useEffect(() => {
+    if (!token) { setLoading(false); return; }
+    fetch('/api/stream-key', { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.json())
+      .then(d => { if (d.success) setStreamKey(d.data.key); })
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  }, [token]);
   const [softTab, setSoftTab] = useState<'obs'|'streamlabs'|'larix'>('obs');
 
-  const streamKey = rotated ? 'sw_live_x9y8z7w6v5u4' : rawKey;
   const rtmpServer = 'rtmp://seewhylive.online/live';
   const rtmpFull   = `${rtmpServer}/${streamKey}`;
   const whipUrl    = `https://seewhylive.online/api/whip/${streamKey}`;
@@ -3965,6 +4065,8 @@ export function StreamKeyPage() {
 
   const guides = SW_SOFTWARE_GUIDES[softTab];
 
+  if (loading) return <div style={{ color:C.dim, padding:32, textAlign:'center' }}>Loading…</div>;
+
   return (
     <div style={{ display:'flex', flexDirection:'column', gap:20, animation:'fadeUp .35s ease' }}>
       <div>
@@ -3976,7 +4078,7 @@ export function StreamKeyPage() {
         <Lbl>STREAM KEY</Lbl>
         <div style={{ display:'flex', gap:8, marginBottom:12 }}>
           <div style={{ flex:1, background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'9px 13px', fontFamily:"'IBM Plex Mono'", fontSize:11, color:C.sky, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>
-            {revealed ? streamKey : '●'.repeat(Math.min(streamKey.length, 28))}
+            {streamKey ? (revealed ? streamKey : '●'.repeat(Math.min(streamKey.length, 28))) : '—'}
           </div>
           <button onClick={() => setRevealed(v => !v)} style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'0 12px', cursor:'pointer', fontSize:14 }}>{revealed ? '🙈' : '👁'}</button>
           <CopyBtn text={streamKey} label="key" />
@@ -3987,7 +4089,13 @@ export function StreamKeyPage() {
           <div style={{ background:`${C.crimson}0A`, border:`1px solid ${C.crimson}33`, borderRadius:9, padding:'12px 14px' }}>
             <div style={{ fontSize:12, color:C.snow, marginBottom:10 }}>⚠️ Rotating your key will disconnect any active stream software. Update OBS/Streamlabs after rotating.</div>
             <div style={{ display:'flex', gap:8 }}>
-              <Btn variant="ghost" size="sm" style={{ color:C.crimson }} onClick={() => { setRotated(true); setRotating(false); setRevealed(false); }}>Confirm Rotate</Btn>
+              <Btn variant="ghost" size="sm" style={{ color:C.crimson }} onClick={() => {
+            if (!token) return;
+            fetch('/api/stream-key/rotate', { method:'POST', headers:{ Authorization:`Bearer ${token}` } })
+              .then(r => r.json()).then(d => { if (d.success) setStreamKey(d.data.key); })
+              .catch(() => {});
+            setRotated(true); setRotating(false); setRevealed(false);
+          }}>Confirm Rotate</Btn>
               <Btn variant="ghost" size="sm" onClick={() => setRotating(false)}>Cancel</Btn>
             </div>
           </div>
@@ -4138,6 +4246,7 @@ const PROFILE_AVATAR_COLORS = ['#D4AF37','#A78BFA','#34D399','#FF1564','#38BDF8'
 
 export function ProfilePage() {
   const app = useApp();
+  const token = localStorage.getItem('token');
   const [displayName, setDisplayName] = useState(app?.username ?? 'T-Smooth');
   const [handle, setHandle] = useState('tsmooth');
   const [bio, setBio] = useState('Domino artist & entertainer. Home of the Washington Classic. Live every Friday 🎲');
@@ -4146,10 +4255,41 @@ export function ProfilePage() {
   const [tipEnabled, setTipEnabled] = useState(true);
   const [subEnabled, setSubEnabled] = useState(true);
   const [copied, setCopied] = useState(false);
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    if (!token) return;
+    fetch('/api/profile', { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.json())
+      .then(d => {
+        if (d.success && d.data) {
+          const p = d.data;
+          if (p.handle) setHandle(p.handle);
+          if (p.display_name) setDisplayName(p.display_name);
+          if (p.bio) setBio(p.bio);
+          if (p.avatar_color) setAvatarColor(p.avatar_color);
+          if (p.banner_color) setBannerColor(p.banner_color);
+          setTipEnabled(p.show_tip_btn ?? true);
+          setSubEnabled(p.show_sub_btn ?? true);
+        }
+      })
+      .catch(() => {});
+  }, [token]);
 
   const profileUrl = `https://seewhylive.online/@${handle}`;
 
   const copyLink = () => { navigator.clipboard.writeText(profileUrl); setCopied(true); setTimeout(() => setCopied(false), 2000); };
+
+  const saveProfile = () => {
+    if (token) {
+      fetch('/api/profile', {
+        method: 'PUT',
+        headers: { 'Content-Type':'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ handle, displayName, bio, avatarColor, bannerColor, showTipBtn: tipEnabled, showSubBtn: subEnabled }),
+      }).catch(() => {});
+    }
+    setSaved(true); setTimeout(() => setSaved(false), 2500);
+  };
 
   return (
     <div style={{ display:'flex', flexDirection:'column', gap:20, animation:'fadeUp .35s ease' }}>
@@ -4229,7 +4369,7 @@ export function ProfilePage() {
         </div>
       </div>
 
-      <Btn variant="gold" full onClick={() => { navigator.clipboard.writeText(profileUrl); copyLink(); }}>✓ Save Profile</Btn>
+      <Btn variant="gold" full onClick={saveProfile}>{saved ? '✓ SAVED' : '✓ Save Profile'}</Btn>
     </div>
   );
 }

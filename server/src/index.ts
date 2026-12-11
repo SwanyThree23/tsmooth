@@ -39,6 +39,12 @@ import analyticsRoutes from './routes/analytics';
 import videoPostsRoutes from './routes/videoposts';
 import tiersRoutes from './routes/tiers';
 import characterBibleRoutes from './routes/characterbible';
+import scheduleRoutes from './routes/schedule';
+import giftshopRoutes from './routes/giftshop';
+import clipsRoutes from './routes/clips';
+import streamKeyRoutes from './routes/streamkey';
+import profileRoutes from './routes/profile';
+import userSettingsRoutes from './routes/usersettings';
 
 import { errorHandler } from './middleware/errorHandler';
 
@@ -182,6 +188,12 @@ app.use('/api/analytics', analyticsRoutes);
 app.use('/api/video-posts', videoPostsRoutes);
 app.use('/api/tiers', tiersRoutes);
 app.use('/api/character-bible', characterBibleRoutes);
+app.use('/api/schedule', scheduleRoutes);
+app.use('/api/gift-shop', giftshopRoutes);
+app.use('/api/clips', clipsRoutes);
+app.use('/api/stream-key', streamKeyRoutes);
+app.use('/api/profile', profileRoutes);
+app.use('/api/user-settings', userSettingsRoutes);
 
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString(), version: '2.0.0' });
