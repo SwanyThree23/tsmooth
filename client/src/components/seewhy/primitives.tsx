@@ -63,19 +63,20 @@ export const LiveDot = ({ color=C.crimson, size=7 }: { color?:string; size?:numb
 export const Divider = ({ style }: { style?: React.CSSProperties }) =>
   <div style={{ height:1, background:C.border, ...style }} />;
 
-export const Inp = ({ value, onChange, placeholder, type='text', onKeyDown, style, rows }: {
+export const Inp = ({ value, onChange, placeholder, type='text', onKeyDown, style, rows, disabled }: {
   value:string; onChange:(e:React.ChangeEvent<HTMLInputElement|HTMLTextAreaElement>)=>void;
   placeholder?:string; type?:string; onKeyDown?:(e:React.KeyboardEvent)=>void;
-  style?:React.CSSProperties; rows?:number;
+  style?:React.CSSProperties; rows?:number; disabled?:boolean;
 }) => {
   const base: React.CSSProperties = {
     background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8,
     padding:'9px 13px', color:C.snow, fontSize:13, width:'100%',
-    fontFamily:"'DM Sans',sans-serif", outline:'none', resize:'none', ...style
+    fontFamily:"'DM Sans',sans-serif", outline:'none', resize:'none',
+    opacity: disabled ? 0.5 : 1, ...style
   };
   return rows
-    ? <textarea value={value} onChange={onChange} placeholder={placeholder} onKeyDown={onKeyDown} rows={rows} style={base as React.CSSProperties} />
-    : <input type={type} value={value} onChange={onChange} placeholder={placeholder} onKeyDown={onKeyDown} style={base} />;
+    ? <textarea value={value} onChange={onChange} placeholder={placeholder} onKeyDown={onKeyDown} rows={rows} disabled={disabled} style={base as React.CSSProperties} />
+    : <input type={type} value={value} onChange={onChange} placeholder={placeholder} onKeyDown={onKeyDown} disabled={disabled} style={base} />;
 };
 
 export const Sel = ({ value, onChange, options, style }: {

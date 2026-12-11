@@ -36,6 +36,7 @@ import goldenWallRoutes from './routes/goldenwall';
 import subscriptionsRoutes from './routes/subscriptions';
 import paywallRoutes from './routes/paywall';
 import analyticsRoutes from './routes/analytics';
+import videoPostsRoutes from './routes/videoposts';
 
 import { errorHandler } from './middleware/errorHandler';
 
@@ -147,6 +148,7 @@ app.use('/api/golden-wall', goldenWallRoutes);
 app.use('/api/subscriptions', subscriptionsRoutes);
 app.use('/api/paywall', paywallRoutes);
 app.use('/api/analytics', analyticsRoutes);
+app.use('/api/video-posts', videoPostsRoutes);
 
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString(), version: '2.0.0' });

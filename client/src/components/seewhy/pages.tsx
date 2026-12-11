@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { socketService } from '../../services/socket';
 import { BarChart, Bar, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts';
 import { C, REV_DATA, PAGES, TICKER } from './design';
@@ -1397,6 +1397,240 @@ export function AuraPage() {
           })}
         </div>
       </div>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// VIDEO POSTS PAGE  (Creator/Pro/Studio tier — 10-min uploads)
+// ═══════════════════════════════════════════════════════════════════════════════
+
+interface VideoPost {
+  id: string;
+  title: string;
+  description: string | null;
+  duration_secs: number | null;
+  size_bytes: number | null;
+  status: 'uploading' | 'processing' | 'ready' | 'error';
+  paywall: boolean;
+  view_count: number;
+  created_at: string;
+}
+
+function fmtBytes(b: number) {
+  if (b > 1_000_000_000) return `${(b / 1_000_000_000).toFixed(1)} GB`;
+  if (b > 1_000_000) return `${(b / 1_000_000).toFixed(1)} MB`;
+  return `${Math.round(b / 1000)} KB`;
+}
+
+function fmtDur(s: number) {
+  const m = Math.floor(s / 60);
+  const sec = Math.floor(s % 60);
+  return `${m}:${String(sec).padStart(2, '0')}`;
+}
+
+function StatusBadge({ status }: { status: VideoPost['status'] }) {
+  const map: Record<VideoPost['status'], [string, string]> = {
+    uploading:  ['↑ UPLOADING',  C.amber],
+    processing: ['⚙ PROCESSING', C.sky],
+    ready:      ['✓ READY',      C.emerald],
+    error:      ['✗ ERROR',      C.crimson],
+  };
+  const [label, color] = map[status];
+  return <Badge color={color} style={{ fontSize: 9 }}>{label}</Badge>;
+}
+
+export function VideoPostsPage() {
+  const [posts, setPosts] = useState<VideoPost[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [uploading, setUploading] = useState(false);
+  const [uploadPct, setUploadPct] = useState(0);
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [paywall, setPaywall] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [editId, setEditId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const streamKey = (() => { try { return localStorage.getItem('sw-stream-key') || ''; } catch { return ''; } })();
+
+  const load = useCallback(async () => {
+    const token = localStorage.getItem('token');
+    if (!token || !streamKey) { setLoading(false); return; }
+    try {
+      const res = await fetch(`/api/video-posts?streamKey=${encodeURIComponent(streamKey)}`, { headers: { Authorization: `Bearer ${token}` } });
+      if (res.ok) { const { data } = await res.json(); setPosts(data as VideoPost[]); }
+    } catch { /* silent */ } finally { setLoading(false); }
+  }, [streamKey]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const handleUpload = async (file: File) => {
+    if (!title.trim()) { setError('Enter a title first'); return; }
+    if (file.size > 2_000_000_000) { setError('File must be under 2 GB'); return; }
+    const token = localStorage.getItem('token');
+    if (!token || !streamKey) { setError('Not logged in'); return; }
+    setError(null);
+    setUploading(true);
+    setUploadPct(0);
+    try {
+      const createRes = await fetch('/api/video-posts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ streamKey, title: title.trim(), description: description.trim() || undefined, contentType: file.type || 'video/mp4', paywall }),
+      });
+      if (!createRes.ok) throw new Error((await createRes.json().catch(() => ({}))).error || 'Create failed');
+      const { data: { id, uploadUrl } } = await createRes.json();
+
+      // XHR for upload progress
+      await new Promise<void>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.upload.onprogress = (e) => { if (e.lengthComputable) setUploadPct(Math.floor(e.loaded / e.total * 100)); };
+        xhr.onload = () => xhr.status < 300 ? resolve() : reject(new Error(`S3 upload failed: ${xhr.status}`));
+        xhr.onerror = () => reject(new Error('Upload failed'));
+        xhr.open('PUT', uploadUrl);
+        xhr.setRequestHeader('Content-Type', file.type || 'video/mp4');
+        xhr.send(file);
+      });
+
+      await fetch(`/api/video-posts/${id}/ready`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ sizeBytes: file.size }),
+      });
+
+      setTitle(''); setDescription(''); setPaywall(false);
+      await load();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Upload failed');
+    } finally {
+      setUploading(false);
+      setUploadPct(0);
+    }
+  };
+
+  const saveEdit = async () => {
+    if (!editId || !editTitle.trim()) return;
+    const token = localStorage.getItem('token');
+    if (!token) return;
+    await fetch(`/api/video-posts/${editId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ title: editTitle.trim() }),
+    });
+    setEditId(null);
+    await load();
+  };
+
+  const deletePost = async (id: string) => {
+    const token = localStorage.getItem('token');
+    if (!token) return;
+    await fetch(`/api/video-posts/${id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
+    setPosts(p => p.filter(x => x.id !== id));
+  };
+
+  return (
+    <div style={{ padding: 20, maxWidth: 700, margin: '0 auto' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 20 }}>
+        <div style={{ fontSize: 18, fontWeight: 800, color: C.snow, fontFamily: "'DM Sans'" }}>VIDEO POSTS</div>
+        <Badge color={C.sky}>Creator+</Badge>
+        <span style={{ fontSize: 11, color: C.dim }}>Up to 10 min · stored 30 days</span>
+      </div>
+
+      {/* Upload form */}
+      <Card style={{ marginBottom: 20 }}>
+        <Lbl>Upload a Video</Lbl>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <Inp
+            value={title}
+            onChange={e => setTitle(e.target.value)}
+            placeholder="Video title…"
+            disabled={uploading}
+          />
+          <Inp
+            value={description}
+            onChange={e => setDescription(e.target.value)}
+            placeholder="Description (optional)"
+            disabled={uploading}
+          />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <button
+              onClick={() => setPaywall(p => !p)}
+              aria-pressed={paywall}
+              style={{ background: paywall ? `${C.gold}22` : C.bg3, border: `1px solid ${paywall ? C.gold : C.border}`, borderRadius: 7, padding: '5px 12px', fontSize: 11, color: paywall ? C.gold : C.ghost, cursor: 'pointer' }}
+            >
+              {paywall ? '🔒 Paywall ON' : '🔓 Paywall OFF'}
+            </button>
+            <span style={{ fontSize: 10, color: C.dim }}>Paywall requires viewer subscription to watch</span>
+          </div>
+
+          {error && <div style={{ background: `${C.crimson}18`, border: `1px solid ${C.crimson}44`, borderRadius: 7, padding: '7px 12px', fontSize: 11, color: '#fca5a5' }}>{error}</div>}
+
+          {uploading ? (
+            <div style={{ background: C.bg3, borderRadius: 8, overflow: 'hidden', height: 8 }}>
+              <div style={{ height: '100%', width: `${uploadPct}%`, background: C.emerald, transition: 'width .3s', borderRadius: 8 }} />
+            </div>
+          ) : (
+            <div>
+              <input
+                ref={fileRef}
+                type="file"
+                accept="video/*"
+                style={{ display: 'none' }}
+                onChange={e => { const f = e.target.files?.[0]; if (f) handleUpload(f); e.target.value = ''; }}
+              />
+              <Btn
+                variant="emerald"
+                disabled={!title.trim() || !streamKey}
+                onClick={() => fileRef.current?.click()}
+              >
+                Choose Video File
+              </Btn>
+              {!streamKey && <span style={{ fontSize: 11, color: C.amber, marginLeft: 10 }}>Open Studio first to set stream key</span>}
+            </div>
+          )}
+        </div>
+      </Card>
+
+      {/* Post list */}
+      {loading ? (
+        <div style={{ fontSize: 11, color: C.dim, padding: 8 }}>Loading…</div>
+      ) : posts.length === 0 ? (
+        <div style={{ fontSize: 11, color: C.dim, padding: 8 }}>No video posts yet — upload your first clip above.</div>
+      ) : (
+        posts.map(p => (
+          <Card key={p.id} style={{ marginBottom: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+              <div style={{ width: 80, height: 48, background: C.bg3, borderRadius: 6, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22, flexShrink: 0 }}>🎬</div>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                {editId === p.id ? (
+                  <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
+                    <Inp value={editTitle} onChange={e => setEditTitle(e.target.value)} style={{ flex: 1 }} />
+                    <Btn size="sm" variant="emerald" onClick={saveEdit}>Save</Btn>
+                    <Btn size="sm" variant="ghost" onClick={() => setEditId(null)}>Cancel</Btn>
+                  </div>
+                ) : (
+                  <div style={{ fontSize: 13, fontWeight: 600, color: C.snow, marginBottom: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.title}</div>
+                )}
+                {p.description && <div style={{ fontSize: 11, color: C.ghost, marginBottom: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.description}</div>}
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <StatusBadge status={p.status} />
+                  {p.paywall && <Badge color={C.gold} style={{ fontSize: 9 }}>🔒 PAYWALL</Badge>}
+                  {p.duration_secs != null && <span style={{ fontSize: 10, color: C.dim }}>{fmtDur(p.duration_secs)}</span>}
+                  {p.size_bytes != null && <span style={{ fontSize: 10, color: C.dim }}>{fmtBytes(p.size_bytes)}</span>}
+                  <span style={{ fontSize: 10, color: C.dim }}>👁 {p.view_count}</span>
+                  <span style={{ fontSize: 10, color: C.dim }}>{new Date(p.created_at).toLocaleDateString()}</span>
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                <Btn size="sm" variant="ghost" onClick={() => { setEditId(p.id); setEditTitle(p.title); }}>✏</Btn>
+                <Btn size="sm" variant="ghost" style={{ color: C.crimson }} onClick={() => deletePost(p.id)}>✕</Btn>
+              </div>
+            </div>
+          </Card>
+        ))
+      )}
     </div>
   );
 }
