@@ -108,6 +108,13 @@ io.on('connection', (socket) => {
   socket.on('stage:request', (data: { roomId?: string; name?: string; topic?: string; requestId?: string }) => {
     if (data.roomId) socket.to(data.roomId).emit('stage:request', { name: data.name, topic: data.topic, requestId: data.requestId || socket.id });
   });
+  // Drama twist voting
+  socket.on('twist:launch', (data: { roomId?: string; poll?: unknown }) => {
+    if (data.roomId) socket.to(data.roomId).emit('twist:launch', { poll: data.poll });
+  });
+  socket.on('twist:vote', (data: { roomId?: string; optionIndex?: number }) => {
+    if (data.roomId) socket.to(data.roomId).emit('twist:vote', { optionIndex: data.optionIndex });
+  });
 
   // Streaming events
   socket.on('stream:status', (data) => { io.emit('stream:status', data); });

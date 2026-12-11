@@ -58,10 +58,18 @@ const YT_VIDEOS = [
   { id:'jNQXAC9IVRw', title:'AIverse Podcast — AI Tools 2026', channel:'AIverse', live:false },
 ];
 
+interface TwistOption { label: string; votes: number; }
+interface TwistPoll { question: string; options: TwistOption[]; open: boolean; winner: string | null; }
+
 export function WatchPartyPage() {
   const [activeVideo, setActiveVideo] = useState(YT_VIDEOS[0]);
   const [synced, setSynced] = useState(true);
   const [reactions, setReactions] = useState<{id:number;emoji:string;x:number}[]>([]);
+  const [twistPoll, setTwistPoll] = useState<TwistPoll | null>(null);
+  const [showTwistSetup, setShowTwistSetup] = useState(false);
+  const [twistQ, setTwistQ] = useState('');
+  const [twistOpts, setTwistOpts] = useState('The hero forgives the villain,The hero exposes the villain,Plot twist: they were family');
+  const [twistBurst, setTwistBurst] = useState(false);
   const viewers = useViewers();
   const partyRoom = `watchparty:${activeVideo.id}`;
 
@@ -77,11 +85,21 @@ export function WatchPartyPage() {
       const v = YT_VIDEOS.find(x => x.id === data.videoId);
       if (v && synced) setActiveVideo(v);
     };
+    const onTwistVote = (data: { optionIndex: number }) => {
+      setTwistPoll(p => p && p.open ? { ...p, options: p.options.map((o, i) => i === data.optionIndex ? { ...o, votes: o.votes + 1 } : o) } : p);
+    };
+    const onTwistLaunch = (data: { poll: TwistPoll }) => {
+      setTwistPoll({ ...data.poll, open: true, winner: null });
+    };
     socketService.on('party:reaction', onReaction);
     socketService.on('party:sync', onSync);
+    socketService.on('twist:vote', onTwistVote);
+    socketService.on('twist:launch', onTwistLaunch);
     return () => {
       socketService.off('party:reaction', onReaction);
       socketService.off('party:sync', onSync);
+      socketService.off('twist:vote', onTwistVote);
+      socketService.off('twist:launch', onTwistLaunch);
     };
   }, [partyRoom, synced]);
 
@@ -90,6 +108,30 @@ export function WatchPartyPage() {
     setReactions(rs => [...rs,r]);
     setTimeout(() => setReactions(rs => rs.filter(x => x.id !== r.id)), 1800);
     socketService.emit('party:reaction', { roomId: partyRoom, emoji });
+  };
+
+  const launchTwistPoll = () => {
+    const opts = twistOpts.split(',').map(s => s.trim()).filter(Boolean).slice(0, 4);
+    if (!twistQ.trim() || opts.length < 2) return;
+    const poll: TwistPoll = { question: twistQ.trim(), options: opts.map(label => ({ label, votes: 0 })), open: true, winner: null };
+    setTwistPoll(poll);
+    setShowTwistSetup(false);
+    socketService.emit('twist:launch', { roomId: partyRoom, poll });
+  };
+
+  const voteTwist = (idx: number) => {
+    setTwistPoll(p => p && p.open ? { ...p, options: p.options.map((o, i) => i === idx ? { ...o, votes: o.votes + 1 } : o) } : p);
+    socketService.emit('twist:vote', { roomId: partyRoom, optionIndex: idx });
+  };
+
+  const closeTwistPoll = () => {
+    setTwistPoll(p => {
+      if (!p) return p;
+      const winner = p.options.reduce((best, o) => o.votes > best.votes ? o : best, p.options[0]);
+      return { ...p, open: false, winner: winner.label };
+    });
+    setTwistBurst(true);
+    setTimeout(() => setTwistBurst(false), 2600);
   };
   return (
     <div style={{ display:'grid', gridTemplateColumns:'1fr 340px', gap:16, animation:'fadeUp .35s ease' }}>
@@ -112,6 +154,69 @@ export function WatchPartyPage() {
             {["🔥","👑","😂","❤️","🎲","⚡"].map(e => <button key={e} onClick={() => fireReaction(e)} style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:6, padding:'4px 7px', cursor:'pointer', fontSize:15 }}>{e}</button>)}
           </div>
         </Card>
+        {/* Drama twist voting */}
+        {twistBurst && (
+          <div style={{ position:'fixed', inset:0, pointerEvents:'none', zIndex:9999, overflow:'hidden' }}>
+            {Array.from({length:40},(_, i)=>(
+              <div key={i} style={{ position:'absolute', top:'50%', left:`${10+Math.random()*80}%`, width:8, height:4, background:['#D4AF37','#0ECF7C','#5C6BC0','#F03E3E'][i%4], borderRadius:2, animation:`sw-confetti ${1.1+Math.random()*0.9}s ${Math.random()*0.4}s ease-in forwards`, transform:`rotate(${Math.random()*360}deg)` }}/>
+            ))}
+            <style>{`@keyframes sw-confetti{0%{transform:translateY(-10px) rotate(0deg);opacity:1}100%{transform:translateY(80vh) rotate(540deg);opacity:0}}`}</style>
+          </div>
+        )}
+        <Card style={{ padding:14, marginBottom:14 }}>
+          <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:twistPoll ? 12 : 0 }}>
+            <Lbl>🎭 SCENE TWIST VOTE</Lbl>
+            {!twistPoll && <Btn size="sm" variant="violet" onClick={() => setShowTwistSetup(s => !s)}>{showTwistSetup ? 'Cancel' : '+ New Twist Vote'}</Btn>}
+            {twistPoll && twistPoll.open && <Btn size="sm" variant="crimson" onClick={closeTwistPoll}>Close &amp; Reveal Winner</Btn>}
+            {twistPoll && !twistPoll.open && <Btn size="sm" variant="ghost" onClick={() => { setTwistPoll(null); setShowTwistSetup(false); }}>Reset</Btn>}
+          </div>
+          {showTwistSetup && !twistPoll && (
+            <div style={{ display:'flex', flexDirection:'column', gap:8, marginBottom:12 }}>
+              <input value={twistQ} onChange={e => setTwistQ(e.target.value)} placeholder="What happens next? e.g. 'The killer is revealed as…'" style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:7, padding:'8px 12px', color:C.snow, fontSize:12, outline:'none' }}/>
+              <input value={twistOpts} onChange={e => setTwistOpts(e.target.value)} placeholder="Option A, Option B, Option C, Option D" style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:7, padding:'8px 12px', color:C.snow, fontSize:11, outline:'none' }}/>
+              <div style={{ fontSize:10, color:C.dim }}>Separate options with commas (up to 4)</div>
+              <Btn variant="violet" disabled={!twistQ.trim() || twistOpts.split(',').filter(Boolean).length < 2} onClick={launchTwistPoll}>🎭 Launch Twist Vote</Btn>
+            </div>
+          )}
+          {twistPoll && (
+            <div>
+              <div style={{ fontSize:13, fontWeight:700, color:C.snow, marginBottom:10 }}>{twistPoll.question}</div>
+              {twistPoll.winner && (
+                <div style={{ background:`${C.gold}18`, border:`1px solid ${C.gold}44`, borderRadius:9, padding:'10px 14px', marginBottom:10, display:'flex', alignItems:'center', gap:8 }}>
+                  <span style={{ fontSize:18 }}>🏆</span>
+                  <div>
+                    <div style={{ fontSize:11, color:C.gold, fontWeight:700 }}>AUDIENCE CHOSE:</div>
+                    <div style={{ fontSize:14, color:C.snow, fontWeight:700 }}>{twistPoll.winner}</div>
+                  </div>
+                </div>
+              )}
+              {(() => {
+                const total = twistPoll.options.reduce((s, o) => s + o.votes, 0) || 1;
+                return twistPoll.options.map((opt, i) => {
+                  const pct = Math.round(opt.votes / total * 100);
+                  const isWinner = !twistPoll.open && twistPoll.winner === opt.label;
+                  return (
+                    <div key={i} style={{ marginBottom:8 }}>
+                      <div style={{ display:'flex', justifyContent:'space-between', fontSize:12, marginBottom:3 }}>
+                        <span style={{ color: isWinner ? C.gold : C.snow, fontWeight: isWinner ? 700 : 400 }}>{opt.label}</span>
+                        <span style={{ color:C.ghost }}>{pct}%</span>
+                      </div>
+                      <div style={{ position:'relative', height:28, background:C.bg3, borderRadius:7, overflow:'hidden', cursor:twistPoll.open?'pointer':'default', border:`1px solid ${isWinner ? C.gold+'66' : 'transparent'}` }}
+                        onClick={() => twistPoll.open && voteTwist(i)}>
+                        <div style={{ position:'absolute', left:0, top:0, bottom:0, width:`${pct}%`, background: isWinner ? `${C.gold}44` : `${C.violet}44`, transition:'width .4s' }}/>
+                        <span style={{ position:'relative', fontSize:10, paddingLeft:8, lineHeight:'28px', color:C.snow }}>{opt.votes} votes{twistPoll.open && ' — tap to vote'}</span>
+                      </div>
+                    </div>
+                  );
+                });
+              })()}
+            </div>
+          )}
+          {!twistPoll && !showTwistSetup && (
+            <div style={{ fontSize:11, color:C.dim, paddingTop:4 }}>Let your audience vote on what happens next — host sets the options, viewers tap to vote in real time.</div>
+          )}
+        </Card>
+
         <Card style={{ padding:14 }}>
           <Lbl>QUEUE</Lbl>
           {YT_VIDEOS.map(v => (
@@ -1302,6 +1407,16 @@ const AURA_SAMPLES: Record<AuraMode, string[]> = {
 
 interface AuraMsg { id:number; mode:AuraMode; text:string; ts:string; trigger:string; }
 
+const VOICEOVER_TONES = [
+  { key:'neutral',   label:'Neutral',   icon:'🎙', color:C.ghost,   desc:'Clear, balanced delivery' },
+  { key:'whisper',   label:'Whisper',   icon:'🤫', color:C.sky,    desc:'Intimate, hushed, draws viewers in' },
+  { key:'dramatic',  label:'Dramatic',  icon:'🎭', color:C.violet, desc:'Big emotion, peak moments' },
+  { key:'angry',     label:'Charged',   icon:'⚡', color:C.crimson, desc:'High intensity, confrontational' },
+  { key:'hype',      label:'Hype',      icon:'🔥', color:C.amber,  desc:'High-energy, crowd-pumping' },
+  { key:'storytell', label:'Narrator',  icon:'📖', color:C.gold,   desc:'Warm storytelling voice' },
+] as const;
+type VoiceoverTone = typeof VOICEOVER_TONES[number]['key'];
+
 export function AuraPage() {
   const [mode, setMode] = useState<AuraMode>('HYPE');
   const [enabled, setEnabled] = useState(false);
@@ -1311,6 +1426,7 @@ export function AuraPage() {
   const [logline, setLogline] = useState('');
   const [generatingPrompts, setGeneratingPrompts] = useState(false);
   const [generatedTalkingPoints, setGeneratedTalkingPoints] = useState<string[]>([]);
+  const [voiceTone, setVoiceTone] = useState<VoiceoverTone>('neutral');
   const streamId = localStorage.getItem('activeStreamId') || 'demo';
 
   useEffect(() => {
@@ -1495,6 +1611,27 @@ export function AuraPage() {
             <Btn size="sm" variant="ghost" onClick={() => setGeneratedTalkingPoints([])}>Clear</Btn>
           </div>
         )}
+
+        {/* Multi-track voiceover tone selector */}
+        <div style={{ marginTop:16, borderTop:`1px solid ${C.border}`, paddingTop:14 }}>
+          <div style={{ fontSize:11, color:C.ghost, fontWeight:600, marginBottom:8, letterSpacing:1 }}>VOICEOVER TONE — talking points will read in this style</div>
+          <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:7 }}>
+            {VOICEOVER_TONES.map(t => (
+              <button key={t.key} onClick={() => setVoiceTone(t.key)} style={{
+                background: voiceTone===t.key ? `${t.color}22` : C.bg3,
+                border: `1px solid ${voiceTone===t.key ? t.color : C.border}`,
+                borderRadius:9, padding:'8px 10px', cursor:'pointer', textAlign:'left', outline:'none',
+              }}>
+                <div style={{ display:'flex', alignItems:'center', gap:6, marginBottom:2 }}>
+                  <span style={{ fontSize:14 }}>{t.icon}</span>
+                  <span style={{ fontSize:11, fontWeight:700, color: voiceTone===t.key ? t.color : C.snow }}>{t.label}</span>
+                  {voiceTone===t.key && <span style={{ fontSize:9, color:t.color, marginLeft:'auto' }}>✓</span>}
+                </div>
+                <div style={{ fontSize:9, color:C.dim, lineHeight:1.3 }}>{t.desc}</div>
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
 
       <div style={{ background:C.bg2, border:`1px solid ${C.border}`, borderRadius:14, padding:16 }}>
