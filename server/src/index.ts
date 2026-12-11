@@ -121,6 +121,20 @@ io.on('connection', (socket) => {
     if (data.roomId) socket.to(data.roomId).emit('party:seek', { time: data.time });
   });
 
+  // Audio room relay events
+  socket.on('audio:promote', (data: { roomId?: string; name?: string }) => {
+    if (data.roomId) socket.to(`audioroom:${data.roomId}`).emit('audio:promote', data);
+  });
+  socket.on('audio:mute', (data: { roomId?: string; speakerId?: number }) => {
+    if (data.roomId) socket.to(`audioroom:${data.roomId}`).emit('audio:mute', data);
+  });
+  socket.on('audio:react', (data: { roomId?: string; emoji?: string }) => {
+    if (data.roomId) socket.to(`audioroom:${data.roomId}`).emit('audio:react', { emoji: data.emoji });
+  });
+  socket.on('audio:end', (data: { roomId?: string }) => {
+    if (data.roomId) socket.to(`audioroom:${data.roomId}`).emit('audio:end', {});
+  });
+
   // Streaming events
   socket.on('stream:status', (data) => { io.emit('stream:status', data); });
   socket.on('viewer:count', (data) => { io.emit('viewer:count', data); });

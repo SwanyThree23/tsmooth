@@ -2693,3 +2693,279 @@ export function SubscribersPage() {
     </div>
   );
 }
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// AUDIO ROOM PAGE  (Clubhouse-style drop-in audio)
+// ═══════════════════════════════════════════════════════════════════════════════
+interface RoomSpeaker {
+  id: number;
+  name: string;
+  role: 'HOST' | 'CO-HOST' | 'SPEAKER';
+  muted: boolean;
+  speaking: boolean;
+  level: number;
+  color: string;
+}
+
+interface RoomListener {
+  id: number;
+  name: string;
+  raised: boolean;
+}
+
+const ROOM_COLORS = [C.gold, C.sky, C.violet, C.emerald, C.rose, C.amber, C.cyan];
+
+const INIT_SPEAKERS: RoomSpeaker[] = [
+  { id:1, name:'SwanyThree',   role:'HOST',    muted:false, speaking:true,  level:0.7, color:C.gold },
+  { id:2, name:'@jaybird_live',role:'SPEAKER', muted:false, speaking:false, level:0,   color:C.sky },
+  { id:3, name:'@queenb_x',   role:'CO-HOST', muted:true,  speaking:false, level:0,   color:C.violet },
+];
+
+const INIT_LISTENERS: RoomListener[] = [
+  { id:4, name:'@crunchtime99', raised:true  },
+  { id:5, name:'@lowkey_fan',   raised:false },
+  { id:6, name:'@drip_official',raised:true  },
+  { id:7, name:'@west_coast_K', raised:false },
+  { id:8, name:'@vibe_check99', raised:false },
+  { id:9, name:'@oldschool_D',  raised:false },
+];
+
+export function AudioRoomPage() {
+  const [roomActive, setRoomActive] = useState(false);
+  const [roomTitle, setRoomTitle] = useState('');
+  const [roomTopic, setRoomTopic] = useState('');
+  const [myRole, setMyRole] = useState<'HOST'|'SPEAKER'|'LISTENER'>('HOST');
+  const [muted, setMuted] = useState(false);
+  const [speakers, setSpeakers] = useState<RoomSpeaker[]>([]);
+  const [listeners, setListeners] = useState<RoomListener[]>([]);
+  const [reactions, setReactions] = useState<{ id:number; emoji:string; x:number }[]>([]);
+  const [raised, setRaised] = useState(false);
+  const [selectedSpeaker, setSelectedSpeaker] = useState<number|null>(null);
+  const [listenerCount] = useState(24);
+  const [roomId] = useState(() => `room_${Date.now()}`);
+
+  useEffect(() => {
+    if (!roomActive) return;
+    const iv = setInterval(() => {
+      setSpeakers(ss => ss.map(s => ({
+        ...s,
+        speaking: !s.muted && (s.role==='HOST' ? Math.random()>0.35 : Math.random()>0.65),
+        level: !s.muted ? Math.random() * 0.9 + 0.1 : 0,
+      })));
+    }, 700);
+    return () => clearInterval(iv);
+  }, [roomActive]);
+
+  useEffect(() => {
+    if (!roomActive) return;
+    const socket = socketService.connect();
+    socket.emit('room:join', `audioroom:${roomId}`);
+    const onReact = (data: { emoji?: string }) => {
+      if (!data.emoji) return;
+      const id = Date.now();
+      const x = 10 + Math.random() * 80;
+      setReactions(rs => [...rs, { id, emoji: data.emoji!, x }]);
+      setTimeout(() => setReactions(rs => rs.filter(r => r.id !== id)), 2600);
+    };
+    socketService.on('audio:react', onReact);
+    return () => { socketService.off('audio:react', onReact); };
+  }, [roomActive, roomId]);
+
+  const startRoom = () => {
+    if (!roomTitle.trim()) return;
+    setSpeakers(INIT_SPEAKERS);
+    setListeners(INIT_LISTENERS);
+    setRoomActive(true);
+    setMyRole('HOST');
+    setMuted(false);
+  };
+
+  const promoteSpeaker = (l: RoomListener) => {
+    setSpeakers(ss => [...ss, { id:l.id, name:l.name, role:'SPEAKER', muted:false, speaking:false, level:0, color:ROOM_COLORS[(l.id) % ROOM_COLORS.length] }]);
+    setListeners(ls => ls.filter(x => x.id !== l.id));
+    socketService.connect().emit('audio:promote', { roomId, name: l.name });
+  };
+
+  const removeSpeaker = (id: number) => {
+    const s = speakers.find(x => x.id===id);
+    if (!s || s.role==='HOST') return;
+    setSpeakers(ss => ss.filter(x => x.id!==id));
+    setListeners(ls => [...ls, { id, name:s.name, raised:false }]);
+    setSelectedSpeaker(null);
+  };
+
+  const muteToggle = (id: number) => {
+    setSpeakers(ss => ss.map(s => s.id===id ? {...s, muted:!s.muted} : s));
+    setSelectedSpeaker(null);
+    socketService.connect().emit('audio:mute', { roomId, speakerId: id });
+  };
+
+  const sendReaction = (emoji: string) => {
+    const id = Date.now();
+    const x = 10 + Math.random() * 80;
+    setReactions(rs => [...rs, { id, emoji, x }]);
+    setTimeout(() => setReactions(rs => rs.filter(r => r.id!==id)), 2600);
+    socketService.connect().emit('audio:react', { roomId, emoji });
+  };
+
+  const endRoom = () => {
+    socketService.connect().emit('audio:end', { roomId });
+    setRoomActive(false);
+    setSpeakers([]);
+    setListeners([]);
+    setReactions([]);
+    setRaised(false);
+    setSelectedSpeaker(null);
+  };
+
+  if (!roomActive) {
+    return (
+      <div style={{ display:'flex', flexDirection:'column', gap:20, animation:'fadeUp .35s ease', maxWidth:560, margin:'0 auto' }}>
+        <div style={{ textAlign:'center', padding:'30px 0' }}>
+          <div style={{ fontSize:60, marginBottom:12, animation:'float 3s ease infinite' }}>🎙</div>
+          <div style={{ fontFamily:"'Bebas Neue'", fontSize:30, letterSpacing:'.1em', color:C.gold, marginBottom:6 }}>AUDIO ROOM</div>
+          <div style={{ fontSize:13, color:C.ghost, lineHeight:1.6 }}>Drop-in audio for your community. Host, co-host, or listen. Raise your hand to speak.</div>
+        </div>
+        <Card>
+          <Lbl>ROOM TOPIC</Lbl>
+          <input value={roomTitle} onChange={e=>setRoomTitle(e.target.value)} placeholder="What's this room about?" style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'10px 14px', color:C.snow, fontSize:14, width:'100%', outline:'none', marginBottom:10 }} />
+          <input value={roomTopic} onChange={e=>setRoomTopic(e.target.value)} placeholder="Tags or description (optional)" style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'9px 14px', color:C.snow, fontSize:12, width:'100%', outline:'none', marginBottom:14 }} />
+          <Btn variant="gold" full disabled={!roomTitle.trim()} onClick={startRoom}>🎙 START AUDIO ROOM</Btn>
+        </Card>
+        <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:10 }}>
+          {[['No Video','📵','Audio-only experience'],['Drop-in','🚪','Join and leave freely'],['Raise Hand','🤚','Listeners request to speak']].map(([t,ic,d]) => (
+            <div key={String(t)} style={{ background:C.bg2, border:`1px solid ${C.border}`, borderRadius:12, padding:14, textAlign:'center' }}>
+              <div style={{ fontSize:24, marginBottom:6 }}>{ic}</div>
+              <div style={{ fontSize:11, fontWeight:700, color:C.snow, marginBottom:3 }}>{t}</div>
+              <div style={{ fontSize:10, color:C.dim, lineHeight:1.4 }}>{d}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  const raisedListeners = listeners.filter(l => l.raised);
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:16, animation:'fadeUp .35s ease', position:'relative' }}>
+
+      {/* Floating reactions */}
+      <div style={{ position:'fixed', bottom:120, left:0, right:0, pointerEvents:'none', zIndex:100 }}>
+        {reactions.map(r => (
+          <span key={r.id} style={{ position:'absolute', bottom:0, left:`${r.x}%`, fontSize:28, animation:'floatUp 2.6s ease-out forwards' }}>
+            {r.emoji}
+          </span>
+        ))}
+      </div>
+
+      {/* Room header */}
+      <div style={{ background:C.bg2, border:`1px solid ${C.border}`, borderRadius:12, padding:'12px 16px', display:'flex', alignItems:'center', gap:12 }}>
+        <LiveDot color={C.crimson} size={8} />
+        <div style={{ flex:1 }}>
+          <div style={{ fontSize:14, fontWeight:700, color:C.snow }}>{roomTitle}</div>
+          {roomTopic && <div style={{ fontSize:11, color:C.dim, marginTop:1 }}>{roomTopic}</div>}
+        </div>
+        <Badge color={C.emerald}>👥 {listenerCount + speakers.length + listeners.length}</Badge>
+        <Btn size="sm" variant={myRole==='HOST'?'burgundy':'ghost'} onClick={endRoom}>{myRole==='HOST'?'END ROOM':'LEAVE'}</Btn>
+      </div>
+
+      {/* Stage */}
+      <div>
+        <div style={{ fontSize:10, color:C.dim, fontFamily:"'IBM Plex Mono'", letterSpacing:'.1em', marginBottom:12 }}>ON STAGE — {speakers.length}</div>
+        <div style={{ display:'flex', flexWrap:'wrap', gap:14 }}>
+          {speakers.map(s => {
+            const sel = selectedSpeaker===s.id;
+            const barHeights = Array.from({length:6},(_,i) => s.speaking ? 2 + Math.abs(Math.sin(s.level * 10 + i * 1.3)) * 12 : 2);
+            return (
+              <div key={s.id} onClick={() => myRole==='HOST' && s.role!=='HOST' && setSelectedSpeaker(sel?null:s.id)} style={{ position:'relative', display:'flex', flexDirection:'column', alignItems:'center', gap:6, padding:'18px 14px', background:sel?`${s.color}18`:C.bg2, border:`1px solid ${sel?s.color:C.border}`, borderRadius:16, minWidth:96, cursor:myRole==='HOST'&&s.role!=='HOST'?'pointer':'default', transition:'all .2s' }}>
+                {/* Avatar */}
+                <div style={{ width:72, height:72, borderRadius:'50%', background:`${s.color}22`, border:`3px solid ${s.speaking?C.emerald:s.muted?C.crimson:s.color}44`, display:'flex', alignItems:'center', justifyContent:'center', animation:s.speaking?'speakRing 1.4s ease infinite':undefined, transition:'border-color .3s', position:'relative' }}>
+                  <span style={{ fontSize:24, fontWeight:800, color:s.color }}>{(s.name[0]==='@'?s.name[1]:s.name[0]).toUpperCase()}</span>
+                  {s.muted && <div style={{ position:'absolute', bottom:-2, right:-2, width:22, height:22, borderRadius:'50%', background:C.crimson, border:`2px solid ${C.bg2}`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:10 }}>🔇</div>}
+                  {s.role==='HOST' && <div style={{ position:'absolute', top:-5, left:'50%', transform:'translateX(-50%)', background:C.gold, color:C.bg0, fontSize:7, fontWeight:900, padding:'1px 6px', borderRadius:4, letterSpacing:'.08em', whiteSpace:'nowrap' }}>HOST</div>}
+                </div>
+                {/* Waveform */}
+                <div style={{ display:'flex', gap:2, alignItems:'flex-end', height:16 }}>
+                  {barHeights.map((h,i) => (
+                    <div key={i} style={{ width:3, height:h, background:s.speaking?C.emerald:`${s.color}33`, borderRadius:1, transition:'height .12s' }} />
+                  ))}
+                </div>
+                <div style={{ fontSize:11, fontWeight:700, color:C.snow, maxWidth:84, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', textAlign:'center' }}>{s.name}</div>
+                <span style={{ background:s.role==='HOST'?`${C.gold}22`:s.role==='CO-HOST'?`${C.violet}22`:`${C.ghost}18`, color:s.role==='HOST'?C.gold:s.role==='CO-HOST'?C.violet:C.ghost, borderRadius:5, padding:'2px 7px', fontSize:8, fontWeight:700 }}>{s.role}</span>
+                {/* Host context menu */}
+                {sel && (
+                  <div style={{ position:'absolute', top:'calc(100% + 6px)', left:'50%', transform:'translateX(-50%)', zIndex:60, background:C.bg1, border:`1px solid ${C.borderHi}`, borderRadius:11, padding:8, display:'flex', flexDirection:'column', gap:5, minWidth:130, boxShadow:'0 8px 32px rgba(0,0,0,.5)' }} onClick={e=>e.stopPropagation()}>
+                    <button onClick={()=>muteToggle(s.id)} style={{ background:C.bg3, border:`1px solid ${C.border}`, color:C.ghost, borderRadius:7, padding:'7px 12px', fontSize:11, cursor:'pointer', textAlign:'left' }}>{s.muted?'🎙 Unmute':'🔇 Mute'}</button>
+                    <button onClick={()=>removeSpeaker(s.id)} style={{ background:`${C.crimson}18`, border:`1px solid ${C.crimson}33`, color:C.crimson, borderRadius:7, padding:'7px 12px', fontSize:11, cursor:'pointer', textAlign:'left' }}>Remove from Stage</button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          {/* Empty slots */}
+          {speakers.length < 6 && Array.from({length: Math.min(2, 6-speakers.length)}).map((_,i) => (
+            <div key={`empty-${i}`} style={{ display:'flex', flexDirection:'column', alignItems:'center', gap:6, padding:'18px 14px', border:`1px dashed ${C.border}`, borderRadius:16, minWidth:96, opacity:0.35 }}>
+              <div style={{ width:72, height:72, borderRadius:'50%', background:C.bg3, display:'flex', alignItems:'center', justifyContent:'center', fontSize:22, color:C.muted }}>+</div>
+              <div style={{ fontSize:10, color:C.dim }}>Empty</div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Raised hands */}
+      {myRole==='HOST' && raisedListeners.length > 0 && (
+        <div style={{ background:`${C.amber}0A`, border:`1px solid ${C.amber}33`, borderRadius:12, padding:14 }}>
+          <div style={{ fontSize:10, color:C.amber, fontFamily:"'IBM Plex Mono'", letterSpacing:'.1em', marginBottom:10 }}>🤚 RAISED HANDS — {raisedListeners.length}</div>
+          <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
+            {raisedListeners.map(l => (
+              <div key={l.id} style={{ display:'flex', alignItems:'center', gap:10 }}>
+                <div style={{ width:30, height:30, borderRadius:'50%', background:`${C.amber}22`, border:`1px solid ${C.amber}44`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:12, color:C.amber, fontWeight:700, flexShrink:0 }}>{(l.name[1]||'?').toUpperCase()}</div>
+                <span style={{ flex:1, fontSize:12, color:C.snow }}>{l.name}</span>
+                <Btn size="sm" variant="gold" onClick={()=>promoteSpeaker(l)}>Bring On Stage</Btn>
+                <button onClick={()=>setListeners(ls=>ls.map(x=>x.id===l.id?{...x,raised:false}:x))} style={{ background:'transparent', border:'none', color:C.dim, cursor:'pointer', fontSize:16, padding:'0 4px' }}>✕</button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Listeners */}
+      <div>
+        <div style={{ fontSize:10, color:C.dim, fontFamily:"'IBM Plex Mono'", letterSpacing:'.1em', marginBottom:10 }}>LISTENING — {listenerCount + listeners.length}</div>
+        <div style={{ display:'flex', flexWrap:'wrap', gap:7 }}>
+          {listeners.slice(0, 20).map(l => (
+            <div key={l.id} title={l.name} style={{ position:'relative', width:36, height:36, borderRadius:'50%', background:`${C.ghost}18`, border:`1px solid ${l.raised?C.amber:C.border}`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:12, color:C.ghost, cursor:'default' }}>
+              {(l.name[1]||'?').toUpperCase()}
+              {l.raised && <div style={{ position:'absolute', top:-4, right:-4, fontSize:11 }}>🤚</div>}
+            </div>
+          ))}
+          {listenerCount > 0 && <div style={{ width:36, height:36, borderRadius:'50%', background:C.bg3, border:`1px solid ${C.border}`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:10, color:C.dim }}>+{listenerCount}</div>}
+        </div>
+      </div>
+
+      {/* Controls bar */}
+      <div style={{ position:'sticky', bottom:0, background:`${C.bg0}F0`, backdropFilter:'blur(10px)', borderTop:`1px solid ${C.border}`, margin:'0 -24px', padding:'12px 24px', display:'flex', gap:8, alignItems:'center', flexWrap:'wrap' }}>
+        {myRole !== 'LISTENER' ? (
+          <Btn variant={muted?'crimson':'emerald'} onClick={()=>{ setMuted(m=>!m); muteToggle(1); }}>
+            {muted?'🔇 MUTED':'🎙 LIVE'}
+          </Btn>
+        ) : (
+          <Btn variant={raised?'amber':'ghost'} onClick={()=>{setRaised(r=>!r); sendReaction('🤚');}}>
+            {raised?'🤚 HAND RAISED':'🤚 ASK TO SPEAK'}
+          </Btn>
+        )}
+        <div style={{ display:'flex', gap:5 }}>
+          {['❤','🔥','😂','👏','⚡','💯'].map(e => (
+            <button key={e} onClick={()=>sendReaction(e)} style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'0 8px', fontSize:16, cursor:'pointer', minHeight:40, minWidth:40 }}>{e}</button>
+          ))}
+        </div>
+        <div style={{ flex:1 }} />
+        {myRole==='HOST' && (
+          <Btn size="sm" variant="ghost" onClick={()=>{ const n = `New Speaker ${speakers.length+1}`; setSpeakers(ss=>[...ss,{id:Date.now(),name:n,role:'SPEAKER',muted:false,speaking:false,level:0,color:ROOM_COLORS[ss.length%ROOM_COLORS.length]}]); }}>+ Invite</Btn>
+        )}
+        <Btn size="sm" variant={myRole==='HOST'?'burgundy':'ghost'} onClick={endRoom}>{myRole==='HOST'?'🔴 END':'← LEAVE'}</Btn>
+      </div>
+    </div>
+  );
+}

@@ -3,10 +3,10 @@ import { useNavigate, useLocation, Navigate } from 'react-router-dom';
 import { C, GLOBAL_CSS } from './seewhy/design';
 import { AppCtx } from './seewhy/context';
 import { setViewers, emitChat } from './seewhy/state';
-import { TopNav, WatchPartyPage, PanelPage, PKBattlePage, EmbedPlayerPage, MonetizePage, DestinationsPage, AnalyticsPage, GoldenWallPage, AuraPage, VideoPostsPage, CharacterBiblePage, SchedulePage, SubscribersPage } from './seewhy/pages';
+import { TopNav, WatchPartyPage, PanelPage, PKBattlePage, EmbedPlayerPage, MonetizePage, DestinationsPage, AnalyticsPage, GoldenWallPage, AuraPage, VideoPostsPage, CharacterBiblePage, SchedulePage, SubscribersPage, AudioRoomPage } from './seewhy/pages';
 import { StudioPage } from './seewhy/Studio';
 
-const VALID_PAGES = ['watchparty','panel','studio','pkbattle','embed','monetize','destinations','analytics','goldenwall','aura','videoposts','charbible','schedule','subscribers'];
+const VALID_PAGES = ['watchparty','panel','studio','pkbattle','embed','monetize','destinations','analytics','goldenwall','aura','videoposts','charbible','schedule','subscribers','audioroom'];
 
 export default function SeeWhyLive() {
   const navigate = useNavigate();
@@ -66,6 +66,7 @@ export default function SeeWhyLive() {
       case 'charbible':    return <CharacterBiblePage />;
       case 'schedule':     return <SchedulePage />;
       case 'subscribers':  return <SubscribersPage />;
+      case 'audioroom':    return <AudioRoomPage />;
       case 'studio':       return <StudioPage />;
       default:             return <WatchPartyPage />;
     }
