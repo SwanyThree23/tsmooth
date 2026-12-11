@@ -1,4 +1,4 @@
-import { Router, Response, NextFunction } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
 import { Pool } from 'pg';
 import { S3Client, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
@@ -16,6 +16,24 @@ function getS3() {
   }
   return new S3Client({ region: process.env.AWS_REGION || 'us-east-1' });
 }
+
+// Public: list ready posts for a creator profile page
+router.get('/public', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { username } = req.query as { username?: string };
+    if (!username) { res.status(400).json({ error: 'username required' }); return; }
+    const result = await pool.query(
+      `SELECT vp.id, vp.title, vp.description, vp.duration_secs, vp.status, vp.paywall, vp.view_count, vp.created_at
+       FROM video_posts vp
+       JOIN users u ON u.id = vp.user_id
+       WHERE u.username = $1 AND vp.status = 'ready'
+       ORDER BY vp.created_at DESC
+       LIMIT 20`,
+      [username]
+    );
+    res.json({ success: true, data: result.rows });
+  } catch (error) { next(error); }
+});
 
 router.use(authenticate);
 

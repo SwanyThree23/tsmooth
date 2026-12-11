@@ -1,4 +1,4 @@
-import { Router, Response, NextFunction } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
 import { Pool } from 'pg';
 import Stripe from 'stripe';
 import { authenticate, AuthRequest } from '../middleware/auth';
@@ -18,6 +18,31 @@ const getStripe = () => {
   if (!key) throw createError('Stripe not configured', 500);
   return new Stripe(key, { apiVersion: '2023-10-16' });
 };
+
+// Public: list a creator's subscription tiers for their profile page
+router.get('/tiers', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { username } = req.query as { username?: string };
+    if (!username) { res.status(400).json({ error: 'username required' }); return; }
+    const result = await pool.query(
+      `SELECT cst.id, cst.tier_name AS name, cst.price_cents, cst.perks
+       FROM creator_sub_tiers cst
+       JOIN users u ON u.id = cst.creator_user_id
+       WHERE u.username = $1 AND cst.active = true
+       ORDER BY cst.price_cents ASC`,
+      [username]
+    );
+    // Fallback to default tiers when creator hasn't customised
+    const rows = result.rows.length > 0
+      ? result.rows
+      : [
+          { id: 'fan',          name: 'Fan',          price_cents: 500,  perks: 'Support the creator' },
+          { id: 'supporter',    name: 'Supporter',    price_cents: 1000, perks: 'Early access + shoutout' },
+          { id: 'ride-or-die',  name: 'Ride or Die',  price_cents: 2000, perks: 'VIP access + private chat' },
+        ];
+    res.json({ success: true, data: rows });
+  } catch (error) { next(error); }
+});
 
 router.get('/my', authenticate, async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
