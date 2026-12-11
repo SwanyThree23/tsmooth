@@ -3275,3 +3275,333 @@ export function LeaderboardPage() {
     </div>
   );
 }
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// NOTIFICATIONS PAGE
+// ═══════════════════════════════════════════════════════════════════════════════
+
+type NotifType = 'tip' | 'sub' | 'follow' | 'raid' | 'pk' | 'milestone';
+interface NotifItem { id:string; type:NotifType; read:boolean; ts:string; user:string; detail:string; amount?:number; }
+
+const NOTIF_META: Record<NotifType, { icon:string; color:string }> = {
+  tip:       { icon:'💰', color:C.gold    },
+  sub:       { icon:'🎁', color:C.violet  },
+  follow:    { icon:'👋', color:C.emerald },
+  raid:      { icon:'⚔️', color:C.crimson },
+  pk:        { icon:'🔴', color:C.amber   },
+  milestone: { icon:'🏆', color:C.sky     },
+};
+
+const DEMO_NOTIFS: NotifItem[] = [
+  { id:'n1', type:'tip',       read:false, ts:'2 min ago',   user:'@crunchtime99',  detail:'tipped $20.00',              amount:2000 },
+  { id:'n2', type:'sub',       read:false, ts:'15 min ago',  user:'@drip_official', detail:'subscribed — Ride or Die',   amount:2000 },
+  { id:'n3', type:'follow',    read:false, ts:'1 hr ago',    user:'@newcomer_live', detail:'started following you' },
+  { id:'n4', type:'raid',      read:true,  ts:'3 hr ago',    user:'@CaliBones_23',  detail:'raided with 150 viewers',    amount:150  },
+  { id:'n5', type:'pk',        read:true,  ts:'Yesterday',   user:'@StreamKing_X',  detail:'challenged you to a PK Battle' },
+  { id:'n6', type:'milestone', read:true,  ts:'Yesterday',   user:'System',         detail:'You reached 500 followers! 🎉' },
+  { id:'n7', type:'tip',       read:true,  ts:'2 days ago',  user:'@west_coast_K',  detail:'tipped $5.00',               amount:500  },
+  { id:'n8', type:'sub',       read:true,  ts:'2 days ago',  user:'@jaybird_live',  detail:'subscribed — Supporter',     amount:1000 },
+];
+
+export function NotificationsPage() {
+  const [notifs, setNotifs] = useState<NotifItem[]>(DEMO_NOTIFS);
+  const [filter, setFilter] = useState<NotifType|'all'>('all');
+
+  const unread = notifs.filter(n => !n.read).length;
+  const markRead = (id: string) => setNotifs(ns => ns.map(n => n.id===id ? {...n, read:true} : n));
+  const markAllRead = () => setNotifs(ns => ns.map(n => ({...n, read:true})));
+
+  const displayed = notifs.filter(n => filter==='all' || n.type===filter);
+
+  const groups: { label:string; items:NotifItem[] }[] = [
+    { label:'Today',     items:displayed.filter(n => n.ts.includes('min') || n.ts.includes('hr') || n.ts==='just now') },
+    { label:'Yesterday', items:displayed.filter(n => n.ts==='Yesterday') },
+    { label:'Earlier',   items:displayed.filter(n => n.ts.includes('days ago') || n.ts.includes('wk')) },
+  ].filter(g => g.items.length > 0);
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:20, animation:'fadeUp .35s ease' }}>
+      <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', flexWrap:'wrap', gap:10 }}>
+        <div style={{ display:'flex', alignItems:'center', gap:10 }}>
+          <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:'.08em', color:C.gold }}>🔔 NOTIFICATIONS</div>
+          {unread > 0 && <div style={{ background:C.crimson, color:'#fff', borderRadius:99, padding:'2px 8px', fontSize:11, fontWeight:800 }}>{unread}</div>}
+        </div>
+        {unread > 0 && <Btn variant="ghost" size="sm" onClick={markAllRead}>✓ Mark all read</Btn>}
+      </div>
+
+      <div style={{ display:'flex', gap:6, flexWrap:'wrap' }}>
+        {(['all','tip','sub','follow','raid','pk','milestone'] as const).map(f => (
+          <button key={f} onClick={() => setFilter(f)} style={{ background:filter===f ? (f==='all'?C.goldSoft:`${NOTIF_META[f as NotifType]?.color??C.gold}22`) : C.bg3, border:`1px solid ${filter===f ? (f==='all'?C.goldDim:`${NOTIF_META[f as NotifType]?.color??C.gold}66`) : C.border}`, color:filter===f ? (f==='all'?C.gold:NOTIF_META[f as NotifType]?.color??C.gold) : C.ghost, borderRadius:7, padding:'4px 12px', fontSize:11, cursor:'pointer', textTransform:'capitalize', fontWeight:filter===f?700:400 }}>
+            {f==='all' ? 'All' : f==='tip' ? '💰 Tips' : f==='sub' ? '🎁 Subs' : f==='follow' ? '👋 Follows' : f==='raid' ? '⚔️ Raids' : f==='pk' ? '🔴 PK' : '🏆 Milestones'}
+          </button>
+        ))}
+      </div>
+
+      {groups.map(g => (
+        <div key={g.label}>
+          <div style={{ fontSize:10, fontFamily:"'IBM Plex Mono'", color:C.dim, fontWeight:700, letterSpacing:'.08em', marginBottom:8 }}>{g.label.toUpperCase()}</div>
+          <div style={{ display:'flex', flexDirection:'column', gap:4 }}>
+            {g.items.map(n => {
+              const meta = NOTIF_META[n.type];
+              return (
+                <div key={n.id} onClick={() => markRead(n.id)} style={{ display:'flex', alignItems:'center', gap:12, padding:'12px 14px', background:n.read ? C.bg2 : `${meta.color}0A`, border:`1px solid ${n.read ? C.border : meta.color+'33'}`, borderRadius:11, cursor:'pointer', transition:'background .2s' }}>
+                  <div style={{ width:40, height:40, borderRadius:12, background:`${meta.color}22`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:20, flexShrink:0 }}>{meta.icon}</div>
+                  <div style={{ flex:1, minWidth:0 }}>
+                    <div style={{ fontSize:13, color:C.snow }}><span style={{ fontWeight:700, color:meta.color }}>{n.user}</span> {n.detail}</div>
+                    <div style={{ fontSize:10, color:C.dim, marginTop:2 }}>{n.ts}</div>
+                  </div>
+                  {!n.read && <div style={{ width:8, height:8, borderRadius:99, background:meta.color, flexShrink:0 }} />}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+
+      {displayed.length === 0 && (
+        <div style={{ textAlign:'center', padding:'40px 0' }}>
+          <div style={{ fontSize:36, marginBottom:12 }}>🔔</div>
+          <div style={{ fontSize:13, color:C.ghost }}>No notifications</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// STREAM SETTINGS PAGE
+// ═══════════════════════════════════════════════════════════════════════════════
+
+const SETTING_CATEGORIES = ['Dominos','IRL / Just Chatting','Gaming','Music','Sports','Talk Show','Other'] as const;
+const SOCIAL_PLATFORMS = [
+  { key:'youtube',   label:'YouTube',    icon:'▶', placeholder:'https://youtube.com/@yourhandle' },
+  { key:'tiktok',    label:'TikTok',     icon:'◈', placeholder:'https://tiktok.com/@yourhandle'  },
+  { key:'instagram', label:'Instagram',  icon:'◎', placeholder:'https://instagram.com/yourhandle' },
+  { key:'twitter',   label:'X / Twitter',icon:'✕', placeholder:'https://x.com/yourhandle'         },
+  { key:'facebook',  label:'Facebook',   icon:'ƒ', placeholder:'https://facebook.com/yourpage'    },
+  { key:'discord',   label:'Discord',    icon:'◉', placeholder:'https://discord.gg/yourinvite'    },
+];
+
+export function SettingsPage() {
+  const [settingsTab, setSettingsTab] = useState<'profile'|'stream'|'socials'|'emails'>('profile');
+  const [displayName, setDisplayName] = useState('T-Smooth');
+  const [bio, setBio] = useState('Domino artist & entertainer. Home of the Washington Classic. Live every Friday.');
+  const [avatarColor, setAvatarColor] = useState(C.gold);
+  const [category, setCategory] = useState<typeof SETTING_CATEGORIES[number]>('Dominos');
+  const [streamTitle, setStreamTitle] = useState('🎲 {date} — {category} with T-Smooth');
+  const [defaultPrivacy, setDefaultPrivacy] = useState<'public'|'members'|'private'>('public');
+  const [socials, setSocials] = useState<Record<string,string>>({});
+  const [emails, setEmails] = useState({ sub:true, tip:true, follow:false, raid:true, pk:true });
+  const [saved, setSaved] = useState(false);
+
+  const save = () => { setSaved(true); setTimeout(() => setSaved(false), 2500); };
+
+  const AVATAR_COLORS = [C.gold, C.violet, C.emerald, C.crimson, C.sky, C.amber, C.accent];
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:20, animation:'fadeUp .35s ease' }}>
+      <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:'.08em', color:C.gold }}>⚙ SETTINGS</div>
+
+      <div style={{ display:'flex', gap:4, padding:'4px', background:C.bg2, borderRadius:9, border:`1px solid ${C.border}`, alignSelf:'flex-start', flexWrap:'wrap' }}>
+        {(['profile','stream','socials','emails'] as const).map(t => (
+          <button key={t} onClick={() => setSettingsTab(t)} style={{ background:settingsTab===t?C.goldSoft:'transparent', border:`1px solid ${settingsTab===t?C.goldDim:'transparent'}`, color:settingsTab===t?C.gold:C.ghost, borderRadius:6, padding:'0 16px', fontSize:11, fontFamily:"'IBM Plex Mono'", fontWeight:700, cursor:'pointer', textTransform:'uppercase', letterSpacing:'.06em', minHeight:36 }}>{t}</button>
+        ))}
+      </div>
+
+      {settingsTab === 'profile' && (
+        <div style={{ display:'flex', flexDirection:'column', gap:14 }}>
+          <Card>
+            <Lbl>AVATAR COLOR</Lbl>
+            <div style={{ display:'flex', gap:10, alignItems:'center', marginBottom:16 }}>
+              <div style={{ width:64, height:64, borderRadius:18, background:avatarColor, display:'flex', alignItems:'center', justifyContent:'center', fontSize:24, fontWeight:800, color:'#000', flexShrink:0 }}>T</div>
+              <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
+                {AVATAR_COLORS.map(col => (
+                  <button key={col} onClick={() => setAvatarColor(col)} style={{ width:32, height:32, borderRadius:10, background:col, border:`2px solid ${avatarColor===col?'#fff':col+'66'}`, cursor:'pointer' }} />
+                ))}
+              </div>
+            </div>
+            <Lbl>DISPLAY NAME</Lbl>
+            <input value={displayName} onChange={e => setDisplayName(e.target.value)} style={{ width:'100%', background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'9px 13px', fontSize:14, color:C.snow, fontWeight:700, outline:'none', marginBottom:14, boxSizing:'border-box' }} />
+            <Lbl>BIO</Lbl>
+            <textarea value={bio} onChange={e => setBio(e.target.value)} rows={3} style={{ width:'100%', background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'9px 13px', fontSize:12, color:C.snow, outline:'none', resize:'vertical', fontFamily:'inherit', lineHeight:1.5, boxSizing:'border-box' }} />
+          </Card>
+        </div>
+      )}
+
+      {settingsTab === 'stream' && (
+        <div style={{ display:'flex', flexDirection:'column', gap:14 }}>
+          <Card>
+            <Lbl>TITLE TEMPLATE</Lbl>
+            <div style={{ fontSize:10, color:C.dim, marginBottom:8 }}>Use {'{date}'} and {'{category}'} as placeholders</div>
+            <input value={streamTitle} onChange={e => setStreamTitle(e.target.value)} style={{ width:'100%', background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'9px 13px', fontSize:13, color:C.snow, outline:'none', marginBottom:14, boxSizing:'border-box' }} />
+            <Lbl>CATEGORY</Lbl>
+            <select value={category} onChange={e => setCategory(e.target.value as typeof category)} style={{ width:'100%', background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'9px 13px', fontSize:13, color:C.snow, outline:'none', marginBottom:14 }}>
+              {SETTING_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+            </select>
+            <Lbl>DEFAULT VISIBILITY</Lbl>
+            <div style={{ display:'flex', gap:8 }}>
+              {(['public','members','private'] as const).map(p => (
+                <button key={p} onClick={() => setDefaultPrivacy(p)} style={{ flex:1, background:defaultPrivacy===p?`${C.violet}22`:C.bg3, border:`1px solid ${defaultPrivacy===p?C.violet:C.border}`, borderRadius:8, padding:'9px 0', fontSize:11, fontWeight:700, color:defaultPrivacy===p?C.violet:C.ghost, cursor:'pointer', textTransform:'capitalize' }}>{p==='public'?'🌐 Public':p==='members'?'🎁 Members':'🔒 Private'}</button>
+              ))}
+            </div>
+          </Card>
+        </div>
+      )}
+
+      {settingsTab === 'socials' && (
+        <Card>
+          <Lbl>SOCIAL LINKS</Lbl>
+          <div style={{ display:'flex', flexDirection:'column', gap:10 }}>
+            {SOCIAL_PLATFORMS.map(sp => (
+              <div key={sp.key} style={{ display:'flex', alignItems:'center', gap:10 }}>
+                <div style={{ width:36, height:36, borderRadius:10, background:C.bg3, border:`1px solid ${C.border}`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:14, color:C.ghost, flexShrink:0, fontFamily:'monospace' }}>{sp.icon}</div>
+                <div style={{ flex:1 }}>
+                  <div style={{ fontSize:9, color:C.dim, marginBottom:3 }}>{sp.label.toUpperCase()}</div>
+                  <input value={socials[sp.key]??''} onChange={e => setSocials(s => ({...s,[sp.key]:e.target.value}))} placeholder={sp.placeholder} style={{ width:'100%', background:C.bg3, border:`1px solid ${C.border}`, borderRadius:7, padding:'7px 11px', fontSize:11, color:C.snow, outline:'none', boxSizing:'border-box' }} />
+                </div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      {settingsTab === 'emails' && (
+        <Card>
+          <Lbl>EMAIL NOTIFICATIONS</Lbl>
+          <div style={{ display:'flex', flexDirection:'column', gap:0 }}>
+            {([
+              { key:'sub',    label:'New subscriber',       icon:'🎁' },
+              { key:'tip',    label:'Tip received',         icon:'💰' },
+              { key:'follow', label:'New follower',         icon:'👋' },
+              { key:'raid',   label:'Raid incoming',        icon:'⚔️' },
+              { key:'pk',     label:'PK Battle challenge',  icon:'🔴' },
+            ] as const).map((item, i, arr) => (
+              <div key={item.key} style={{ display:'flex', alignItems:'center', gap:12, padding:'11px 0', borderBottom:i<arr.length-1?`1px solid ${C.border}`:'none' }}>
+                <span style={{ fontSize:18, width:28, textAlign:'center' }}>{item.icon}</span>
+                <span style={{ flex:1, fontSize:13, color:C.snow }}>{item.label}</span>
+                <button onClick={() => setEmails(e => ({...e,[item.key]:!e[item.key as keyof typeof e]}))} style={{ background:emails[item.key as keyof typeof emails]?`${C.emerald}22`:C.bg3, border:`1px solid ${emails[item.key as keyof typeof emails]?C.emerald:C.border}`, color:emails[item.key as keyof typeof emails]?C.emerald:C.ghost, borderRadius:7, padding:'4px 14px', fontSize:11, cursor:'pointer', fontWeight:700, minWidth:46 }}>
+                  {emails[item.key as keyof typeof emails] ? 'ON' : 'OFF'}
+                </button>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      <Btn variant="gold" full onClick={save}>{saved ? '✓ SAVED' : 'SAVE CHANGES'}</Btn>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// GIFT SHOP PAGE
+// ═══════════════════════════════════════════════════════════════════════════════
+
+interface Gift { id:string; icon:string; name:string; priceCents:number; active:boolean; }
+
+const DEFAULT_GIFTS: Gift[] = [
+  { id:'g1', icon:'💝', name:'Heart',      priceCents:50,    active:true  },
+  { id:'g2', icon:'🌟', name:'Star',       priceCents:100,   active:true  },
+  { id:'g3', icon:'🔥', name:'Fire',       priceCents:200,   active:true  },
+  { id:'g4', icon:'💎', name:'Diamond',    priceCents:500,   active:true  },
+  { id:'g5', icon:'👑', name:'Crown',      priceCents:1000,  active:true  },
+  { id:'g6', icon:'🚀', name:'Rocket',     priceCents:2000,  active:true  },
+  { id:'g7', icon:'💰', name:'Money Bag',  priceCents:5000,  active:false },
+  { id:'g8', icon:'🏆', name:'Trophy',     priceCents:10000, active:false },
+];
+
+const GIFT_ICONS = ['💝','🌟','🔥','💎','👑','🚀','💰','🏆','🎯','🎲','⚡','🌈','🦁','🐉','🎸','🏅'] as const;
+
+export function GiftShopPage() {
+  const [gifts, setGifts] = useState<Gift[]>(DEFAULT_GIFTS);
+  const [editingId, setEditingId] = useState<string|null>(null);
+  const [addOpen, setAddOpen] = useState(false);
+  const [newIcon, setNewIcon] = useState<string>('🎯');
+  const [newName, setNewName] = useState('');
+  const [newPrice, setNewPrice] = useState('300');
+
+  const updateGift = (id: string, patch: Partial<Gift>) =>
+    setGifts(gs => gs.map(g => g.id===id ? {...g,...patch} : g));
+
+  const addGift = () => {
+    const price = Math.max(1, parseInt(newPrice, 10) || 0);
+    setGifts(gs => [...gs, { id:`g${Date.now()}`, icon:newIcon, name:newName||'Custom', priceCents:price, active:true }]);
+    setAddOpen(false); setNewName(''); setNewPrice('300');
+  };
+
+  const creatorTake = (priceCents: number) => priceCents - Math.floor(priceCents * 0.10);
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:20, animation:'fadeUp .35s ease' }}>
+      <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', flexWrap:'wrap', gap:10 }}>
+        <div>
+          <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:'.08em', color:C.gold }}>🎁 GIFT SHOP</div>
+          <div style={{ fontSize:12, color:C.dim }}>Configure virtual gifts viewers can send — you keep 90%</div>
+        </div>
+        <Btn variant="gold" size="sm" onClick={() => setAddOpen(o => !o)}>+ Add Gift</Btn>
+      </div>
+
+      {addOpen && (
+        <Card>
+          <Lbl>NEW GIFT</Lbl>
+          <div style={{ display:'flex', gap:10, flexWrap:'wrap', marginBottom:12 }}>
+            {GIFT_ICONS.map(ic => (
+              <button key={ic} onClick={() => setNewIcon(ic)} style={{ width:38, height:38, borderRadius:10, background:newIcon===ic?C.goldSoft:C.bg3, border:`1px solid ${newIcon===ic?C.goldDim:C.border}`, fontSize:20, cursor:'pointer' }}>{ic}</button>
+            ))}
+          </div>
+          <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:10, marginBottom:12 }}>
+            <div>
+              <Lbl>NAME</Lbl>
+              <input value={newName} onChange={e => setNewName(e.target.value)} placeholder="Gift name" style={{ width:'100%', background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'8px 12px', fontSize:13, color:C.snow, outline:'none', boxSizing:'border-box' }} />
+            </div>
+            <div>
+              <Lbl>PRICE (cents)</Lbl>
+              <input type="number" value={newPrice} onChange={e => setNewPrice(e.target.value)} min={1} style={{ width:'100%', background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'8px 12px', fontSize:13, color:C.snow, outline:'none', boxSizing:'border-box' }} />
+            </div>
+          </div>
+          <div style={{ display:'flex', gap:8 }}>
+            <Btn variant="gold" size="sm" onClick={addGift}>Add Gift</Btn>
+            <Btn variant="ghost" size="sm" onClick={() => setAddOpen(false)}>Cancel</Btn>
+          </div>
+        </Card>
+      )}
+
+      <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fill,minmax(220px,1fr))', gap:12 }}>
+        {gifts.map(g => {
+          const take = creatorTake(g.priceCents);
+          const isEditing = editingId === g.id;
+          return (
+            <div key={g.id} style={{ background:C.bg2, border:`1px solid ${g.active?C.gold+'33':C.border}`, borderRadius:14, overflow:'hidden', opacity:g.active?1:0.55 }}>
+              <div style={{ background:`linear-gradient(135deg,${C.bg3},${C.bg2})`, padding:'20px', display:'flex', flexDirection:'column', alignItems:'center', gap:8 }}>
+                <div style={{ fontSize:40 }}>{g.icon}</div>
+                {isEditing ? (
+                  <input value={g.name} onChange={e => updateGift(g.id, {name:e.target.value})} style={{ background:'transparent', border:`1px solid ${C.gold}`, borderRadius:6, padding:'3px 8px', fontSize:14, fontWeight:700, color:C.snow, textAlign:'center', outline:'none', width:'100%', boxSizing:'border-box' }} />
+                ) : (
+                  <div style={{ fontSize:14, fontWeight:700, color:C.snow }}>{g.name}</div>
+                )}
+              </div>
+              <div style={{ padding:'10px 14px' }}>
+                {isEditing ? (
+                  <div style={{ display:'flex', gap:6, alignItems:'center', marginBottom:8 }}>
+                    <span style={{ fontSize:11, color:C.dim }}>¢</span>
+                    <input type="number" value={g.priceCents} onChange={e => updateGift(g.id, {priceCents:Math.max(1,parseInt(e.target.value,10)||1)})} style={{ flex:1, background:C.bg3, border:`1px solid ${C.border}`, borderRadius:6, padding:'5px 8px', fontSize:13, color:C.snow, outline:'none' }} />
+                  </div>
+                ) : (
+                  <div style={{ display:'flex', justifyContent:'space-between', marginBottom:8 }}>
+                    <span style={{ fontFamily:"'Orbitron'", fontSize:15, fontWeight:700, color:C.gold }}>${(g.priceCents/100).toFixed(2)}</span>
+                    <span style={{ fontSize:10, color:C.emerald }}>You earn ${(take/100).toFixed(2)}</span>
+                  </div>
+                )}
+                <div style={{ display:'flex', gap:6 }}>
+                  <button onClick={() => setEditingId(isEditing?null:g.id)} style={{ flex:1, background:isEditing?`${C.gold}22`:C.bg3, border:`1px solid ${isEditing?C.gold:C.border}`, color:isEditing?C.gold:C.ghost, borderRadius:7, padding:'5px 0', fontSize:10, fontWeight:700, cursor:'pointer' }}>{isEditing?'✓ Save':'✏ Edit'}</button>
+                  <button onClick={() => updateGift(g.id, {active:!g.active})} style={{ flex:1, background:g.active?`${C.emerald}18`:C.bg3, border:`1px solid ${g.active?C.emerald:C.border}`, color:g.active?C.emerald:C.ghost, borderRadius:7, padding:'5px 0', fontSize:10, fontWeight:700, cursor:'pointer' }}>{g.active?'ON':'OFF'}</button>
+                  <button onClick={() => setGifts(gs => gs.filter(x => x.id!==g.id))} style={{ background:C.bg3, border:`1px solid ${C.border}`, color:C.dim, borderRadius:7, padding:'5px 8px', fontSize:10, cursor:'pointer' }}>🗑</button>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
