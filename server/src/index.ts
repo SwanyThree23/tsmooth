@@ -37,6 +37,7 @@ import subscriptionsRoutes from './routes/subscriptions';
 import paywallRoutes from './routes/paywall';
 import analyticsRoutes from './routes/analytics';
 import videoPostsRoutes from './routes/videoposts';
+import tiersRoutes from './routes/tiers';
 
 import { errorHandler } from './middleware/errorHandler';
 
@@ -149,6 +150,7 @@ app.use('/api/subscriptions', subscriptionsRoutes);
 app.use('/api/paywall', paywallRoutes);
 app.use('/api/analytics', analyticsRoutes);
 app.use('/api/video-posts', videoPostsRoutes);
+app.use('/api/tiers', tiersRoutes);
 
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString(), version: '2.0.0' });

@@ -213,6 +213,7 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
   const [rtmpLive, setRtmpLive] = useState(false);
   const [tick, setTick] = useState(0);
   const [copyLabel, setCopyLabel] = useState('📋 Copy Link');
+  const [panelLimit, setPanelLimit] = useState(9); // default generous; real value loaded from /api/tiers/me
   const viewers = useViewers();
   const shareUrl = (() => { try { const k = localStorage.getItem('sw-stream-key'); return k ? `https://seewhylive.online/watch/${k}` : 'https://seewhylive.online'; } catch { return 'https://seewhylive.online'; } })();
 
@@ -232,6 +233,16 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
     check();
     const iv = setInterval(check, 3000);
     return () => clearInterval(iv);
+  }, []);
+
+  // Fetch tier limits
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    if (!token) return;
+    fetch('/api/tiers/me', { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.ok ? r.json() : null)
+      .then(json => { if (json?.data?.panelLimit) setPanelLimit(json.data.panelLimit as number); })
+      .catch(() => { /* use default */ });
   }, []);
 
   // Load roster from API on mount and when going live
@@ -313,7 +324,7 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
   };
   const toggleBackstage = (id: number) => setGuests(gs => gs.map(g => g.id===id?{...g,status:g.status==='backstage'?'on_stage' as const:'backstage' as const}:g));
   const setVolume = (id: number, vol: number) => setGuests(gs => gs.map(g => g.id===id?{...g,volume:vol}:g));
-  const addGuest = () => { if (!guestName.trim()||guests.length>=20) return; setGuests(gs => [...gs,{id:Date.now(),name:guestName,role:'GUEST',muted:false,cam:true,speaking:false,bitrate:450,latency:80,audioLevel:0,status:'on_stage' as const,volume:100}]); setGuestName(''); };
+  const addGuest = () => { if (!guestName.trim()||guests.length>=panelLimit) return; setGuests(gs => [...gs,{id:Date.now(),name:guestName,role:'GUEST',muted:false,cam:true,speaking:false,bitrate:450,latency:80,audioLevel:0,status:'on_stage' as const,volume:100}]); setGuestName(''); };
   const promoteFromGreen = (id: number | string) => {
     const gr = greenRoom.find(g => String(g.id) === String(id));
     if (!gr) return;
@@ -487,7 +498,7 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
           <Lbl>STAGE MANAGER</Lbl>
           <div style={{ display:'flex', gap:6, marginBottom:10 }}>
             <Inp value={guestName} onChange={e => setGuestName(e.target.value)} placeholder="Guest name" style={{ fontSize:11 }} />
-            <Btn size="sm" onClick={addGuest} disabled={guests.length>=20}>+ ADD</Btn>
+            <Btn size="sm" onClick={addGuest} disabled={guests.length>=panelLimit}>+ ADD</Btn>
           </div>
           <Divider style={{ marginBottom:10 }} />
           {guests.map(g => (
@@ -499,7 +510,7 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
               <button onClick={() => kick(g.id)} aria-label={`Remove ${g.name}`} style={{ background:'none', border:'none', cursor:'pointer', fontSize:14, color:C.crimson, opacity:0.6, minHeight:44, minWidth:44 }}>✕</button>
             </div>
           ))}
-          <div style={{ marginTop:8, fontSize:12, color:C.dim, textAlign:'center' }}>{guests.length}/20 · {20-guests.length} slots open</div>
+          <div style={{ marginTop:8, fontSize:12, color:C.dim, textAlign:'center' }}>{guests.length}/{panelLimit} · {panelLimit-guests.length} slots open</div>
         </Card>
         <Chat height={320} compact />
       </div>
