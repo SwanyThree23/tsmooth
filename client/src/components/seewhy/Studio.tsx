@@ -85,6 +85,18 @@ function playTone(type: 'applause' | 'buzzer' | 'chime') {
   }
 }
 
+// ── Voice changer presets ─────────────────────────────────────────────────────
+const VOICE_EFFECTS = [
+  { key: 'off',        label: 'Off',        icon: '🎙', color: '#888' },
+  { key: 'ghost',      label: 'Ghost',      icon: '👻', color: '#93C5FD' },
+  { key: 'robot',      label: 'Robot',      icon: '🤖', color: '#A78BFA' },
+  { key: 'monster',    label: 'Monster',    icon: '👹', color: '#F87171' },
+  { key: 'chipmunk',   label: 'Chipmunk',   icon: '🐿', color: '#FCD34D' },
+  { key: 'cave',       label: 'Cave',       icon: '🗿', color: '#34D399' },
+  { key: 'underwater', label: 'Underwater', icon: '🌊', color: '#38BDF8' },
+] as const;
+type VoiceEffect = typeof VOICE_EFFECTS[number]['key'];
+
 // ── Live poll ─────────────────────────────────────────────────────────────────
 interface Poll { q: string; opts: string[]; votes: number[]; open: boolean; }
 
@@ -176,6 +188,7 @@ export function StudioPage() {
   const [eqBassBoost, setEqBassBoost] = useState(false);
   const [eqPresence, setEqPresence] = useState(false);
   const [eqLowCut, setEqLowCut] = useState(false);
+  const [voiceEffect, setVoiceEffect] = useState<VoiceEffect>('off');
 
   // Persist stream key to localStorage so PanelPage RTMP pill can read it
   useEffect(() => {
@@ -213,6 +226,115 @@ export function StudioPage() {
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 256;
 
+      const wireVoice = (input: AudioNode) => {
+        if (voiceEffect === 'ghost') {
+          const delay = ctx.createDelay(0.03);
+          delay.delayTime.value = 0.015;
+          const lfo = ctx.createOscillator();
+          lfo.frequency.value = 1.5;
+          const lfoG = ctx.createGain();
+          lfoG.gain.value = 0.01;
+          lfo.connect(lfoG);
+          lfoG.connect(delay.delayTime);
+          lfo.start();
+          const fb = ctx.createGain();
+          fb.gain.value = 0.6;
+          input.connect(analyser);
+          input.connect(delay);
+          delay.connect(fb);
+          fb.connect(delay);
+          delay.connect(analyser);
+        } else if (voiceEffect === 'robot') {
+          const shaper = ctx.createWaveShaper();
+          const curve = new Float32Array(256);
+          for (let i = 0; i < 256; i++) {
+            const x = (i * 2) / 256 - 1;
+            curve[i] = Math.round(x * 8) / 8;
+          }
+          shaper.curve = curve;
+          const osc = ctx.createOscillator();
+          osc.frequency.value = 80;
+          const ring = ctx.createGain();
+          ring.gain.value = 0;
+          osc.connect(ring.gain);
+          osc.start();
+          input.connect(shaper);
+          shaper.connect(ring);
+          ring.connect(analyser);
+        } else if (voiceEffect === 'monster') {
+          const vlp = ctx.createBiquadFilter();
+          vlp.type = 'lowpass';
+          vlp.frequency.value = 1200;
+          vlp.Q.value = 2;
+          const vshaper = ctx.createWaveShaper();
+          const vcurve = new Float32Array(256);
+          for (let i = 0; i < 256; i++) {
+            const x = (i * 2) / 256 - 1;
+            vcurve[i] = Math.tanh(x * 3);
+          }
+          vshaper.curve = vcurve;
+          const vbass = ctx.createBiquadFilter();
+          vbass.type = 'lowshelf';
+          vbass.frequency.value = 300;
+          vbass.gain.value = 8;
+          input.connect(vlp);
+          vlp.connect(vshaper);
+          vshaper.connect(vbass);
+          vbass.connect(analyser);
+        } else if (voiceEffect === 'chipmunk') {
+          const hs = ctx.createBiquadFilter();
+          hs.type = 'highshelf';
+          hs.frequency.value = 2000;
+          hs.gain.value = 10;
+          const vg = ctx.createGain();
+          vg.gain.value = 1.3;
+          input.connect(hs);
+          hs.connect(vg);
+          vg.connect(analyser);
+        } else if (voiceEffect === 'cave') {
+          const d1 = ctx.createDelay(0.5);
+          d1.delayTime.value = 0.22;
+          const f1 = ctx.createGain();
+          f1.gain.value = 0.5;
+          const d2 = ctx.createDelay(0.5);
+          d2.delayTime.value = 0.38;
+          const f2 = ctx.createGain();
+          f2.gain.value = 0.4;
+          const vlp2 = ctx.createBiquadFilter();
+          vlp2.type = 'lowpass';
+          vlp2.frequency.value = 3000;
+          input.connect(analyser);
+          input.connect(d1);
+          d1.connect(f1);
+          f1.connect(d1);
+          d1.connect(vlp2);
+          vlp2.connect(analyser);
+          input.connect(d2);
+          d2.connect(f2);
+          f2.connect(d2);
+          d2.connect(analyser);
+        } else if (voiceEffect === 'underwater') {
+          const ulp = ctx.createBiquadFilter();
+          ulp.type = 'lowpass';
+          ulp.frequency.value = 600;
+          ulp.Q.value = 5;
+          const trem = ctx.createGain();
+          trem.gain.value = 0.8;
+          const lfo = ctx.createOscillator();
+          lfo.frequency.value = 5;
+          const lfoG = ctx.createGain();
+          lfoG.gain.value = 0.2;
+          lfo.connect(lfoG);
+          lfoG.connect(trem.gain);
+          lfo.start();
+          input.connect(ulp);
+          ulp.connect(trem);
+          trem.connect(analyser);
+        } else {
+          input.connect(analyser);
+        }
+      };
+
       // Audio Pro: wire basic EQ nodes if enabled
       if (audioPro) {
         const lp = ctx.createBiquadFilter();
@@ -226,9 +348,12 @@ export function StudioPage() {
         presence.type = 'highshelf';
         presence.frequency.value = 5000;
         presence.gain.value = eqPresence ? 3 : 0;
-        src.connect(lp).connect(bass).connect(presence).connect(analyser);
+        src.connect(lp);
+        lp.connect(bass);
+        bass.connect(presence);
+        wireVoice(presence);
       } else {
-        src.connect(analyser);
+        wireVoice(src);
       }
       analyserRef.current = analyser;
 
@@ -245,7 +370,7 @@ export function StudioPage() {
     } catch (e: unknown) {
       setCameraError(e instanceof Error ? e.message : 'Camera access denied');
     }
-  }, [audioPro, eqBassBoost, eqPresence, eqLowCut, noiseGate]);
+  }, [audioPro, eqBassBoost, eqPresence, eqLowCut, noiseGate, voiceEffect]);
 
   useEffect(() => {
     return () => {
@@ -451,6 +576,23 @@ export function StudioPage() {
             <div style={{ fontSize: 10, color: C.dim, fontFamily: "'IBM Plex Mono'" }}>TARGET BITRATE · 320 kbps AAC</div>
           </div>
         )}
+      </Card>
+
+      {/* Voice Changer */}
+      <Card style={{ marginBottom: 16 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+          <div style={{ fontSize: 11, color: C.dim, fontFamily: "'IBM Plex Mono'", letterSpacing: '.1em', textTransform: 'uppercase' }}>Voice Changer</div>
+          {voiceEffect !== 'off' && <div style={{ fontSize: 10, color: C.amber, fontFamily: "'IBM Plex Mono'" }}>Restart camera to apply</div>}
+        </div>
+        <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
+          {VOICE_EFFECTS.map(fx => (
+            <button key={fx.key} onClick={() => setVoiceEffect(fx.key)} aria-pressed={voiceEffect === fx.key}
+              style={{ background: voiceEffect === fx.key ? `${fx.color}22` : C.bg3, border: `1px solid ${voiceEffect === fx.key ? fx.color : C.border}`, borderRadius: 8, padding: '6px 12px', fontSize: 12, color: voiceEffect === fx.key ? fx.color : C.ghost, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 5, transition: 'all .15s' }}>
+              <span style={{ fontSize: 14 }}>{fx.icon}</span>
+              <span style={{ fontWeight: voiceEffect === fx.key ? 700 : 400 }}>{fx.label}</span>
+            </button>
+          ))}
+        </div>
       </Card>
 
       {/* Pre-flight checklist */}

@@ -626,6 +626,14 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
                   {g.cam && !g.muted && <div style={{ marginTop:3 }}><MiniAudioMeter level={g.audioLevel} /></div>}
                 </div>
                 {g.status==='backstage' && <div style={{ position:'absolute', top:6, left:6, background:'rgba(0,0,0,.7)', borderRadius:5, padding:'2px 7px', fontSize:9, fontWeight:700, color:'#a78bfa', letterSpacing:'.08em' }}>BACKSTAGE</div>}
+                {isHost && (
+                  <div style={{ position:'absolute', inset:0, pointerEvents:'none', zIndex:2 }}>
+                    <div style={{ position:'absolute', top:5, left:5, width:14, height:14, borderTop:`2px solid ${C.gold}`, borderLeft:`2px solid ${C.gold}`, borderRadius:'2px 0 0 0' }} />
+                    <div style={{ position:'absolute', top:5, right:5, width:14, height:14, borderTop:`2px solid ${C.gold}`, borderRight:`2px solid ${C.gold}`, borderRadius:'0 2px 0 0' }} />
+                    <div style={{ position:'absolute', bottom:5, left:5, width:14, height:14, borderBottom:`2px solid ${C.gold}`, borderLeft:`2px solid ${C.gold}`, borderRadius:'0 0 0 2px' }} />
+                    <div style={{ position:'absolute', bottom:5, right:5, width:14, height:14, borderBottom:`2px solid ${C.gold}`, borderRight:`2px solid ${C.gold}`, borderRadius:'0 0 2px 0' }} />
+                  </div>
+                )}
                 <div className="sw-guest-actions" style={{ position:'absolute', inset:0, background:'rgba(0,0,0,.72)', display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', gap:6, opacity:0, transition:'opacity .18s' }}>
                   <div style={{ display:'flex', gap:5 }}>
                     <button onClick={e => { e.stopPropagation(); toggle(g.id,'muted'); }} aria-label={g.muted?`Unmute ${g.name}`:`Mute ${g.name}`} style={{ background:g.muted?`${C.crimson}33`:C.bg3, border:`1px solid ${g.muted?C.crimson:C.border}`, color:g.muted?C.crimson:C.ghost, borderRadius:6, padding:'0 10px', cursor:'pointer', fontSize:13, minHeight:44, minWidth:44 }}>{g.muted?'🔇':'🎙'}</button>
@@ -1369,6 +1377,9 @@ const DEMO_ENTRIES: GoldenEntry[] = [
 export function GoldenWallPage() {
   const [entries, setEntries] = useState<GoldenEntry[]>(DEMO_ENTRIES);
   const streamId = localStorage.getItem('activeStreamId') || 'demo';
+  const [streamGoalCents, setStreamGoalCents] = useState(100000);
+  const [goalEditing, setGoalEditing] = useState(false);
+  const [goalInputValue, setGoalInputValue] = useState('1000');
 
   useEffect(() => {
     const token = localStorage.getItem('token');
@@ -1415,6 +1426,34 @@ export function GoldenWallPage() {
           <div style={{ fontFamily:"'Orbitron'", fontSize:22, color:C.gold, fontWeight:700 }}>${(totalCents/100).toFixed(2)}</div>
           <div style={{ fontSize:10, color:C.goldDim, marginTop:2 }}>{entries.length} ENTRIES</div>
         </div>
+      </div>
+
+      {/* Stream Goal */}
+      <div style={{ background:C.bg2, border:`1px solid ${C.gold}44`, borderRadius:14, padding:16 }}>
+        <div style={{ display:'flex', alignItems:'center', gap:10, marginBottom:12 }}>
+          <span style={{ fontSize:20 }}>🚀</span>
+          <div style={{ flex:1 }}>
+            <div style={{ fontSize:12, fontWeight:700, color:C.snow }}>Stream Goal</div>
+            <div style={{ fontSize:10, color:C.dim }}>Set a fundraising target — supporters see live progress</div>
+          </div>
+          {!goalEditing ? (
+            <button onClick={() => { setGoalEditing(true); setGoalInputValue(String(streamGoalCents / 100)); }} style={{ background:'transparent', border:`1px solid ${C.border}`, color:C.ghost, borderRadius:7, padding:'4px 10px', fontSize:11, cursor:'pointer' }}>Edit Goal</button>
+          ) : (
+            <div style={{ display:'flex', gap:6, alignItems:'center' }}>
+              <span style={{ fontSize:12, color:C.ghost }}>$</span>
+              <input type="number" value={goalInputValue} onChange={e => setGoalInputValue(e.target.value)} style={{ background:C.bg3, border:`1px solid ${C.gold}`, borderRadius:6, padding:'4px 8px', color:C.snow, fontSize:12, width:80, outline:'none' }} />
+              <button onClick={() => { const v = parseFloat(goalInputValue); if (v > 0) setStreamGoalCents(Math.floor(v * 100)); setGoalEditing(false); }} style={{ background:`${C.gold}22`, border:`1px solid ${C.gold}`, color:C.gold, borderRadius:6, padding:'4px 10px', fontSize:11, cursor:'pointer', fontWeight:700 }}>Set</button>
+            </div>
+          )}
+        </div>
+        <div style={{ display:'flex', justifyContent:'space-between', fontSize:11, color:C.ghost, marginBottom:6 }}>
+          <span style={{ color:C.gold, fontFamily:"'Orbitron'", fontWeight:700 }}>${(totalCents/100).toFixed(0)}</span>
+          <span>${(streamGoalCents/100).toFixed(0)}</span>
+        </div>
+        <div style={{ position:'relative', height:14, background:C.bg3, borderRadius:7, overflow:'hidden' }}>
+          <div style={{ position:'absolute', left:0, top:0, bottom:0, width:`${Math.min(100, (totalCents / streamGoalCents) * 100).toFixed(1)}%`, background:`linear-gradient(90deg,${C.gold},${C.amber})`, borderRadius:7, transition:'width .6s ease', boxShadow:`0 0 8px ${C.goldGlow}` }} />
+        </div>
+        <div style={{ fontSize:10, color:C.dim, marginTop:6, textAlign:'right' }}>{Math.min(100, Math.floor(totalCents / streamGoalCents * 100))}% of goal reached</div>
       </div>
 
       <div style={{ display:'flex', gap:12 }}>
@@ -1500,6 +1539,7 @@ export function AuraPage() {
   const [generatingPrompts, setGeneratingPrompts] = useState(false);
   const [generatedTalkingPoints, setGeneratedTalkingPoints] = useState<string[]>([]);
   const [voiceTone, setVoiceTone] = useState<VoiceoverTone>('neutral');
+  const [moments, setMoments] = useState<{ id:number; ts:string; label:string; }[]>([]);
   const streamId = localStorage.getItem('activeStreamId') || 'demo';
 
   useEffect(() => {
@@ -1657,6 +1697,47 @@ export function AuraPage() {
         }}>
           {callCount>=20?'CAP REACHED':triggering?'THINKING…':'TRIGGER NOW'}
         </button>
+      </div>
+
+      {/* AI Moments */}
+      <div style={{ background:C.bg2, border:`1px solid ${C.violet}44`, borderRadius:14, padding:16 }}>
+        <div style={{ display:'flex', alignItems:'center', gap:10, marginBottom:12 }}>
+          <div style={{ flex:1 }}>
+            <div style={{ fontSize:11, color:C.violet, fontWeight:600, letterSpacing:1 }}>✂ AI MOMENTS</div>
+            <div style={{ fontSize:10, color:C.dim, marginTop:2 }}>Bookmark highlight moments during your stream — export as clips later</div>
+          </div>
+          <button onClick={() => {
+            const now = new Date();
+            const ts = now.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+            const labels = ['🔥 Hype peak','💡 Key insight','😂 Funny moment','👑 Power play','⚡ Plot twist','🎯 Clutch'];
+            const label = labels[Math.floor(Math.random() * labels.length)];
+            setMoments(m => [{ id:Date.now(), ts, label }, ...m].slice(0, 20));
+          }} style={{ background:`${C.violet}22`, border:`1px solid ${C.violet}`, color:C.violet, borderRadius:9, padding:'8px 14px', fontSize:12, fontWeight:700, cursor:'pointer', display:'flex', alignItems:'center', gap:6, whiteSpace:'nowrap' }}>
+            ✂ MARK MOMENT
+          </button>
+        </div>
+        {moments.length === 0 ? (
+          <div style={{ fontSize:11, color:C.dim, textAlign:'center', padding:'12px 0' }}>No moments marked yet — tap "✂ MARK MOMENT" during a live stream</div>
+        ) : (
+          <div style={{ display:'flex', flexDirection:'column', gap:6, maxHeight:200, overflowY:'auto' }}>
+            {moments.map((m, i) => (
+              <div key={m.id} style={{ display:'flex', alignItems:'center', gap:10, padding:'7px 10px', background:C.bg3, borderRadius:9, animation:i===0?'fadeUp .25s ease':undefined }}>
+                <div style={{ width:28, height:28, borderRadius:7, background:`${C.violet}22`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:13, flexShrink:0 }}>{i+1}</div>
+                <div style={{ flex:1 }}>
+                  <div style={{ fontSize:12, color:C.snow, fontWeight:600 }}>{m.label}</div>
+                  <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'" }}>{m.ts}</div>
+                </div>
+                <button onClick={() => setMoments(ms => ms.filter(x => x.id !== m.id))} style={{ background:'transparent', border:'none', color:C.dim, cursor:'pointer', fontSize:14, padding:'0 4px' }}>✕</button>
+              </div>
+            ))}
+          </div>
+        )}
+        {moments.length > 0 && (
+          <div style={{ display:'flex', gap:8, marginTop:10 }}>
+            <Btn size="sm" variant="violet" full>Export {moments.length} Moment{moments.length>1?'s':''} as Clips</Btn>
+            <Btn size="sm" variant="ghost" onClick={() => setMoments([])}>Clear All</Btn>
+          </div>
+        )}
       </div>
 
       {/* Stream Logline → auto-generate talking points */}
