@@ -2969,3 +2969,309 @@ export function AudioRoomPage() {
     </div>
   );
 }
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// CLIPS PAGE
+// ═══════════════════════════════════════════════════════════════════════════════
+
+function MockWaveform({ seed }: { seed: string }) {
+  let h = 5381;
+  for (let j = 0; j < seed.length; j++) h = ((h << 5) + h) ^ seed.charCodeAt(j);
+  const bars = Array.from({ length: 32 }, () => {
+    h = ((h * 1664525) + 1013904223) | 0;
+    return 18 + Math.abs(h % 64);
+  });
+  return (
+    <div style={{ display:'flex', gap:1.5, alignItems:'flex-end', height:52 }}>
+      {bars.map((bh, i) => (
+        <div key={i} style={{ flex:1, height:`${bh}%`, background:`linear-gradient(to top, ${C.gold}, ${C.amber}66)`, borderRadius:1 }} />
+      ))}
+    </div>
+  );
+}
+
+interface Clip {
+  id: string; title: string; streamTitle: string; streamDate: string;
+  durationSecs: number; inPct: number; outPct: number; published: boolean;
+}
+
+const DEMO_CLIPS: Clip[] = [
+  { id:'cl1', title:'🔥 Hype peak at the domino throw', streamTitle:'Washington Classic 2026', streamDate:'Dec 10', durationSecs:45, inPct:12, outPct:88, published:false },
+  { id:'cl2', title:'💡 Strategy breakdown moment', streamTitle:'Members Q&A — Dec 8', streamDate:'Dec 8', durationSecs:92, inPct:5, outPct:72, published:true },
+  { id:'cl3', title:'😂 Crowd loses it on that play', streamTitle:'Washington Classic 2026', streamDate:'Dec 10', durationSecs:28, inPct:0, outPct:100, published:false },
+  { id:'cl4', title:'⚡ Plot twist — final round reveal', streamTitle:'Washington Classic 2026', streamDate:'Dec 10', durationSecs:65, inPct:20, outPct:95, published:false },
+];
+
+export function ClipsPage() {
+  const [clips, setClips] = useState<Clip[]>(DEMO_CLIPS);
+  const [filter, setFilter] = useState<'all'|'drafts'|'published'>('all');
+  const [editing, setEditing] = useState<string|null>(null);
+
+  const updateClip = (id: string, patch: Partial<Clip>) =>
+    setClips(cs => cs.map(c => c.id === id ? { ...c, ...patch } : c));
+  const fmtS = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  const displayed = clips.filter(c =>
+    filter === 'all' || (filter === 'published' ? c.published : !c.published)
+  );
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:20, animation:'fadeUp .35s ease' }}>
+      <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', flexWrap:'wrap', gap:10 }}>
+        <div>
+          <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:'.08em', color:C.gold }}>✂ CLIPS</div>
+          <div style={{ fontSize:12, color:C.dim }}>Highlight moments from your streams — trim, publish, share</div>
+        </div>
+        <div style={{ display:'flex', gap:6 }}>
+          {(['all','drafts','published'] as const).map(f => (
+            <button key={f} onClick={() => setFilter(f)} style={{ background:filter===f?`${C.violet}22`:C.bg3, border:`1px solid ${filter===f?C.violet:C.border}`, borderRadius:7, padding:'5px 12px', fontSize:11, color:filter===f?C.violet:C.ghost, cursor:'pointer', textTransform:'capitalize' }}>{f}</button>
+          ))}
+        </div>
+      </div>
+
+      <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fill,minmax(280px,1fr))', gap:14 }}>
+        {displayed.map(clip => {
+          const isEditing = editing === clip.id;
+          const trimDur = Math.round(clip.durationSecs * (clip.outPct - clip.inPct) / 100);
+          return (
+            <div key={clip.id} style={{ background:C.bg2, border:`1px solid ${clip.published ? C.emerald+'44' : C.border}`, borderRadius:14, overflow:'hidden' }}>
+              <div style={{ background:C.bg3, padding:'10px 12px 4px', position:'relative' }}>
+                <MockWaveform seed={clip.id} />
+                <div style={{ position:'absolute', top:10, bottom:4, left:`calc(12px + ${(clip.inPct * 0.76).toFixed(1)}%)`, right:`calc(12px + ${((100 - clip.outPct) * 0.76).toFixed(1)}%)`, background:`${C.gold}18`, borderLeft:`2px solid ${C.gold}`, borderRight:`2px solid ${C.gold}`, pointerEvents:'none' }} />
+                {clip.published && <div style={{ position:'absolute', top:6, right:8, background:`${C.emerald}EE`, color:C.bg0, borderRadius:5, padding:'2px 7px', fontSize:9, fontWeight:800 }}>✓ PUBLISHED</div>}
+              </div>
+              {isEditing && (
+                <div style={{ padding:'8px 12px', background:C.bg3, borderBottom:`1px solid ${C.border}` }}>
+                  <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:10, marginBottom:6 }}>
+                    <div>
+                      <div style={{ fontSize:9, color:C.dim, marginBottom:3 }}>IN ({Math.round(clip.inPct)}%)</div>
+                      <input type="range" min={0} max={clip.outPct - 5} value={clip.inPct} onChange={e => updateClip(clip.id, { inPct: Number(e.target.value) })} style={{ width:'100%', accentColor:C.gold }} />
+                    </div>
+                    <div>
+                      <div style={{ fontSize:9, color:C.dim, marginBottom:3 }}>OUT ({Math.round(clip.outPct)}%)</div>
+                      <input type="range" min={clip.inPct + 5} max={100} value={clip.outPct} onChange={e => updateClip(clip.id, { outPct: Number(e.target.value) })} style={{ width:'100%', accentColor:C.gold }} />
+                    </div>
+                  </div>
+                  <div style={{ fontSize:10, color:C.amber }}>⏱ Clip: {fmtS(trimDur)} of {fmtS(clip.durationSecs)}</div>
+                </div>
+              )}
+              <div style={{ padding:'10px 12px' }}>
+                <div style={{ fontSize:13, fontWeight:700, color:C.snow, marginBottom:3 }}>{clip.title}</div>
+                <div style={{ fontSize:10, color:C.dim, marginBottom:10 }}>{clip.streamTitle} · {clip.streamDate} · {fmtS(clip.durationSecs)}</div>
+                <div style={{ display:'flex', gap:6, flexWrap:'wrap' }}>
+                  <Btn size="sm" variant="ghost" onClick={() => setEditing(isEditing ? null : clip.id)}>✂ {isEditing ? 'Done' : 'Trim'}</Btn>
+                  {!clip.published && <Btn size="sm" variant="emerald" onClick={() => updateClip(clip.id, { published: true })}>▶ Publish</Btn>}
+                  <Btn size="sm" variant="ghost" onClick={() => navigator.clipboard.writeText(`https://seewhylive.online/clip/${clip.id}`)}>📤 Share</Btn>
+                  <Btn size="sm" variant="ghost" style={{ color:C.crimson }} onClick={() => setClips(cs => cs.filter(c => c.id !== clip.id))}>🗑</Btn>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {displayed.length === 0 && (
+        <div style={{ textAlign:'center', padding:'40px 0' }}>
+          <div style={{ fontSize:40, marginBottom:12 }}>✂</div>
+          <div style={{ fontSize:14, color:C.ghost, marginBottom:6 }}>No clips yet</div>
+          <div style={{ fontSize:11, color:C.dim }}>Mark moments using ✂ AI MOMENTS in the AURA page during your next stream</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// OBS ALERTS PAGE
+// ═══════════════════════════════════════════════════════════════════════════════
+
+type AlertKey = 'tip' | 'follow' | 'sub' | 'raid' | 'pk';
+
+const ALERT_TYPES_CFG: { key: AlertKey; label: string; icon: string; color: string; testable: boolean }[] = [
+  { key:'tip',    label:'Tip Alert',          icon:'💰', color:C.gold,    testable:true  },
+  { key:'follow', label:'New Follower',        icon:'👋', color:C.emerald, testable:true  },
+  { key:'sub',    label:'Subscription',        icon:'🎁', color:C.violet,  testable:true  },
+  { key:'raid',   label:'Raid Incoming',       icon:'⚔️', color:C.crimson, testable:true  },
+  { key:'pk',     label:'PK Battle Challenge', icon:'🔴', color:C.amber,   testable:false },
+];
+
+const ALERT_PREVIEWS: Record<Exclude<AlertKey,'pk'>, { icon:string; title:string; msg:string; color:string }> = {
+  tip:    { icon:'💰', title:'TIP RECEIVED',    msg:'@crunchtime99 tipped $20.00! 🔥',       color:C.gold    },
+  follow: { icon:'👋', title:'NEW FOLLOWER',     msg:'@newcomer_live just followed you!',      color:C.emerald },
+  sub:    { icon:'🎁', title:'NEW SUBSCRIBER',  msg:'@drip_official → Ride or Die 👑',         color:C.violet  },
+  raid:   { icon:'⚔️', title:'RAID INCOMING',   msg:'@CaliBones_23 raiding with 150 viewers!', color:C.crimson },
+};
+
+export function OBSAlertsPage() {
+  const streamKey = localStorage.getItem('sw-stream-key') ?? 'DEMO-KEY-XXXX';
+  const alertUrl = `https://seewhylive.online/alerts/${streamKey}`;
+  const [alertTypes, setAlertTypes] = useState<Record<AlertKey, boolean>>({ tip:true, follow:true, sub:true, raid:true, pk:false });
+  const [duration, setDuration] = useState(5);
+  const [preview, setPreview] = useState<Exclude<AlertKey,'pk'>|null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const testAlert = (key: Exclude<AlertKey,'pk'>) => {
+    setPreview(key);
+    setTimeout(() => setPreview(null), duration * 1000 + 600);
+  };
+
+  const alert = preview ? ALERT_PREVIEWS[preview] : null;
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:20, animation:'fadeUp .35s ease' }}>
+      <div>
+        <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:'.08em', color:C.gold }}>📺 OBS ALERTS</div>
+        <div style={{ fontSize:12, color:C.dim }}>Browser source overlay configuration for OBS / Streamlabs</div>
+      </div>
+
+      {alert && (
+        <div style={{ position:'fixed', top:90, left:20, zIndex:400, animation:'slideLeft .4s ease' }}>
+          <div style={{ background:C.bg1, border:`2px solid ${alert.color}`, borderRadius:14, padding:'16px 20px', maxWidth:420, boxShadow:`0 8px 40px ${alert.color}44`, display:'flex', gap:14, alignItems:'center' }}>
+            <div style={{ width:52, height:52, borderRadius:14, background:`${alert.color}22`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:26, flexShrink:0 }}>{alert.icon}</div>
+            <div>
+              <div style={{ fontFamily:"'Bebas Neue'", fontSize:16, color:alert.color, letterSpacing:1 }}>{alert.title}</div>
+              <div style={{ fontSize:13, color:C.snow, marginTop:3, lineHeight:1.4 }}>{alert.msg}</div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <Card>
+        <Lbl>BROWSER SOURCE URL</Lbl>
+        <div style={{ fontSize:11, color:C.ghost, marginBottom:12 }}>Add as Browser Source in OBS · 1920×1080 · background transparent</div>
+        <div style={{ display:'flex', gap:8, marginBottom:12 }}>
+          <div style={{ flex:1, background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'9px 13px', fontFamily:"'IBM Plex Mono'", fontSize:11, color:C.sky, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{alertUrl}</div>
+          <Btn variant={copied ? 'emerald' : 'ghost'} size="sm" onClick={() => { navigator.clipboard.writeText(alertUrl); setCopied(true); setTimeout(() => setCopied(false), 2000); }}>{copied ? '✓ Copied' : '📋 Copy'}</Btn>
+        </div>
+        <div style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'10px 14px' }}>
+          <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'", marginBottom:5 }}>OBS CUSTOM CSS</div>
+          <code style={{ fontSize:11, color:C.emerald, fontFamily:"'IBM Plex Mono'" }}>body {"{ background: transparent !important; }"}</code>
+        </div>
+      </Card>
+
+      <Card>
+        <Lbl>ALERT TYPES</Lbl>
+        <div style={{ display:'flex', flexDirection:'column', gap:0 }}>
+          {ALERT_TYPES_CFG.map((a, i) => (
+            <div key={a.key} style={{ display:'flex', alignItems:'center', gap:12, padding:'11px 0', borderBottom:i < ALERT_TYPES_CFG.length - 1 ? `1px solid ${C.border}` : 'none' }}>
+              <span style={{ fontSize:20, width:28, textAlign:'center' }}>{a.icon}</span>
+              <span style={{ flex:1, fontSize:13, color:C.snow }}>{a.label}</span>
+              {a.testable && (
+                <button onClick={() => testAlert(a.key as Exclude<AlertKey,'pk'>)} style={{ background:`${a.color}18`, border:`1px solid ${a.color}44`, color:a.color, borderRadius:7, padding:'4px 10px', fontSize:10, cursor:'pointer', fontWeight:700 }}>TEST</button>
+              )}
+              <button onClick={() => setAlertTypes(t => ({ ...t, [a.key]: !t[a.key] } as Record<AlertKey,boolean>))} style={{ background:alertTypes[a.key] ? `${a.color}22` : C.bg3, border:`1px solid ${alertTypes[a.key] ? a.color : C.border}`, color:alertTypes[a.key] ? a.color : C.ghost, borderRadius:7, padding:'4px 14px', fontSize:11, cursor:'pointer', fontWeight:700, minWidth:46 }}>
+                {alertTypes[a.key] ? 'ON' : 'OFF'}
+              </button>
+            </div>
+          ))}
+        </div>
+      </Card>
+
+      <Card>
+        <Lbl>ALERT DURATION</Lbl>
+        <div style={{ display:'flex', gap:8 }}>
+          {[3,5,8,10].map(d => (
+            <button key={d} onClick={() => setDuration(d)} style={{ flex:1, background:duration===d ? `${C.violet}22` : C.bg3, border:`1px solid ${duration===d ? C.violet : C.border}`, borderRadius:8, padding:'10px 0', fontSize:14, fontWeight:700, color:duration===d ? C.violet : C.ghost, cursor:'pointer' }}>{d}s</button>
+          ))}
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// LEADERBOARD PAGE
+// ═══════════════════════════════════════════════════════════════════════════════
+
+interface LBEntry { rank:number; user:string; tier:string; value:number; change:number; }
+
+const LB_DATA: Record<'tippers'|'gifters'|'chatters', LBEntry[]> = {
+  tippers: [
+    { rank:1, user:'@crunchtime99',  tier:'Ride or Die', value:12000, change:0  },
+    { rank:2, user:'@oldschool_D',   tier:'Ride or Die', value:8500,  change:+1 },
+    { rank:3, user:'@drip_official', tier:'Supporter',   value:3500,  change:-1 },
+    { rank:4, user:'@jaybird_live',  tier:'Supporter',   value:3000,  change:0  },
+    { rank:5, user:'@queenb_x',      tier:'Fan',          value:1500,  change:+2 },
+    { rank:6, user:'@west_coast_K',  tier:'Fan',          value:1000,  change:0  },
+    { rank:7, user:'@vibe_check99',  tier:'Fan',          value:800,   change:-2 },
+  ],
+  gifters: [
+    { rank:1, user:'@queenb_x',      tier:'Ride or Die', value:5000, change:+2 },
+    { rank:2, user:'@crunchtime99',  tier:'Ride or Die', value:4200, change:-1 },
+    { rank:3, user:'@drip_official', tier:'Supporter',   value:2800, change:0  },
+    { rank:4, user:'@lowkey_fan',    tier:'Fan',          value:1200, change:+1 },
+    { rank:5, user:'@fanbase_rep',   tier:'Fan',          value:800,  change:0  },
+  ],
+  chatters: [
+    { rank:1, user:'@west_coast_K',  tier:'Fan',          value:234, change:0  },
+    { rank:2, user:'@vibe_check99',  tier:'Supporter',   value:189, change:+1 },
+    { rank:3, user:'@lowkey_fan',    tier:'Fan',          value:142, change:0  },
+    { rank:4, user:'@crunchtime99',  tier:'Ride or Die', value:98,  change:-1 },
+    { rank:5, user:'@fanbase_rep',   tier:'Fan',          value:76,  change:+3 },
+  ],
+};
+
+const LB_TIER_COL: Record<string,string> = { 'Fan':C.sky, 'Supporter':C.amber, 'Ride or Die':C.accent };
+
+export function LeaderboardPage() {
+  const [tab, setTab] = useState<'tippers'|'gifters'|'chatters'>('tippers');
+  const [timeframe, setTimeframe] = useState<'stream'|'month'|'alltime'>('stream');
+  const entries = LB_DATA[tab];
+  const isMoney = tab !== 'chatters';
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:20, animation:'fadeUp .35s ease' }}>
+      <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:'.08em', color:C.gold }}>🏆 LEADERBOARD</div>
+
+      <div style={{ display:'flex', gap:10, flexWrap:'wrap' }}>
+        <div style={{ display:'flex', gap:4, padding:'4px', background:C.bg2, borderRadius:9, border:`1px solid ${C.border}` }}>
+          {(['tippers','gifters','chatters'] as const).map(t => (
+            <button key={t} onClick={() => setTab(t)} style={{ background:tab===t ? C.goldSoft : 'transparent', border:`1px solid ${tab===t ? C.goldDim : 'transparent'}`, color:tab===t ? C.gold : C.ghost, borderRadius:6, padding:'0 14px', fontSize:11, fontFamily:"'IBM Plex Mono'", fontWeight:700, cursor:'pointer', textTransform:'uppercase', letterSpacing:'.06em', minHeight:36 }}>
+              {t==='tippers' ? '💰 TIPPERS' : t==='gifters' ? '🎁 GIFTERS' : '💬 CHAT'}
+            </button>
+          ))}
+        </div>
+        <div style={{ display:'flex', gap:4 }}>
+          {(['stream','month','alltime'] as const).map(tf => (
+            <button key={tf} onClick={() => setTimeframe(tf)} style={{ background:timeframe===tf ? `${C.violet}22` : C.bg3, border:`1px solid ${timeframe===tf ? C.violet : C.border}`, color:timeframe===tf ? C.violet : C.ghost, borderRadius:7, padding:'5px 12px', fontSize:11, cursor:'pointer' }}>
+              {tf==='stream' ? 'This Stream' : tf==='month' ? 'This Month' : 'All Time'}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
+        {entries.map((e, i) => (
+          <div key={e.user} style={{ display:'flex', alignItems:'center', gap:12, padding:'14px 16px', background:i===0 ? `linear-gradient(90deg,${C.gold}0A,${C.bg2})` : C.bg2, border:`1px solid ${i===0 ? C.gold+'44' : i===1 ? C.ghost+'22' : C.border}`, borderRadius:12 }}>
+            <div style={{ width:38, height:38, borderRadius:10, background:i===0 ? C.goldSoft : i===1 ? `${C.ghost}18` : i===2 ? `${C.amber}18` : C.bg3, display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0 }}>
+              {i===0 ? <span style={{ fontSize:20 }}>👑</span> : <span style={{ fontFamily:"'Orbitron'", fontSize:13, fontWeight:700, color:i===1 ? C.ghost : i===2 ? C.amber : C.dim }}>{e.rank}</span>}
+            </div>
+            <div style={{ width:36, height:36, borderRadius:11, background:`${LB_TIER_COL[e.tier] ?? C.ghost}22`, border:`1px solid ${LB_TIER_COL[e.tier] ?? C.ghost}44`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:14, fontWeight:700, color:LB_TIER_COL[e.tier] ?? C.ghost, flexShrink:0 }}>
+              {(e.user[1] ?? '?').toUpperCase()}
+            </div>
+            <div style={{ flex:1, minWidth:0 }}>
+              <div style={{ fontSize:13, fontWeight:700, color:C.snow }}>{e.user}</div>
+              <span style={{ background:`${LB_TIER_COL[e.tier] ?? C.ghost}22`, color:LB_TIER_COL[e.tier] ?? C.ghost, borderRadius:5, padding:'1px 7px', fontSize:9, fontWeight:700 }}>{e.tier.toUpperCase()}</span>
+            </div>
+            <div style={{ textAlign:'right', flexShrink:0 }}>
+              <div style={{ fontFamily:"'Orbitron'", fontSize:15, fontWeight:700, color:i===0 ? C.gold : C.snow }}>
+                {isMoney ? `$${(e.value / 100).toFixed(0)}` : e.value}
+              </div>
+              <div style={{ fontSize:9, fontFamily:"'IBM Plex Mono'", fontWeight:700, color:e.change>0 ? C.emerald : e.change<0 ? C.crimson : C.dim }}>
+                {e.change>0 ? `↑${e.change}` : e.change<0 ? `↓${Math.abs(e.change)}` : '—'}
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div style={{ background:`${C.violet}0A`, border:`1px solid ${C.violet}33`, borderRadius:12, padding:'12px 16px', display:'flex', alignItems:'center', gap:12 }}>
+        <div style={{ width:38, height:38, borderRadius:10, background:`${C.violet}22`, display:'flex', alignItems:'center', justifyContent:'center', fontFamily:"'Orbitron'", fontSize:11, fontWeight:700, color:C.violet }}>--</div>
+        <div style={{ flex:1 }}>
+          <div style={{ fontSize:12, color:C.snow, fontWeight:600 }}>Your viewer position</div>
+          <div style={{ fontSize:10, color:C.dim }}>Tip or gift to appear on the leaderboard</div>
+        </div>
+        <Btn size="sm" variant="violet">💎 Tip Now</Btn>
+      </div>
+    </div>
+  );
+}
