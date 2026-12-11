@@ -92,6 +92,37 @@ function PollCard({ poll, onVote }: { poll: Poll; onVote: (i: number) => void })
   );
 }
 
+// ── Confetti burst ────────────────────────────────────────────────────────────
+const CONFETTI_COLORS = ['#D4AF37','#0ECF7C','#5C6BC0','#F03E3E','#9B59B6','#00B8D4'];
+
+function ConfettiBurst({ onDone }: { onDone: () => void }) {
+  const particles = Array.from({ length: 54 }, (_, i) => ({
+    id: i,
+    x: 30 + Math.random() * 40,
+    delay: Math.random() * 0.5,
+    dur: 1.1 + Math.random() * 0.9,
+    size: 6 + Math.random() * 7,
+    color: CONFETTI_COLORS[Math.floor(Math.random() * CONFETTI_COLORS.length)],
+    rot: Math.random() * 360,
+    dx: (Math.random() - 0.5) * 160,
+  }));
+  useEffect(() => { const t = setTimeout(onDone, 2600); return () => clearTimeout(t); }, [onDone]);
+  return (
+    <div style={{ position:'fixed', inset:0, pointerEvents:'none', zIndex:9999, overflow:'hidden' }}>
+      {particles.map(p => (
+        <div key={p.id} style={{
+          position:'absolute', top:'50%', left:`${p.x}%`,
+          width: p.size, height: p.size * 0.5,
+          background: p.color, borderRadius: 2,
+          transform: `rotate(${p.rot}deg)`,
+          animation: `sw-confetti ${p.dur}s ${p.delay}s ease-in forwards`,
+        }} />
+      ))}
+      <style>{`@keyframes sw-confetti{0%{transform:translateY(-10px) translateX(0) rotate(0deg);opacity:1;}100%{transform:translateY(80vh) translateX(${Math.random()>0.5?'+':'-'}${Math.floor(Math.random()*80)}px) rotate(540deg);opacity:0;}}`}</style>
+    </div>
+  );
+}
+
 export function StudioPage() {
   const [streamKey, setStreamKey] = useState(genKey);
   const [ingress, setIngress] = useState<'idle' | 'connecting' | 'live'>('idle');
@@ -99,6 +130,7 @@ export function StudioPage() {
   const [poll, setPoll] = useState<Poll | null>(null);
   const [pollQ, setPollQ] = useState('');
   const [pollOpts, setPollOpts] = useState('Yes,No,Maybe');
+  const [showConfetti, setShowConfetti] = useState(false);
   const ingressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const simulateIngress = useCallback(() => {
@@ -117,8 +149,14 @@ export function StudioPage() {
   };
   const vote = (i: number) => setPoll(p => p ? { ...p, votes: p.votes.map((v, j) => j === i ? v + 1 : v) } : p);
 
+  const closePoll = () => {
+    setShowConfetti(true);
+    setPoll(p => p ? { ...p, open: false } : p);
+  };
+
   return (
     <div style={{ padding: 20, maxWidth: 700, margin: '0 auto' }}>
+      {showConfetti && <ConfettiBurst onDone={() => setShowConfetti(false)} />}
       {/* Header */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 20 }}>
         <div style={{ fontSize: 18, fontWeight: 800, color: C.snow, fontFamily: "'DM Sans'" }}>STUDIO</div>
@@ -188,7 +226,7 @@ export function StudioPage() {
           <div>
             <PollCard poll={poll} onVote={vote} />
             <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-              <Btn variant="ghost" size="sm" onClick={() => setPoll(p => p ? { ...p, open: false } : p)}>Close Poll</Btn>
+              <Btn variant="ghost" size="sm" onClick={closePoll}>Close Poll</Btn>
               <Btn variant="crimson" size="sm" onClick={() => setPoll(null)}>Reset</Btn>
             </div>
           </div>

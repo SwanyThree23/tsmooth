@@ -257,6 +257,29 @@ export default function Videos() {
               </button>
             </div>
 
+            {/* 9:16 Vertical Preview */}
+            {(formData.embedUrl || formData.thumbnail) && (
+              <div className="mb-6 flex flex-col items-center">
+                <div className="text-xs font-semibold text-purple-400 mb-2 uppercase tracking-widest">9:16 Vertical Preview</div>
+                <div
+                  style={{ width: 160, aspectRatio: '9/16', borderRadius: 12, overflow: 'hidden', border: '2px solid rgba(168,85,247,0.4)', background: '#111', position: 'relative', flexShrink: 0 }}
+                >
+                  {formData.embedUrl ? (
+                    <iframe
+                      src={formData.embedUrl}
+                      style={{ width: '100%', height: '100%', border: 'none', pointerEvents: 'none' }}
+                      title="9:16 preview"
+                      allow="autoplay"
+                    />
+                  ) : (
+                    <img src={formData.thumbnail} alt="preview" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                  )}
+                  <div style={{ position: 'absolute', top: 6, left: 6, background: 'rgba(0,0,0,.7)', borderRadius: 4, padding: '2px 6px', fontSize: 10, color: '#a78bfa', fontWeight: 700, letterSpacing: 1 }}>9:16</div>
+                </div>
+                <div className="text-xs text-gray-500 mt-2">Mobile / Reels format preview</div>
+              </div>
+            )}
+
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
                 <label className="block text-sm font-medium text-gray-300 mb-2">
