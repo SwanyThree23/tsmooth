@@ -104,6 +104,10 @@ io.on('connection', (socket) => {
   socket.on('party:reaction', (data: { roomId?: string; emoji?: string }) => {
     if (data.roomId) socket.to(data.roomId).emit('party:reaction', { emoji: data.emoji });
   });
+  // Viewer requests stage time — broadcast to host's room
+  socket.on('stage:request', (data: { roomId?: string; name?: string; topic?: string; requestId?: string }) => {
+    if (data.roomId) socket.to(data.roomId).emit('stage:request', { name: data.name, topic: data.topic, requestId: data.requestId || socket.id });
+  });
 
   // Streaming events
   socket.on('stream:status', (data) => { io.emit('stream:status', data); });

@@ -97,4 +97,34 @@ router.get('/log/:streamId', async (req: AuthRequest, res: Response, next: NextF
   }
 });
 
+// POST /api/aura/logline-prompts — generate talking points from a stream logline
+router.post('/logline-prompts', async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const { streamId, logline, mode } = req.body as { streamId: string; logline: string; mode?: string };
+    if (!streamId || !logline) { res.status(400).json({ error: 'streamId and logline required' }); return; }
+    if (!process.env.ANTHROPIC_API_KEY) { res.status(503).json({ error: 'ANTHROPIC_API_KEY not configured' }); return; }
+
+    const tone = SYSTEM_PROMPTS[mode as string] ?? SYSTEM_PROMPTS.HYPE;
+    const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+
+    const message = await client.messages.create({
+      model: 'claude-sonnet-4-6',
+      max_tokens: 600,
+      messages: [{
+        role: 'user',
+        content: `You are a live stream coach. Given this stream logline, generate exactly 5 concise talking-point prompts for the host in this tone: "${tone.slice(0, 100)}..."\n\nLogline: "${logline}"\n\nReturn ONLY a JSON array of 5 strings, each under 120 characters. No explanations.`,
+      }],
+    });
+
+    const raw = message.content[0].type === 'text' ? message.content[0].text : '[]';
+    let points: string[] = [];
+    try {
+      const match = raw.match(/\[[\s\S]*\]/);
+      if (match) points = JSON.parse(match[0]) as string[];
+    } catch { points = [raw]; }
+
+    res.json({ success: true, data: points.slice(0, 5) });
+  } catch (error) { next(error); }
+});
+
 export default router;
