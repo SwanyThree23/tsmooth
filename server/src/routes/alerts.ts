@@ -67,7 +67,7 @@ router.post('/chat', authenticate, (req: AuthRequest, res: Response, next: NextF
       return;
     }
     const io = req.app.get('io');
-    io?.to(streamKey).emit('chat:external', { source, username, text, avatarUrl, ts: Date.now() });
+    io?.to(`stream:${streamKey}`).emit('chat:external', { source, username, text, avatarUrl, ts: Date.now() });
     res.json({ success: true });
   } catch (err) {
     next(err);

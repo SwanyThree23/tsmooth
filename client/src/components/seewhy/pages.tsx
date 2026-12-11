@@ -63,10 +63,33 @@ export function WatchPartyPage() {
   const [synced, setSynced] = useState(true);
   const [reactions, setReactions] = useState<{id:number;emoji:string;x:number}[]>([]);
   const viewers = useViewers();
+  const partyRoom = `watchparty:${activeVideo.id}`;
+
+  useEffect(() => {
+    const socket = socketService.connect();
+    socket.emit('room:join', partyRoom);
+    const onReaction = (data: { emoji: string }) => {
+      const r = { id: Date.now() + Math.random(), emoji: data.emoji, x: 20 + Math.random() * 60 };
+      setReactions(rs => [...rs, r]);
+      setTimeout(() => setReactions(rs => rs.filter(x => x.id !== r.id)), 1800);
+    };
+    const onSync = (data: { videoId: string }) => {
+      const v = YT_VIDEOS.find(x => x.id === data.videoId);
+      if (v && synced) setActiveVideo(v);
+    };
+    socketService.on('party:reaction', onReaction);
+    socketService.on('party:sync', onSync);
+    return () => {
+      socketService.off('party:reaction', onReaction);
+      socketService.off('party:sync', onSync);
+    };
+  }, [partyRoom, synced]);
+
   const fireReaction = (emoji: string) => {
     const r = { id:Date.now(), emoji, x:20+Math.random()*60 };
     setReactions(rs => [...rs,r]);
     setTimeout(() => setReactions(rs => rs.filter(x => x.id !== r.id)), 1800);
+    socketService.emit('party:reaction', { roomId: partyRoom, emoji });
   };
   return (
     <div style={{ display:'grid', gridTemplateColumns:'1fr 340px', gap:16, animation:'fadeUp .35s ease' }}>
@@ -620,6 +643,19 @@ export function EmbedPlayerPage() {
   const [showPaywall, setShowPaywall] = useState(false);
   const [copied, setCopied] = useState(false);
   const app = useApp();
+  const streamId = localStorage.getItem('activeStreamId') || '';
+
+  // Check paywall access on mount — if already purchased, skip countdown
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    if (!token || !streamId) return;
+    fetch(`/api/paywall/check?streamId=${encodeURIComponent(streamId)}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then(r => r.json())
+      .then(d => { if (d.success && d.data.hasAccess) { setUnlocked(true); setPaywallActive(false); } })
+      .catch(() => {});
+  }, [streamId]);
 
   useEffect(() => {
     if (!paywallActive || unlocked) return;
