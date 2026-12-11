@@ -25,6 +25,7 @@ import steamRoutes from './routes/steam';
 import tipsRoutes from './routes/tips';
 import watchPartyRoutes from './routes/watchparty';
 import chatRoutes from './routes/chat';
+import ingestRoutes from './routes/ingest';
 
 import { errorHandler } from './middleware/errorHandler';
 
@@ -117,6 +118,7 @@ app.use('/api/steam', steamRoutes);
 app.use('/api/tips', tipsRoutes);
 app.use('/api/watchparty', watchPartyRoutes);
 app.use('/api/chat', chatRoutes);
+app.use('/api/ingest', ingestRoutes);
 
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString(), version: '2.0.0' });

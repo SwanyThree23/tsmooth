@@ -1,11 +1,11 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import {
   MessageSquare, Video, Mic, FileText, Zap, Send, Play,
-  User, Bot, Loader, Volume2, Download
+  User, Bot, Loader, Volume2
 } from 'lucide-react';
 import { api } from '../services/api';
 
-type Tab = 'chat' | 'heygen' | 'elevenlabs' | 'wisprflow' | 'llmlingua';
+type Tab = 'chat' | 'heygen' | 'elevenlabs' | 'wisprflow' | 'llmlingua' | 'storybible';
 
 interface Message {
   role: 'user' | 'assistant';
@@ -40,6 +40,10 @@ export default function AITools() {
   const [llmLinguaText, setLlmLinguaText] = useState('');
   const [llmLinguaRatio, setLlmLinguaRatio] = useState(0.5);
   const [llmLinguaCompressed, setLlmLinguaCompressed] = useState('');
+
+  // Story Bible state
+  const [logline, setLogline] = useState('');
+  const [storyBible, setStoryBible] = useState<Record<string, string> | null>(null);
 
   const showSuccess = (message: string) => {
     setSuccess(message);
@@ -143,12 +147,38 @@ export default function AITools() {
     }
   };
 
+  const handleStoryBibleGenerate = async () => {
+    if (!logline.trim()) { setError('Enter a logline first'); return; }
+    try {
+      setLoading(true);
+      const prompt = `You are a professional TV/film story developer. Given this logline, generate a detailed Story Bible with these exact sections. Return ONLY valid JSON with these keys: "title", "genre", "tone", "themes", "protagonist", "antagonist", "world", "episode_arcs", "twist_options".
+
+Logline: "${logline}"
+
+Each key should be a string of 2-4 sentences. For "episode_arcs", describe 3 episode arcs separated by " | ". For "twist_options", list 3 dramatic plot twists separated by " | ". Respond only with the JSON object, no markdown.`;
+      const response = await api.chat(prompt, []);
+      try {
+        const parsed = JSON.parse(response.message.replace(/```json\n?|\n?```/g, '').trim());
+        setStoryBible(parsed);
+        showSuccess('Story Bible generated!');
+      } catch {
+        setStoryBible({ raw: response.message });
+      }
+      setError('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to generate Story Bible');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const tabs = [
     { id: 'chat', label: 'OpenRouter Chat', icon: MessageSquare },
     { id: 'heygen', label: 'HeyGen Video', icon: Video },
     { id: 'elevenlabs', label: 'ElevenLabs Voice', icon: Mic },
     { id: 'wisprflow', label: 'WisprFlow Transcribe', icon: FileText },
     { id: 'llmlingua', label: 'LLMLingua Compress', icon: Zap },
+    { id: 'storybible', label: 'Story Bible', icon: FileText },
   ];
 
   return (
@@ -507,6 +537,103 @@ export default function AITools() {
                   </div>
                 </div>
               </div>
+            )}
+          </div>
+        )}
+
+        {/* Story Bible Builder */}
+        {activeTab === 'storybible' && (
+          <div className="space-y-5">
+            <div>
+              <p className="text-gray-400 text-sm mb-4">
+                Enter your story logline and AI will generate a full Story Bible: genre, tone, characters, world-building, episode arcs, and twist options.
+              </p>
+              <label className="block text-sm font-medium text-gray-300 mb-2">
+                Logline *
+              </label>
+              <textarea
+                value={logline}
+                onChange={(e) => setLogline(e.target.value)}
+                rows={3}
+                placeholder="A disgraced detective in near-future Lagos teams up with a rogue AI to uncover a conspiracy that threatens to erase human memory itself."
+                className="w-full bg-gray-800 border border-gray-700 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-purple-500 resize-none"
+              />
+            </div>
+
+            <button
+              onClick={handleStoryBibleGenerate}
+              disabled={loading || !logline.trim()}
+              className="w-full bg-purple-600 hover:bg-purple-700 disabled:bg-gray-600 text-white px-6 py-3 rounded-lg flex items-center justify-center space-x-2 transition-all font-semibold"
+            >
+              {loading ? (
+                <>
+                  <Loader className="w-5 h-5 animate-spin" />
+                  <span>Generating Story Bible…</span>
+                </>
+              ) : (
+                <>
+                  <FileText className="w-5 h-5" />
+                  <span>Generate Story Bible</span>
+                </>
+              )}
+            </button>
+
+            {storyBible && !storyBible.raw && (
+              <div className="space-y-4 mt-2">
+                {[
+                  ['title', 'Title', 'text-yellow-400'],
+                  ['genre', 'Genre & Format', 'text-blue-400'],
+                  ['tone', 'Tone', 'text-cyan-400'],
+                  ['themes', 'Core Themes', 'text-green-400'],
+                  ['protagonist', 'Protagonist', 'text-purple-400'],
+                  ['antagonist', 'Antagonist / Conflict', 'text-red-400'],
+                  ['world', 'World Building', 'text-orange-400'],
+                ].map(([key, label, color]) => storyBible[key] ? (
+                  <div key={key} className="bg-gray-800/60 border border-gray-700/60 rounded-xl p-4">
+                    <div className={`text-xs font-bold uppercase tracking-widest mb-2 ${color}`}>{label}</div>
+                    <p className="text-gray-200 text-sm leading-relaxed">{storyBible[key]}</p>
+                  </div>
+                ) : null)}
+
+                {storyBible.episode_arcs && (
+                  <div className="bg-gray-800/60 border border-gray-700/60 rounded-xl p-4">
+                    <div className="text-xs font-bold uppercase tracking-widest mb-3 text-indigo-400">Episode Arcs</div>
+                    <div className="space-y-2">
+                      {storyBible.episode_arcs.split(' | ').map((arc, i) => (
+                        <div key={i} className="flex gap-3 items-start">
+                          <span className="bg-indigo-600/40 text-indigo-300 text-xs font-bold px-2 py-1 rounded flex-shrink-0">ARC {i + 1}</span>
+                          <p className="text-gray-300 text-sm leading-relaxed">{arc}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {storyBible.twist_options && (
+                  <div className="bg-gray-800/60 border border-yellow-500/30 rounded-xl p-4">
+                    <div className="text-xs font-bold uppercase tracking-widest mb-3 text-yellow-400">🎲 Twist Options</div>
+                    <div className="space-y-2">
+                      {storyBible.twist_options.split(' | ').map((twist, i) => (
+                        <div key={i} className="flex gap-3 items-start">
+                          <span className="bg-yellow-600/30 text-yellow-300 text-xs font-bold px-2 py-1 rounded flex-shrink-0">T{i + 1}</span>
+                          <p className="text-gray-300 text-sm leading-relaxed">{twist}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <button
+                  onClick={() => { setStoryBible(null); setLogline(''); }}
+                  className="text-sm text-gray-500 hover:text-gray-300 transition-colors underline"
+                >
+                  Start over
+                </button>
+              </div>
+            )}
+
+            {storyBible?.raw && (
+              <div className="bg-gray-800/50 rounded-lg p-4 text-gray-200 text-sm whitespace-pre-wrap">{storyBible.raw}</div>
             )}
           </div>
         )}

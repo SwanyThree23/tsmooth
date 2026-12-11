@@ -1,0 +1,71 @@
+import { Router, Request, Response, NextFunction } from 'express';
+import { Pool } from 'pg';
+import { authenticate, AuthRequest } from '../middleware/auth';
+
+const router = Router();
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+
+// ── Webhook from MediaMTX (no JWT — internal VPS traffic, secret header) ──────
+router.post('/hook', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const secret = process.env.MEDIAMTX_WEBHOOK_SECRET;
+    if (secret && req.headers['x-mediamtx-secret'] !== secret) {
+      res.status(401).json({ error: 'Forbidden' });
+      return;
+    }
+
+    const { key, live } = req.body as { key: string; live: boolean };
+    if (typeof key !== 'string' || typeof live !== 'boolean') {
+      res.status(400).json({ error: 'key (string) and live (boolean) required' });
+      return;
+    }
+
+    await pool.query(
+      `INSERT INTO ingest_state (stream_key, live, started_at, updated_at)
+       VALUES ($1, $2, $3, now())
+       ON CONFLICT (stream_key) DO UPDATE
+         SET live       = EXCLUDED.live,
+             started_at = CASE WHEN EXCLUDED.live THEN now() ELSE ingest_state.started_at END,
+             updated_at = now()`,
+      [key, live, live ? new Date() : null]
+    );
+
+    // Broadcast via Socket.io so any subscribed Studio client updates immediately
+    const io = req.app.get('io');
+    io?.emit('ingest:status', { key, live });
+
+    res.json({ ok: true });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// ── Poll endpoint for Studio pill (JWT authenticated) ─────────────────────────
+router.get('/status', authenticate, async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const { key } = req.query as { key?: string };
+    if (!key) {
+      res.status(400).json({ error: 'key query param required' });
+      return;
+    }
+
+    const result = await pool.query(
+      'SELECT live, started_at FROM ingest_state WHERE stream_key = $1',
+      [key]
+    );
+
+    const row = result.rows[0];
+    res.json({
+      success: true,
+      data: {
+        live: row?.live ?? false,
+        startedAt: row?.started_at ?? null,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+export default router;

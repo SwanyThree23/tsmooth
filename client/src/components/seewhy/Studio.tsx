@@ -1,0 +1,345 @@
+import { useState, useEffect, useRef, useCallback } from 'react';
+import { C } from './design';
+import { Card, Btn, Badge, Lbl, Divider } from './primitives';
+
+// ── Audio level meter ─────────────────────────────────────────────────────────
+function AudioMeter({ level }: { level: number }) {
+  const bars = 12;
+  return (
+    <div style={{ display: 'flex', gap: 2, alignItems: 'flex-end', height: 24 }}>
+      {Array.from({ length: bars }, (_, i) => {
+        const threshold = (i + 1) / bars;
+        const active = level > threshold;
+        const color = i < 6 ? C.emerald : i < 10 ? C.amber : C.crimson;
+        return <div key={i} style={{ width: 5, height: 4 + i * 1.5, background: active ? color : C.bg3, borderRadius: 1, transition: 'background .08s' }} />;
+      })}
+    </div>
+  );
+}
+
+// ── Keyless RTMP credential generator ───────────────────────────────────────
+function genKey(): string {
+  const seg = () => Math.random().toString(36).slice(2, 8).toUpperCase();
+  return `${seg()}-${seg()}-${seg()}`;
+}
+
+const RTMP_HOST = 'rtmp://live.seewhylive.online/stream';
+
+function downloadOBSProfile(url: string, key: string) {
+  const profile = {
+    name: 'SeeWhy Live',
+    settings: {
+      server: url,
+      key,
+      use_auth: false,
+      bitrate: 5000,
+      keyint_sec: 2,
+      rate_control: 'CBR',
+      encoder: 'obs_x264',
+      audio_bitrate: 128,
+    },
+    version: '1.0',
+  };
+  const blob = new Blob([JSON.stringify(profile, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'seewhy-obs-profile.json';
+  a.click();
+}
+
+// ── Web Audio soundboard ──────────────────────────────────────────────────────
+function playTone(type: 'applause' | 'buzzer' | 'chime') {
+  const ctx = new AudioContext();
+  const gain = ctx.createGain();
+  gain.connect(ctx.destination);
+  if (type === 'chime') {
+    [523, 659, 784].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      osc.connect(gain);
+      osc.start(ctx.currentTime + i * 0.18);
+      osc.stop(ctx.currentTime + i * 0.18 + 0.4);
+    });
+  } else if (type === 'buzzer') {
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(220, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(80, ctx.currentTime + 0.5);
+    osc.connect(gain);
+    osc.start(); osc.stop(ctx.currentTime + 0.5);
+  } else {
+    for (let i = 0; i < 12; i++) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = 400 + Math.random() * 1200;
+      const g2 = ctx.createGain();
+      g2.gain.setValueAtTime(0.03, ctx.currentTime + i * 0.04);
+      g2.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + i * 0.04 + 0.3);
+      osc.connect(g2).connect(ctx.destination);
+      osc.start(ctx.currentTime + i * 0.04);
+      osc.stop(ctx.currentTime + i * 0.04 + 0.3);
+    }
+  }
+}
+
+// ── Live poll ─────────────────────────────────────────────────────────────────
+interface Poll { q: string; opts: string[]; votes: number[]; open: boolean; }
+
+function PollCard({ poll, onVote }: { poll: Poll; onVote: (i: number) => void }) {
+  const total = poll.votes.reduce((a, b) => a + b, 0) || 1;
+  return (
+    <Card style={{ marginTop: 10 }}>
+      <div style={{ fontSize: 12, fontWeight: 700, color: C.snow, marginBottom: 10 }}>{poll.q}</div>
+      {poll.opts.map((opt, i) => (
+        <div key={i} style={{ marginBottom: 7 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: C.ghost, marginBottom: 3 }}>
+            <span>{opt}</span><span>{Math.round(poll.votes[i] / total * 100)}%</span>
+          </div>
+          <div style={{ position: 'relative', height: 22, background: C.bg3, borderRadius: 5, overflow: 'hidden', cursor: poll.open ? 'pointer' : 'default' }}
+            onClick={() => poll.open && onVote(i)}>
+            <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${poll.votes[i] / total * 100}%`, background: C.gold + '55', transition: 'width .4s' }} />
+            <span style={{ position: 'relative', fontSize: 10, paddingLeft: 8, lineHeight: '22px', color: C.snow }}>{poll.votes[i]} votes</span>
+          </div>
+        </div>
+      ))}
+    </Card>
+  );
+}
+
+// ── Confetti burst ────────────────────────────────────────────────────────────
+const CONFETTI_COLORS = ['#D4AF37','#0ECF7C','#5C6BC0','#F03E3E','#9B59B6','#00B8D4'];
+
+function ConfettiBurst({ onDone }: { onDone: () => void }) {
+  const particles = Array.from({ length: 54 }, (_, i) => ({
+    id: i,
+    x: 30 + Math.random() * 40,
+    delay: Math.random() * 0.5,
+    dur: 1.1 + Math.random() * 0.9,
+    size: 6 + Math.random() * 7,
+    color: CONFETTI_COLORS[Math.floor(Math.random() * CONFETTI_COLORS.length)],
+    rot: Math.random() * 360,
+    dx: (Math.random() - 0.5) * 160,
+  }));
+  useEffect(() => { const t = setTimeout(onDone, 2600); return () => clearTimeout(t); }, [onDone]);
+  return (
+    <div style={{ position:'fixed', inset:0, pointerEvents:'none', zIndex:9999, overflow:'hidden' }}>
+      {particles.map(p => (
+        <div key={p.id} style={{
+          position:'absolute', top:'50%', left:`${p.x}%`,
+          width: p.size, height: p.size * 0.5,
+          background: p.color, borderRadius: 2,
+          transform: `rotate(${p.rot}deg)`,
+          animation: `sw-confetti ${p.dur}s ${p.delay}s ease-in forwards`,
+        }} />
+      ))}
+      <style>{`@keyframes sw-confetti{0%{transform:translateY(-10px) translateX(0) rotate(0deg);opacity:1;}100%{transform:translateY(80vh) translateX(${Math.random()>0.5?'+':'-'}${Math.floor(Math.random()*80)}px) rotate(540deg);opacity:0;}}`}</style>
+    </div>
+  );
+}
+
+export function StudioPage() {
+  const [streamKey, setStreamKey] = useState(genKey);
+  const [ingress, setIngress] = useState<'idle' | 'connecting' | 'live'>('idle');
+  const [checklist, setChecklist] = useState({ audio: false, scene: false, encoder: false, test: false });
+  const [poll, setPoll] = useState<Poll | null>(null);
+  const [pollQ, setPollQ] = useState('');
+  const [pollOpts, setPollOpts] = useState('Yes,No,Maybe');
+  const [showConfetti, setShowConfetti] = useState(false);
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // Camera pipeline
+  const [previewStream, setPreviewStream] = useState<MediaStream | null>(null);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [audioLevel, setAudioLevel] = useState(0);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const rafRef = useRef<number | null>(null);
+
+  const startCamera = useCallback(async () => {
+    setCameraError(null);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      setPreviewStream(stream);
+      if (videoRef.current) { videoRef.current.srcObject = stream; videoRef.current.play(); }
+      const ctx = new AudioContext();
+      const src = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      src.connect(analyser);
+      analyserRef.current = analyser;
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      const tick = () => {
+        analyser.getByteFrequencyData(data);
+        const avg = data.reduce((a, b) => a + b, 0) / data.length / 255;
+        setAudioLevel(avg);
+        rafRef.current = requestAnimationFrame(tick);
+      };
+      tick();
+    } catch (e: any) {
+      setCameraError(e.message || 'Camera access denied');
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      if (previewStream) previewStream.getTracks().forEach(t => t.stop());
+    };
+  }, [previewStream]);
+
+  // Poll /api/ingest/status every 2 s; stop when live, restart when key changes
+  useEffect(() => {
+    if (pollRef.current) clearInterval(pollRef.current);
+    setIngress('idle');
+
+    const token = localStorage.getItem('token');
+    if (!token) return;
+
+    const check = async () => {
+      try {
+        const res = await fetch(`/api/ingest/status?key=${encodeURIComponent(streamKey)}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok) return;
+        const { data } = await res.json();
+        setIngress(data.live ? 'live' : 'idle');
+        if (data.live && pollRef.current) {
+          clearInterval(pollRef.current);
+          pollRef.current = null;
+        }
+      } catch { /* network hiccup — keep polling */ }
+    };
+
+    check();
+    pollRef.current = setInterval(check, 2000);
+    return () => { if (pollRef.current) clearInterval(pollRef.current); };
+  }, [streamKey]);
+
+  const allChecked = Object.values(checklist).every(Boolean);
+  const checkItem = (k: keyof typeof checklist) => setChecklist(p => ({ ...p, [k]: !p[k] }));
+
+  const createPoll = () => {
+    const opts = pollOpts.split(',').map(s => s.trim()).filter(Boolean);
+    if (pollQ && opts.length >= 2) setPoll({ q: pollQ, opts, votes: opts.map(() => 0), open: true });
+  };
+  const vote = (i: number) => setPoll(p => p ? { ...p, votes: p.votes.map((v, j) => j === i ? v + 1 : v) } : p);
+
+  const closePoll = () => {
+    setShowConfetti(true);
+    setPoll(p => p ? { ...p, open: false } : p);
+  };
+
+  return (
+    <div style={{ padding: 20, maxWidth: 700, margin: '0 auto' }}>
+      {showConfetti && <ConfettiBurst onDone={() => setShowConfetti(false)} />}
+      {/* Header */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 20 }}>
+        <div style={{ fontSize: 18, fontWeight: 800, color: C.snow, fontFamily: "'DM Sans'" }}>STUDIO</div>
+        <Badge color={ingress === 'live' ? C.emerald : ingress === 'connecting' ? C.amber : C.ghost}>
+          {ingress === 'live' ? '● INGRESS CONNECTED' : ingress === 'connecting' ? '◌ CONNECTING…' : '○ INGRESS IDLE'}
+        </Badge>
+        {ingress === 'idle' && <span style={{ fontSize: 11, color: C.dim }}>Point OBS at the RTMP URL below to connect</span>}
+      </div>
+
+      {/* RTMP Credentials */}
+      <Card style={{ marginBottom: 16 }}>
+        <Lbl>Keyless RTMP Ingest</Lbl>
+        <div style={{ fontSize: 11, color: C.ghost, marginBottom: 10 }}>No vendor account required — credentials generated on-device.</div>
+        <div style={{ marginBottom: 8 }}>
+          <div style={{ fontSize: 11, color: C.dim, marginBottom: 4, fontFamily: "'IBM Plex Mono'" }}>RTMP URL</div>
+          <div style={{ background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 7, padding: '8px 12px', fontFamily: "'IBM Plex Mono'", fontSize: 12, color: C.sky, wordBreak: 'break-all' }}>{RTMP_HOST}</div>
+        </div>
+        <div style={{ marginBottom: 12 }}>
+          <div style={{ fontSize: 11, color: C.dim, marginBottom: 4, fontFamily: "'IBM Plex Mono'" }}>STREAM KEY</div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <div style={{ flex: 1, background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 7, padding: '8px 12px', fontFamily: "'IBM Plex Mono'", fontSize: 11, color: C.gold }}>{streamKey}</div>
+            <Btn variant="ghost" size="sm" aria-label="Regenerate stream key" onClick={() => setStreamKey(genKey())}>Regen</Btn>
+            <Btn variant="sky" size="sm" aria-label="Download OBS profile JSON" onClick={() => downloadOBSProfile(RTMP_HOST, streamKey)}>Send to OBS ↓</Btn>
+          </div>
+        </div>
+        <Divider />
+      </Card>
+
+      {/* Camera preview */}
+      <Card style={{ marginBottom: 16 }}>
+        <Lbl>Camera Preview</Lbl>
+        <div style={{ fontSize: 11, color: C.ghost, marginBottom: 10 }}>Real-time preview with audio meter — confirm before going live.</div>
+        <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start' }}>
+          <div style={{ position: 'relative', width: 220, aspectRatio: '16/9', background: C.bg3, borderRadius: 8, overflow: 'hidden', border: `1px solid ${C.border}`, flexShrink: 0 }}>
+            {previewStream ? (
+              <video ref={videoRef} autoPlay muted playsInline style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+            ) : (
+              <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 32 }}>📷</div>
+            )}
+          </div>
+          <div style={{ flex: 1 }}>
+            {!previewStream && (
+              <Btn variant="sky" onClick={startCamera} style={{ marginBottom: 10 }}>Start Camera &amp; Mic</Btn>
+            )}
+            {previewStream && (
+              <div style={{ marginBottom: 10 }}>
+                <div style={{ fontSize: 11, color: C.ghost, marginBottom: 6, fontFamily: "'IBM Plex Mono'" }}>MIC LEVEL</div>
+                <AudioMeter level={audioLevel} />
+              </div>
+            )}
+            {cameraError && (
+              <div style={{ background: `${C.crimson}18`, border: `1px solid ${C.crimson}44`, borderRadius: 7, padding: '8px 12px', fontSize: 11, color: '#fca5a5' }}>{cameraError}</div>
+            )}
+            {previewStream && (
+              <Btn variant="ghost" size="sm" onClick={() => { previewStream.getTracks().forEach(t => t.stop()); setPreviewStream(null); setAudioLevel(0); }} style={{ marginTop: 8 }}>Stop Preview</Btn>
+            )}
+          </div>
+        </div>
+      </Card>
+
+      {/* Pre-flight checklist */}
+      <Card style={{ marginBottom: 16 }}>
+        <Lbl>Go Live Pre-Flight</Lbl>
+        {([['audio', 'Audio levels checked'], ['scene', 'Scene / camera set'], ['encoder', 'Encoder settings confirmed'], ['test', 'Test stream passed']] as const).map(([k, label]) => (
+          <div key={k} onClick={() => checkItem(k)} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 0', cursor: 'pointer', borderBottom: `1px solid ${C.border}` }}>
+            <div style={{ width: 18, height: 18, borderRadius: 4, border: `2px solid ${checklist[k] ? C.emerald : C.border}`, background: checklist[k] ? C.emerald : 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, transition: 'all .15s' }}>
+              {checklist[k] && <span style={{ color: C.bg0, fontSize: 10, fontWeight: 900 }}>✓</span>}
+            </div>
+            <span style={{ fontSize: 12, color: checklist[k] ? C.snow : C.ghost }}>{label}</span>
+          </div>
+        ))}
+        <div style={{ marginTop: 14 }}>
+          <Btn variant={allChecked ? 'emerald' : 'ghost'} size="lg" full disabled={!allChecked}>
+            {allChecked ? '🔴 GO LIVE' : `Complete checklist (${Object.values(checklist).filter(Boolean).length}/4)`}
+          </Btn>
+        </div>
+      </Card>
+
+      {/* Soundboard */}
+      <Card style={{ marginBottom: 16 }}>
+        <Lbl>Soundboard</Lbl>
+        <div style={{ display: 'flex', gap: 10 }}>
+          <Btn variant="amber" onClick={() => playTone('applause')}>👏 Applause</Btn>
+          <Btn variant="crimson" onClick={() => playTone('buzzer')}>🔔 Buzzer</Btn>
+          <Btn variant="sky" onClick={() => playTone('chime')}>🎵 Chime</Btn>
+        </div>
+      </Card>
+
+      {/* Live Poll */}
+      <Card>
+        <Lbl>Live Audience Poll</Lbl>
+        {!poll ? (
+          <div>
+            <input value={pollQ} onChange={e => setPollQ(e.target.value)} placeholder="Poll question…" style={{ background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 7, padding: '8px 12px', color: C.snow, fontSize: 12, width: '100%', marginBottom: 8, outline: 'none' }} />
+            <input value={pollOpts} onChange={e => setPollOpts(e.target.value)} placeholder="Option A, Option B, Option C" style={{ background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 7, padding: '8px 12px', color: C.snow, fontSize: 12, width: '100%', marginBottom: 10, outline: 'none' }} />
+            <Btn variant="violet" onClick={createPoll} disabled={!pollQ || pollOpts.split(',').length < 2}>Launch Poll</Btn>
+          </div>
+        ) : (
+          <div>
+            <PollCard poll={poll} onVote={vote} />
+            <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+              <Btn variant="ghost" size="sm" onClick={closePoll}>Close Poll</Btn>
+              <Btn variant="crimson" size="sm" onClick={() => setPoll(null)}>Reset</Btn>
+            </div>
+          </div>
+        )}
+      </Card>
+    </div>
+  );
+}

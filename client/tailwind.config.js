@@ -21,7 +21,10 @@ export default {
         },
       },
       backgroundImage: {
-        'gradient-dark': 'linear-gradient(to bottom right, #581c87, #1e3a8a, #000000)',
+        'gradient-dark': 'linear-gradient(135deg, #1e1b4b 0%, #312e81 30%, #1e3a5f 70%, #0f172a 100%)',
+        'gradient-sidebar': 'linear-gradient(180deg, #1e1b4b 0%, #0f172a 100%)',
+        'gradient-card': 'linear-gradient(135deg, rgba(99,102,241,0.12) 0%, rgba(59,130,246,0.08) 100%)',
+        'gradient-hero': 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
       },
     },
   },
