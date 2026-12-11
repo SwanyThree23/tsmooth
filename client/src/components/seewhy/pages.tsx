@@ -214,7 +214,7 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
   const [tick, setTick] = useState(0);
   const [copyLabel, setCopyLabel] = useState('📋 Copy Link');
   const viewers = useViewers();
-  const shareUrl = 'https://seewhylive.online/watch/sw-live-001';
+  const shareUrl = (() => { try { const k = localStorage.getItem('sw-stream-key'); return k ? `https://seewhylive.online/watch/${k}` : 'https://seewhylive.online'; } catch { return 'https://seewhylive.online'; } })();
 
   // Poll RTMP ingest status from stream key stored by Studio
   useEffect(() => {

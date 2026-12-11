@@ -24,6 +24,7 @@ import SeeWhyLive from './components/SeeWhyLive';
 import EmbedPlayer from './components/EmbedPlayer';
 import AlertOverlay from './components/AlertOverlay';
 import CreatorProfile from './components/seewhy/CreatorProfile';
+import WatchPage from './components/seewhy/WatchPage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, isLoading } = useAuth();
@@ -50,6 +51,7 @@ function AppRoutes() {
       <Route path="/embed/:streamKey" element={<EmbedPlayer />} />
       <Route path="/alerts/:streamKey" element={<AlertOverlay />} />
       <Route path="/creator/:username" element={<CreatorProfile />} />
+      <Route path="/watch/:streamKey" element={<WatchPage />} />
       <Route
         path="/"
         element={
