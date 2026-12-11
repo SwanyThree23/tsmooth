@@ -17,7 +17,7 @@ async function emitRoster(req: AuthRequest, streamKey: string) {
   const onStage = result.rows.filter(r => r.status === 'on_stage');
   const waiting = result.rows.filter(r => r.status === 'waiting');
   const io = req.app.get('io');
-  io?.emit('stage:roster', { streamKey, onStage, waiting });
+  io?.to(`stream:${streamKey}`).emit('stage:roster', { streamKey, onStage, waiting });
   return { onStage, waiting };
 }
 
