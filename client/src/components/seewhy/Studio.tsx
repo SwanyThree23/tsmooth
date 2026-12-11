@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { C } from './design';
 import { Card, Btn, Badge, Lbl, Divider } from './primitives';
+import { RecordingList } from './Recording';
 
 // ── Audio level meter ─────────────────────────────────────────────────────────
 function AudioMeter({ level }: { level: number }) {
@@ -141,6 +142,8 @@ function ConfettiBurst({ onDone }: { onDone: () => void }) {
 export function StudioPage() {
   const [streamKey, setStreamKey] = useState(genKey);
   const [ingress, setIngress] = useState<'idle' | 'connecting' | 'live'>('idle');
+  const [isLive, setIsLive] = useState(false);
+  const [goLiveError, setGoLiveError] = useState<string | null>(null);
   const [checklist, setChecklist] = useState({ audio: false, scene: false, encoder: false, test: false });
   const [poll, setPoll] = useState<Poll | null>(null);
   const [pollQ, setPollQ] = useState('');
@@ -155,6 +158,11 @@ export function StudioPage() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const rafRef = useRef<number | null>(null);
+
+  // Persist stream key to localStorage so PanelPage RTMP pill can read it
+  useEffect(() => {
+    try { localStorage.setItem('sw-stream-key', streamKey); } catch { /* storage blocked */ }
+  }, [streamKey]);
 
   const startCamera = useCallback(async () => {
     setCameraError(null);
@@ -217,7 +225,24 @@ export function StudioPage() {
   }, [streamKey]);
 
   const allChecked = Object.values(checklist).every(Boolean);
+  const canGoLive = allChecked && previewStream !== null;
   const checkItem = (k: keyof typeof checklist) => setChecklist(p => ({ ...p, [k]: !p[k] }));
+
+  const goLive = useCallback(async () => {
+    if (!canGoLive) return;
+    setGoLiveError(null);
+    try {
+      const res = await fetch('/api/streaming/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('token')}` },
+        body: JSON.stringify({ platforms: { rtmp: true }, streamKey }),
+      });
+      if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.error || 'Failed to start stream'); }
+      setIsLive(true);
+    } catch (err: unknown) {
+      setGoLiveError(err instanceof Error ? err.message : 'Failed to go live');
+    }
+  }, [canGoLive, streamKey]);
 
   const createPoll = () => {
     const opts = pollOpts.split(',').map(s => s.trim()).filter(Boolean);
@@ -234,11 +259,12 @@ export function StudioPage() {
     <div style={{ padding: 20, maxWidth: 700, margin: '0 auto' }}>
       {showConfetti && <ConfettiBurst onDone={() => setShowConfetti(false)} />}
       {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 20 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 20, flexWrap: 'wrap' }}>
         <div style={{ fontSize: 18, fontWeight: 800, color: C.snow, fontFamily: "'DM Sans'" }}>STUDIO</div>
-        <Badge color={ingress === 'live' ? C.emerald : ingress === 'connecting' ? C.amber : C.ghost}>
-          {ingress === 'live' ? '● INGRESS CONNECTED' : ingress === 'connecting' ? '◌ CONNECTING…' : '○ INGRESS IDLE'}
+        <Badge color={ingress === 'live' ? C.emerald : C.ghost}>
+          {ingress === 'live' ? '● INGRESS CONNECTED' : '○ INGRESS IDLE'}
         </Badge>
+        {isLive && <Badge color={C.crimson}>🔴 LIVE</Badge>}
         {ingress === 'idle' && <span style={{ fontSize: 11, color: C.dim }}>Point OBS at the RTMP URL below to connect</span>}
       </div>
 
@@ -305,9 +331,21 @@ export function StudioPage() {
           </div>
         ))}
         <div style={{ marginTop: 14 }}>
-          <Btn variant={allChecked ? 'emerald' : 'ghost'} size="lg" full disabled={!allChecked}>
-            {allChecked ? '🔴 GO LIVE' : `Complete checklist (${Object.values(checklist).filter(Boolean).length}/4)`}
-          </Btn>
+          {!previewStream && allChecked && (
+            <div style={{ background: `${C.amber}12`, border: `1px solid ${C.amber}44`, borderRadius: 7, padding: '7px 12px', fontSize: 11, color: C.amber, marginBottom: 8 }}>
+              ⚠️ Start Camera &amp; Mic above before going live.
+            </div>
+          )}
+          {goLiveError && (
+            <div style={{ background: `${C.crimson}18`, border: `1px solid ${C.crimson}44`, borderRadius: 7, padding: '7px 12px', fontSize: 11, color: '#fca5a5', marginBottom: 8 }}>{goLiveError}</div>
+          )}
+          {isLive ? (
+            <Btn variant="burgundy" size="lg" full onClick={() => setIsLive(false)}>⏹ END STREAM</Btn>
+          ) : (
+            <Btn variant={canGoLive ? 'emerald' : 'ghost'} size="lg" full disabled={!canGoLive} onClick={goLive}>
+              {allChecked && !previewStream ? '🎥 Camera required' : allChecked ? '🔴 GO LIVE' : `Complete checklist (${Object.values(checklist).filter(Boolean).length}/4)`}
+            </Btn>
+          )}
         </div>
       </Card>
 
@@ -322,7 +360,7 @@ export function StudioPage() {
       </Card>
 
       {/* Live Poll */}
-      <Card>
+      <Card style={{ marginBottom: 16 }}>
         <Lbl>Live Audience Poll</Lbl>
         {!poll ? (
           <div>
@@ -339,6 +377,13 @@ export function StudioPage() {
             </div>
           </div>
         )}
+      </Card>
+
+      {/* Recordings */}
+      <Card>
+        <Lbl>Recordings</Lbl>
+        <div style={{ fontSize: 11, color: C.ghost, marginBottom: 10 }}>Per-participant chunks · 30-day retention · one-tap trim.</div>
+        <RecordingList streamKey={streamKey} />
       </Card>
     </div>
   );

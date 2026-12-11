@@ -26,6 +26,8 @@ import tipsRoutes from './routes/tips';
 import watchPartyRoutes from './routes/watchparty';
 import chatRoutes from './routes/chat';
 import ingestRoutes from './routes/ingest';
+import recordingsRoutes from './routes/recordings';
+import stageRoutes from './routes/stage';
 
 import { errorHandler } from './middleware/errorHandler';
 
@@ -119,6 +121,8 @@ app.use('/api/tips', tipsRoutes);
 app.use('/api/watchparty', watchPartyRoutes);
 app.use('/api/chat', chatRoutes);
 app.use('/api/ingest', ingestRoutes);
+app.use('/api/recordings', recordingsRoutes);
+app.use('/api/stage', stageRoutes);
 
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString(), version: '2.0.0' });
