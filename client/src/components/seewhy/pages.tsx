@@ -2279,3 +2279,417 @@ export function CharacterBiblePage() {
     </div>
   );
 }
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// SCHEDULE PAGE
+// ═══════════════════════════════════════════════════════════════════════════════
+interface ScheduledStream {
+  id: string;
+  title: string;
+  description: string;
+  start: Date;
+  durationMins: number;
+  platforms: string[];
+  tier: 'public' | 'members' | 'private';
+  registered: number;
+}
+
+const STREAM_PLATFORMS = [
+  { key:'seewhy',    label:'SeeWhy Live',   icon:'🟡', color:C.gold,     locked:true },
+  { key:'twitch',    label:'Twitch',         icon:'💜', color:'#9146FF',  locked:false },
+  { key:'youtube',   label:'YouTube Live',   icon:'▶',  color:'#FF0000',  locked:false },
+  { key:'tiktok',    label:'TikTok Live',    icon:'🎵', color:'#69C9D0',  locked:false },
+  { key:'facebook',  label:'Facebook Live',  icon:'👥', color:'#1877F2',  locked:false },
+  { key:'twitter',   label:'X Live',         icon:'✖',  color:'#1DA1F2',  locked:false },
+  { key:'instagram', label:'Instagram Live', icon:'📸', color:'#E1306C',  locked:false },
+] as const;
+
+const DEMO_SCHEDULED: ScheduledStream[] = [
+  {
+    id:'sch1', title:'Washington Classic 2026 — Live Domino Championship',
+    description:'Full championship broadcast with AURA commentary, Golden Wall tips, and live predictions.',
+    start:new Date(Date.now() + 3*24*3600*1000 + 2*3600*1000),
+    durationMins:180, platforms:['seewhy','twitch','youtube','tiktok'], tier:'public', registered:234,
+  },
+  {
+    id:'sch2', title:'Members-Only Q&A — Game Strategy Deep Dive',
+    description:'Fan/Supporter/Ride or Die tier exclusive session. Advanced tactics and viewer challenges.',
+    start:new Date(Date.now() + 7*24*3600*1000),
+    durationMins:90, platforms:['seewhy','twitch'], tier:'members', registered:47,
+  },
+  {
+    id:'sch3', title:'Behind The Scenes — Crew Practice Session',
+    description:'Private stream for the inner circle.',
+    start:new Date(Date.now() + 14*24*3600*1000),
+    durationMins:60, platforms:['seewhy'], tier:'private', registered:12,
+  },
+];
+
+function Countdown({ target }: { target: Date }) {
+  const [diff, setDiff] = useState(() => target.getTime() - Date.now());
+  useEffect(() => {
+    const iv = setInterval(() => setDiff(target.getTime() - Date.now()), 1000);
+    return () => clearInterval(iv);
+  }, [target]);
+  if (diff <= 0) return <span style={{ color:C.crimson, fontWeight:700 }}>STARTING NOW</span>;
+  const d = Math.floor(diff / 86400000);
+  const h = Math.floor((diff % 86400000) / 3600000);
+  const m = Math.floor((diff % 3600000) / 60000);
+  const s = Math.floor((diff % 60000) / 1000);
+  if (d > 0) return <span>{d}d {h}h {m}m</span>;
+  return <span style={{ color:C.amber }}>{String(h).padStart(2,'0')}:{String(m).padStart(2,'0')}:{String(s).padStart(2,'0')}</span>;
+}
+
+const TIER_BADGES: Record<string,[string,string]> = {
+  public:  ['🌐 PUBLIC',  C.emerald],
+  members: ['👥 MEMBERS', C.violet],
+  private: ['🔒 PRIVATE', C.amber],
+};
+
+export function SchedulePage() {
+  const token = localStorage.getItem('token');
+  const [streams, setStreams] = useState<ScheduledStream[]>(DEMO_SCHEDULED);
+  const [creating, setCreating] = useState(false);
+  const [shareStreamId, setShareStreamId] = useState<string|null>(null);
+  const [shareCopied2, setShareCopied2] = useState(false);
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [dateTime, setDateTime] = useState('');
+  const [durationMins, setDurationMins] = useState(60);
+  const [selPlatforms, setSelPlatforms] = useState<string[]>(['seewhy']);
+  const [tier, setTier] = useState<'public'|'members'|'private'>('public');
+
+  useEffect(() => {
+    if (!token) return;
+    fetch('/api/schedule', { headers: { Authorization:`Bearer ${token}` } })
+      .then(r => r.json())
+      .then(d => { if (d.success && d.data.length > 0) setStreams(d.data.map((s: { id:string; title:string; description:string; start_time:string; duration_mins:number; platforms:string[]; tier:string; registered_count:number }) => ({ id:s.id, title:s.title, description:s.description, start:new Date(s.start_time), durationMins:s.duration_mins, platforms:s.platforms, tier:s.tier as 'public'|'members'|'private', registered:s.registered_count }))); })
+      .catch(() => {});
+  }, [token]);
+
+  const togglePlatform = (key: string) => {
+    if (key === 'seewhy') return;
+    setSelPlatforms(ps => ps.includes(key) ? ps.filter(p=>p!==key) : [...ps,key]);
+  };
+
+  const submit = () => {
+    if (!title.trim() || !dateTime) return;
+    const s: ScheduledStream = {
+      id: 'sch' + Date.now(), title: title.trim(), description: description.trim(),
+      start: new Date(dateTime), durationMins, platforms: selPlatforms, tier, registered: 0,
+    };
+    setStreams(prev => [...prev, s].sort((a,b) => a.start.getTime() - b.start.getTime()));
+    if (token) {
+      fetch('/api/schedule', {
+        method:'POST',
+        headers:{ 'Content-Type':'application/json', Authorization:`Bearer ${token}` },
+        body: JSON.stringify({ title:s.title, description:s.description, startTime:s.start.toISOString(), durationMins:s.durationMins, platforms:s.platforms, tier:s.tier }),
+      }).catch(() => {});
+    }
+    setTitle(''); setDescription(''); setDateTime(''); setDurationMins(60); setSelPlatforms(['seewhy']); setTier('public');
+    setCreating(false);
+  };
+
+  const upcoming = streams.filter(s => s.start.getTime() > Date.now());
+  const past = streams.filter(s => s.start.getTime() <= Date.now());
+  const shareUrl = (id: string) => `https://seewhylive.online/watch/${id}`;
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:20, animation:'fadeUp .35s ease' }}>
+      <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between' }}>
+        <div>
+          <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:'.08em', color:C.gold }}>📅 SCHEDULE</div>
+          <div style={{ fontSize:12, color:C.dim }}>Plan your streams · Distribute across platforms · Build your audience</div>
+        </div>
+        <Btn variant="gold" onClick={() => setCreating(c => !c)}>{creating ? '✕ Cancel' : '+ NEW STREAM'}</Btn>
+      </div>
+
+      {/* Stats strip */}
+      <div style={{ display:'flex', gap:10 }}>
+        {[['UPCOMING', String(upcoming.length), C.gold],['REGISTERED', String(streams.reduce((a,s)=>a+s.registered,0)), C.emerald],['PLATFORMS', String(new Set(streams.flatMap(s=>s.platforms)).size), C.violet]].map(([l,v,c]) => (
+          <div key={l} style={{ flex:1, background:C.bg2, border:`1px solid ${C.border}`, borderRadius:10, padding:'12px 14px' }}>
+            <div style={{ fontFamily:"'Orbitron'", fontSize:20, fontWeight:700, color:c as string }}>{v}</div>
+            <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'", letterSpacing:'.1em', marginTop:2 }}>{l}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* Create form */}
+      {creating && (
+        <div style={{ background:C.bg2, border:`1px solid ${C.gold}44`, borderRadius:14, padding:20, animation:'fadeUp .2s ease' }}>
+          <div style={{ fontFamily:"'Bebas Neue'", fontSize:16, fontWeight:700, color:C.gold, letterSpacing:1, marginBottom:16 }}>SCHEDULE NEW STREAM</div>
+          <input value={title} onChange={e=>setTitle(e.target.value)} placeholder="Stream title…" style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'9px 13px', color:C.snow, fontSize:13, width:'100%', outline:'none', marginBottom:10 }} />
+          <textarea value={description} onChange={e=>setDescription(e.target.value)} placeholder="Description (optional)…" rows={2} style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'9px 13px', color:C.snow, fontSize:12, width:'100%', outline:'none', resize:'none', marginBottom:10, fontFamily:"'DM Sans',sans-serif" }} />
+          <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:10, marginBottom:14 }}>
+            <div>
+              <div style={{ fontSize:10, color:C.dim, marginBottom:5, fontFamily:"'IBM Plex Mono'" }}>DATE &amp; TIME</div>
+              <input type="datetime-local" value={dateTime} onChange={e=>setDateTime(e.target.value)} style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'8px 12px', color:C.snow, fontSize:12, width:'100%', outline:'none', colorScheme:'dark' }} />
+            </div>
+            <div>
+              <div style={{ fontSize:10, color:C.dim, marginBottom:5, fontFamily:"'IBM Plex Mono'" }}>DURATION</div>
+              <div style={{ display:'flex', gap:5 }}>
+                {[30,60,90,120,180].map(d => (
+                  <button key={d} onClick={()=>setDurationMins(d)} style={{ flex:1, background:durationMins===d?`${C.violet}22`:C.bg3, border:`1px solid ${durationMins===d?C.violet:C.border}`, borderRadius:6, padding:'8px 2px', fontSize:11, color:durationMins===d?C.violet:C.ghost, cursor:'pointer' }}>{d < 60?`${d}m`:d===60?'1h':d===90?'1.5h':d===120?'2h':'3h'}</button>
+                ))}
+              </div>
+            </div>
+          </div>
+          <div style={{ marginBottom:14 }}>
+            <div style={{ fontSize:10, color:C.dim, marginBottom:8, fontFamily:"'IBM Plex Mono'" }}>DISTRIBUTION PLATFORMS</div>
+            <div style={{ display:'flex', gap:7, flexWrap:'wrap' }}>
+              {STREAM_PLATFORMS.map(p => {
+                const on = selPlatforms.includes(p.key);
+                return (
+                  <button key={p.key} onClick={()=>togglePlatform(p.key)} disabled={p.locked} style={{ background:on?`${p.color}22`:C.bg3, border:`1px solid ${on?p.color:C.border}`, borderRadius:8, padding:'6px 11px', fontSize:11, color:on?p.color:C.ghost, cursor:p.locked?'default':'pointer', display:'flex', alignItems:'center', gap:5, opacity:p.locked?1:1, transition:'all .15s' }}>
+                    <span>{p.icon}</span><span>{p.label}</span>{p.locked && <span style={{ fontSize:9, color:C.goldDim }}>✓</span>}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <div style={{ marginBottom:16 }}>
+            <div style={{ fontSize:10, color:C.dim, marginBottom:8, fontFamily:"'IBM Plex Mono'" }}>ACCESS</div>
+            <div style={{ display:'flex', gap:7 }}>
+              {(['public','members','private'] as const).map(t => {
+                const [lbl, col] = TIER_BADGES[t];
+                return <button key={t} onClick={()=>setTier(t)} style={{ background:tier===t?`${col}22`:C.bg3, border:`1px solid ${tier===t?col:C.border}`, borderRadius:8, padding:'7px 14px', fontSize:11, color:tier===t?col:C.ghost, cursor:'pointer', fontWeight:tier===t?700:400 }}>{lbl}</button>;
+              })}
+            </div>
+          </div>
+          <Btn variant="gold" full disabled={!title.trim()||!dateTime} onClick={submit}>📅 SCHEDULE STREAM</Btn>
+        </div>
+      )}
+
+      {/* Upcoming streams */}
+      {upcoming.length > 0 && (
+        <div>
+          <div style={{ fontSize:11, color:C.dim, fontFamily:"'IBM Plex Mono'", letterSpacing:'.1em', marginBottom:12 }}>UPCOMING — {upcoming.length}</div>
+          <div style={{ display:'flex', flexDirection:'column', gap:12 }}>
+            {upcoming.map(s => {
+              const [tierLabel, tierColor] = TIER_BADGES[s.tier];
+              return (
+                <div key={s.id} style={{ background:C.bg2, border:`1px solid ${C.border}`, borderRadius:14, padding:16, display:'flex', gap:14, alignItems:'flex-start' }}>
+                  <div style={{ width:80, height:52, background:`linear-gradient(135deg,${C.goldSoft},${C.bg3})`, borderRadius:9, display:'flex', alignItems:'center', justifyContent:'center', fontSize:24, flexShrink:0, border:`1px solid ${C.border}` }}>📺</div>
+                  <div style={{ flex:1, minWidth:0 }}>
+                    <div style={{ display:'flex', alignItems:'center', gap:8, marginBottom:4, flexWrap:'wrap' }}>
+                      <div style={{ fontSize:14, fontWeight:700, color:C.snow, flex:1, minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{s.title}</div>
+                      <span style={{ background:`${tierColor}22`, border:`1px solid ${tierColor}44`, color:tierColor, borderRadius:5, padding:'2px 8px', fontSize:9, fontWeight:700, flexShrink:0 }}>{tierLabel}</span>
+                    </div>
+                    {s.description && <div style={{ fontSize:11, color:C.ghost, marginBottom:8, lineHeight:1.5, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{s.description}</div>}
+                    <div style={{ display:'flex', gap:6, alignItems:'center', flexWrap:'wrap', marginBottom:8 }}>
+                      <div style={{ display:'flex', gap:4 }}>
+                        {s.platforms.map(pk => { const p = STREAM_PLATFORMS.find(x=>x.key===pk); return p ? <span key={pk} title={p.label} style={{ width:22, height:22, borderRadius:5, background:`${p.color}22`, border:`1px solid ${p.color}44`, display:'inline-flex', alignItems:'center', justifyContent:'center', fontSize:11 }}>{p.icon}</span> : null; })}
+                      </div>
+                      <span style={{ fontSize:10, color:C.dim }}>·</span>
+                      <span style={{ fontSize:11, color:C.ghost }}>{s.durationMins < 60 ? `${s.durationMins}m` : `${s.durationMins/60}h`}</span>
+                      <span style={{ fontSize:10, color:C.dim }}>·</span>
+                      <span style={{ fontSize:11, color:C.ghost }}>{s.registered} interested</span>
+                    </div>
+                    <div style={{ display:'flex', alignItems:'center', gap:10 }}>
+                      <div style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:7, padding:'4px 10px', fontFamily:"'IBM Plex Mono'", fontSize:11, color:C.amber }}>⏱ <Countdown target={s.start} /></div>
+                      <div style={{ fontSize:10, color:C.dim }}>{s.start.toLocaleDateString([],{weekday:'short',month:'short',day:'numeric'})} · {s.start.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}</div>
+                    </div>
+                  </div>
+                  <div style={{ display:'flex', flexDirection:'column', gap:6, flexShrink:0 }}>
+                    <Btn size="sm" variant="ghost" onClick={() => setShareStreamId(shareStreamId===s.id?null:s.id)}>📤 Share</Btn>
+                    <Btn size="sm" variant="ghost" onClick={() => setStreams(ss => ss.filter(x=>x.id!==s.id))}>🗑</Btn>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Inline share sheet */}
+      {shareStreamId && (
+        <div style={{ background:C.bg2, border:`1px solid ${C.gold}44`, borderRadius:14, padding:16, animation:'fadeUp .2s ease' }}>
+          <div style={{ fontSize:11, color:C.gold, fontWeight:700, marginBottom:12 }}>📤 SHARE STREAM</div>
+          <div style={{ background:C.bg3, borderRadius:7, padding:'7px 12px', fontFamily:"'IBM Plex Mono'", fontSize:10, color:C.gold, marginBottom:12, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{shareUrl(shareStreamId)}</div>
+          <div style={{ display:'grid', gridTemplateColumns:'repeat(4,1fr)', gap:8, marginBottom:10 }}>
+            {SHARE_PLATFORMS.map(p => (
+              <button key={p.name} onClick={() => { const u = p.url(shareUrl(shareStreamId!)); if (u==='copy') { navigator.clipboard.writeText(shareUrl(shareStreamId!)); setShareCopied2(true); setTimeout(()=>setShareCopied2(false),2000); } else window.open(u,'_blank'); }} style={{ background:`${p.color}18`, border:`1px solid ${p.color}44`, borderRadius:9, padding:'9px 4px', cursor:'pointer', textAlign:'center' }}>
+                <div style={{ fontSize:18, marginBottom:3 }}>{p.name==='Copy Link'&&shareCopied2?'✓':p.icon}</div>
+                <div style={{ fontSize:9, color:C.ghost, fontWeight:600 }}>{p.name==='Copy Link'&&shareCopied2?'COPIED!':p.name}</div>
+              </button>
+            ))}
+          </div>
+          <Btn size="sm" variant="ghost" full onClick={()=>setShareStreamId(null)}>Close</Btn>
+        </div>
+      )}
+
+      {/* Past streams */}
+      {past.length > 0 && (
+        <div>
+          <div style={{ fontSize:11, color:C.dim, fontFamily:"'IBM Plex Mono'", letterSpacing:'.1em', marginBottom:10 }}>PAST STREAMS — {past.length}</div>
+          {past.map(s => (
+            <div key={s.id} style={{ display:'flex', alignItems:'center', gap:12, padding:'10px 14px', background:C.bg2, border:`1px solid ${C.border}`, borderRadius:10, marginBottom:8, opacity:0.6 }}>
+              <span style={{ fontSize:14 }}>📺</span>
+              <div style={{ flex:1, fontSize:12, color:C.ghost, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{s.title}</div>
+              <div style={{ fontSize:10, color:C.dim }}>{s.start.toLocaleDateString()}</div>
+              <Btn size="sm" variant="ghost">▶ Replay</Btn>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {streams.length === 0 && !creating && (
+        <div style={{ textAlign:'center', padding:'40px 0', color:C.dim }}>
+          <div style={{ fontSize:40, marginBottom:12 }}>📅</div>
+          <div style={{ fontSize:14, color:C.ghost, marginBottom:8 }}>No streams scheduled yet</div>
+          <div style={{ fontSize:11, color:C.dim, marginBottom:16 }}>Schedule your first stream to start building your audience</div>
+          <Btn variant="gold" onClick={()=>setCreating(true)}>+ SCHEDULE YOUR FIRST STREAM</Btn>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// SUBSCRIBERS PAGE
+// ═══════════════════════════════════════════════════════════════════════════════
+interface Subscriber { id:number; user:string; tier:'Fan'|'Supporter'|'Ride or Die'; since:string; monthlyCents:number; ltv:number; active:boolean; }
+
+const TIER_MONTHLY: Record<string,number> = { 'Fan':500, 'Supporter':1000, 'Ride or Die':2000 };
+const TIER_COL: Record<string,string> = { 'Fan':C.sky, 'Supporter':C.amber, 'Ride or Die':C.accent };
+
+const DEMO_SUBS: Subscriber[] = [
+  { id:1, user:'@crunchtime99',   tier:'Ride or Die', since:'Jan 2026', monthlyCents:2000, ltv:12000, active:true },
+  { id:2, user:'@jaybird_live',   tier:'Supporter',   since:'Feb 2026', monthlyCents:1000, ltv:3000,  active:true },
+  { id:3, user:'@queenb_x',      tier:'Fan',          since:'Mar 2026', monthlyCents:500,  ltv:500,   active:true },
+  { id:4, user:'@lowkey_fan',    tier:'Fan',          since:'Mar 2026', monthlyCents:500,  ltv:1000,  active:true },
+  { id:5, user:'@drip_official', tier:'Supporter',   since:'Apr 2026', monthlyCents:1000, ltv:4000,  active:true },
+  { id:6, user:'@oldschool_D',   tier:'Ride or Die', since:'Dec 2025', monthlyCents:2000, ltv:16000, active:false },
+  { id:7, user:'@west_coast_K',  tier:'Fan',          since:'Apr 2026', monthlyCents:500,  ltv:500,   active:true },
+  { id:8, user:'@vibe_check99',  tier:'Supporter',   since:'Feb 2026', monthlyCents:1000, ltv:5000,  active:true },
+];
+
+export function SubscribersPage() {
+  const token = localStorage.getItem('token');
+  const [subs, setSubs] = useState<Subscriber[]>(DEMO_SUBS);
+  const [filterTier, setFilterTier] = useState<string>('all');
+  const [filterActive, setFilterActive] = useState(true);
+  const [msgTarget, setMsgTarget] = useState<number|null>(null);
+  const [msgText, setMsgText] = useState('');
+
+  useEffect(() => {
+    if (!token) return;
+    fetch('/api/subscriptions', { headers: { Authorization:`Bearer ${token}` } })
+      .then(r => r.json())
+      .then(d => { if (d.success && d.data.length > 0) setSubs(d.data); })
+      .catch(() => {});
+  }, [token]);
+
+  const activeSubs = subs.filter(s => s.active);
+  const mrr = activeSubs.reduce((sum,s) => sum + s.monthlyCents, 0);
+  const creatorMrr = mrr - Math.floor(mrr * 0.10);
+  const ltv = subs.reduce((sum,s) => sum + s.ltv, 0);
+
+  const tierCounts = (['Fan','Supporter','Ride or Die'] as const).map(t => ({
+    tier: t,
+    count: activeSubs.filter(s => s.tier===t).length,
+    rev: activeSubs.filter(s=>s.tier===t).reduce((a,s)=>a+s.monthlyCents,0),
+  }));
+
+  const displayed = subs.filter(s =>
+    (filterTier==='all' || s.tier===filterTier) &&
+    (!filterActive || s.active)
+  );
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:20, animation:'fadeUp .35s ease' }}>
+      <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between' }}>
+        <div>
+          <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:'.08em', color:C.gold }}>👥 SUBSCRIBERS</div>
+          <div style={{ fontSize:12, color:C.dim }}>Fan · Supporter · Ride or Die — 90% creator split</div>
+        </div>
+        <div style={{ background:C.goldSoft, border:`1px solid ${C.gold}44`, borderRadius:12, padding:'10px 20px', textAlign:'center' }}>
+          <div style={{ fontFamily:"'Orbitron'", fontSize:20, color:C.gold, fontWeight:700 }}>${(creatorMrr/100).toFixed(0)}/mo</div>
+          <div style={{ fontSize:9, color:C.goldDim, marginTop:2 }}>YOUR MRR (after 10% fee)</div>
+        </div>
+      </div>
+
+      {/* KPI strip */}
+      <div style={{ display:'grid', gridTemplateColumns:'repeat(4,1fr)', gap:10 }}>
+        {[['ACTIVE SUBS',String(activeSubs.length),C.emerald],['GROSS MRR',`$${(mrr/100).toFixed(0)}`,C.gold],['LTV TOTAL',`$${(ltv/100).toFixed(0)}`,C.violet],['CHURNED',String(subs.filter(s=>!s.active).length),C.crimson]].map(([l,v,c]) => (
+          <Card key={String(l)} style={{ padding:14 }}>
+            <div style={{ fontFamily:"'Orbitron'", fontSize:20, fontWeight:700, color:c as string }}>{v}</div>
+            <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'", letterSpacing:'.08em', marginTop:3 }}>{l}</div>
+          </Card>
+        ))}
+      </div>
+
+      {/* Tier breakdown */}
+      <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:12 }}>
+        {tierCounts.map(({ tier, count, rev }) => (
+          <div key={tier} style={{ background:C.bg2, border:`1px solid ${TIER_COL[tier]}44`, borderRadius:12, padding:16, textAlign:'center' }}>
+            <div style={{ fontFamily:"'Bebas Neue'", fontSize:18, color:TIER_COL[tier], letterSpacing:.5 }}>{tier}</div>
+            <div style={{ fontFamily:"'Orbitron'", fontSize:22, color:C.snow, fontWeight:700, margin:'6px 0' }}>{count}</div>
+            <div style={{ fontSize:10, color:C.dim }}>subscribers</div>
+            <div style={{ marginTop:8, fontSize:11, color:TIER_COL[tier], fontWeight:600 }}>${(rev/100).toFixed(0)}/mo</div>
+          </div>
+        ))}
+      </div>
+
+      {/* Filters */}
+      <div style={{ display:'flex', gap:8, alignItems:'center', flexWrap:'wrap' }}>
+        <div style={{ display:'flex', gap:4 }}>
+          {(['all','Fan','Supporter','Ride or Die']).map(t => (
+            <button key={t} onClick={()=>setFilterTier(t)} style={{ background:filterTier===t?`${t==='all'?C.gold:TIER_COL[t]}22`:C.bg3, border:`1px solid ${filterTier===t?(t==='all'?C.gold:TIER_COL[t]):C.border}`, borderRadius:7, padding:'5px 11px', fontSize:11, color:filterTier===t?(t==='all'?C.gold:TIER_COL[t]):C.ghost, cursor:'pointer' }}>{t==='all'?'All':t}</button>
+          ))}
+        </div>
+        <button onClick={()=>setFilterActive(a=>!a)} style={{ background:!filterActive?`${C.crimson}22`:C.bg3, border:`1px solid ${!filterActive?C.crimson:C.border}`, borderRadius:7, padding:'5px 11px', fontSize:11, color:!filterActive?C.crimson:C.ghost, cursor:'pointer' }}>{filterActive?'Active only':'Show churned'}</button>
+      </div>
+
+      {/* Subscriber table */}
+      <div style={{ display:'flex', flexDirection:'column', gap:6 }}>
+        {displayed.map(s => (
+          <div key={s.id} style={{ background:C.bg2, border:`1px solid ${s.active?C.border:C.bg3}`, borderRadius:11, padding:'12px 16px', opacity:s.active?1:0.5 }}>
+            <div style={{ display:'flex', alignItems:'center', gap:12 }}>
+              <div style={{ width:36, height:36, borderRadius:11, background:`${TIER_COL[s.tier]}22`, border:`2px solid ${TIER_COL[s.tier]}44`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:14, fontWeight:700, color:TIER_COL[s.tier], flexShrink:0 }}>{s.user[1].toUpperCase()}</div>
+              <div style={{ flex:1, minWidth:0 }}>
+                <div style={{ display:'flex', alignItems:'center', gap:8 }}>
+                  <span style={{ fontSize:13, fontWeight:600, color:C.snow }}>{s.user}</span>
+                  <span style={{ background:`${TIER_COL[s.tier]}22`, color:TIER_COL[s.tier], borderRadius:5, padding:'1px 7px', fontSize:9, fontWeight:700 }}>{s.tier.toUpperCase()}</span>
+                  {!s.active && <span style={{ background:`${C.crimson}22`, color:C.crimson, borderRadius:5, padding:'1px 6px', fontSize:9, fontWeight:700 }}>CHURNED</span>}
+                </div>
+                <div style={{ fontSize:10, color:C.dim, marginTop:2 }}>since {s.since} · LTV ${(s.ltv/100).toFixed(0)}</div>
+              </div>
+              <div style={{ textAlign:'right', flexShrink:0 }}>
+                <div style={{ fontFamily:"'Orbitron'", fontSize:13, color:C.gold, fontWeight:700 }}>${(s.monthlyCents/100).toFixed(0)}/mo</div>
+                <div style={{ fontSize:9, color:C.dim }}>creator: ${((s.monthlyCents - Math.floor(s.monthlyCents * 0.10))/100).toFixed(0)}</div>
+              </div>
+              <div style={{ display:'flex', gap:6, flexShrink:0 }}>
+                <button onClick={()=>setMsgTarget(msgTarget===s.id?null:s.id)} style={{ background:`${C.violet}22`, border:`1px solid ${C.violet}44`, color:C.violet, borderRadius:7, padding:'0 10px', fontSize:12, cursor:'pointer', minHeight:36 }}>💬</button>
+                {s.active && <button onClick={()=>setSubs(ss=>ss.map(x=>x.id===s.id?{...x,active:false}:x))} style={{ background:`${C.crimson}11`, border:`1px solid ${C.crimson}22`, color:C.dim, borderRadius:7, padding:'0 8px', fontSize:12, cursor:'pointer', minHeight:36 }}>✕</button>}
+              </div>
+            </div>
+            {msgTarget===s.id && (
+              <div style={{ marginTop:10, display:'flex', gap:8 }}>
+                <input value={msgText} onChange={e=>setMsgText(e.target.value)} placeholder={`Message ${s.user}…`} style={{ flex:1, background:C.bg3, border:`1px solid ${C.border}`, borderRadius:7, padding:'7px 12px', color:C.snow, fontSize:12, outline:'none' }} />
+                <Btn size="sm" variant="violet" onClick={()=>{ setMsgTarget(null); setMsgText(''); }}>Send</Btn>
+              </div>
+            )}
+          </div>
+        ))}
+        {displayed.length === 0 && (
+          <div style={{ textAlign:'center', padding:'30px 0', color:C.dim, fontSize:12 }}>No subscribers match the current filter.</div>
+        )}
+      </div>
+
+      {/* Tier pricing reference */}
+      <div style={{ background:C.bg2, border:`1px solid ${C.border}`, borderRadius:12, padding:14 }}>
+        <div style={{ fontSize:10, color:C.dim, fontFamily:"'IBM Plex Mono'", letterSpacing:'.1em', marginBottom:10 }}>VIEWER SUBSCRIPTION TIERS</div>
+        <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:8 }}>
+          {(['Fan','Supporter','Ride or Die'] as const).map(t => (
+            <div key={t} style={{ background:C.bg3, border:`1px solid ${TIER_COL[t]}33`, borderRadius:9, padding:'10px 12px', textAlign:'center' }}>
+              <div style={{ fontSize:12, fontWeight:700, color:TIER_COL[t] }}>{t}</div>
+              <div style={{ fontFamily:"'Orbitron'", fontSize:16, color:C.snow, margin:'4px 0' }}>${(TIER_MONTHLY[t]/100).toFixed(0)}/mo</div>
+              <div style={{ fontSize:9, color:C.dim }}>You earn ${((TIER_MONTHLY[t] - Math.floor(TIER_MONTHLY[t]*0.10))/100).toFixed(0)}/sub</div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
