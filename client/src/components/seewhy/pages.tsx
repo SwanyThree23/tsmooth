@@ -3605,3 +3605,313 @@ export function GiftShopPage() {
     </div>
   );
 }
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// DASHBOARD PAGE
+// ═══════════════════════════════════════════════════════════════════════════════
+
+const NEXT_STREAM_MS = new Date('2026-12-13T14:00:00').getTime();
+
+export function DashboardPage() {
+  const app = useApp();
+  const totalRevenue = app?.totalRevenue ?? 0;
+  const [countdown, setCountdown] = useState(() => Math.max(0, Math.floor((NEXT_STREAM_MS - Date.now()) / 1000)));
+  useEffect(() => {
+    const id = setInterval(() => setCountdown(Math.max(0, Math.floor((NEXT_STREAM_MS - Date.now()) / 1000))), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  const fmtCD = (s: number) => {
+    const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+    return d > 0 ? `${d}d ${h}h ${m}m` : `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;
+  };
+
+  const DASH_STATS = [
+    { label:"Today's Revenue", value:`$${(totalRevenue/100).toFixed(2)}`, icon:'💰', color:C.gold    },
+    { label:'Live Viewers',    value:'47',                                 icon:'👁',  color:C.emerald },
+    { label:'New Subs',        value:'3',                                  icon:'🎁',  color:C.violet  },
+    { label:'New Followers',   value:'12',                                 icon:'👋',  color:C.sky     },
+  ];
+
+  const QUICK = [
+    { label:'🎬 Go Live',    page:'panel',      variant:'gold'   as const },
+    { label:'📊 Analytics', page:'analytics',  variant:'ghost'  as const },
+    { label:'📅 Schedule',  page:'schedule',   variant:'ghost'  as const },
+    { label:'🏆 Leaderboard',page:'leaderboard',variant:'ghost' as const },
+  ];
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:20, animation:'fadeUp .35s ease' }}>
+      <div>
+        <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:'.08em', color:C.gold }}>🏠 HOME</div>
+        <div style={{ fontSize:12, color:C.dim }}>Welcome back, {app?.username ?? 'Creator'}</div>
+      </div>
+
+      {/* Stream status */}
+      <div style={{ background:`linear-gradient(135deg,${C.bg2},${C.bg3})`, border:`1px solid ${C.border}`, borderRadius:14, padding:'16px 20px', display:'flex', alignItems:'center', justifyContent:'space-between', flexWrap:'wrap', gap:12 }}>
+        <div style={{ display:'flex', alignItems:'center', gap:12 }}>
+          <div style={{ width:12, height:12, borderRadius:99, background:C.dim }} />
+          <div>
+            <div style={{ fontSize:16, fontFamily:"'Bebas Neue'", color:C.ghost, letterSpacing:1 }}>OFFLINE</div>
+            <div style={{ fontSize:10, color:C.dim }}>Head to PANEL to start streaming</div>
+          </div>
+        </div>
+        <Btn variant="gold" size="sm" onClick={() => app?.navigate?.('panel')}>🎬 Go Live</Btn>
+      </div>
+
+      {/* KPI strip */}
+      <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fill,minmax(140px,1fr))', gap:10 }}>
+        {DASH_STATS.map(s => (
+          <div key={s.label} style={{ background:C.bg2, border:`1px solid ${s.color}22`, borderRadius:12, padding:'14px 16px' }}>
+            <div style={{ fontSize:22, marginBottom:6 }}>{s.icon}</div>
+            <div style={{ fontFamily:"'Orbitron'", fontSize:17, fontWeight:700, color:s.color, marginBottom:3 }}>{s.value}</div>
+            <div style={{ fontSize:10, color:C.dim }}>{s.label}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* Quick actions */}
+      <Card>
+        <Lbl>QUICK ACTIONS</Lbl>
+        <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
+          {QUICK.map(q => (
+            <Btn key={q.page} variant={q.variant} size="sm" onClick={() => app?.navigate?.(q.page)}>{q.label}</Btn>
+          ))}
+        </div>
+      </Card>
+
+      {/* Next stream */}
+      <Card>
+        <Lbl>NEXT SCHEDULED STREAM</Lbl>
+        <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', flexWrap:'wrap', gap:10 }}>
+          <div>
+            <div style={{ fontSize:14, fontWeight:700, color:C.snow, marginBottom:3 }}>Washington Classic 2027</div>
+            <div style={{ fontSize:11, color:C.dim }}>📅 Dec 13, 2026 · 2:00 PM</div>
+          </div>
+          <div style={{ textAlign:'right' }}>
+            <div style={{ fontFamily:"'Orbitron'", fontSize:20, fontWeight:700, color:C.gold }}>{fmtCD(countdown)}</div>
+            <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'" }}>TIME REMAINING</div>
+          </div>
+        </div>
+      </Card>
+
+      {/* Recent activity */}
+      <Card>
+        <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:12 }}>
+          <Lbl>RECENT ACTIVITY</Lbl>
+          <Btn variant="ghost" size="sm" onClick={() => app?.navigate?.('notifications')}>See all →</Btn>
+        </div>
+        <div style={{ display:'flex', flexDirection:'column', gap:6 }}>
+          {DEMO_NOTIFS.slice(0,5).map(n => {
+            const meta = NOTIF_META[n.type];
+            return (
+              <div key={n.id} style={{ display:'flex', alignItems:'center', gap:10, padding:'9px 12px', background:n.read?C.bg3:`${meta.color}0A`, border:`1px solid ${n.read?C.border:meta.color+'22'}`, borderRadius:9 }}>
+                <span style={{ fontSize:16 }}>{meta.icon}</span>
+                <div style={{ flex:1, minWidth:0 }}>
+                  <div style={{ fontSize:12, color:C.snow, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}><span style={{ fontWeight:700, color:meta.color }}>{n.user}</span> {n.detail}</div>
+                </div>
+                <div style={{ fontSize:9, color:C.dim, flexShrink:0 }}>{n.ts}</div>
+                {!n.read && <div style={{ width:6, height:6, borderRadius:99, background:meta.color, flexShrink:0 }} />}
+              </div>
+            );
+          })}
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// CHAT MODERATION PAGE
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export function ChatModPage() {
+  const [slowMode, setSlowMode] = useState(false);
+  const [slowDelay, setSlowDelay] = useState(5);
+  const [subOnly, setSubOnly] = useState(false);
+  const [emoteOnly, setEmoteOnly] = useState(false);
+  const [bannedWords, setBannedWords] = useState(['spam', 'bot', 'scam', 'gg ez']);
+  const [wordInput, setWordInput] = useState('');
+  const [bannedUsers, setBannedUsers] = useState(['@troll_123', '@spam_bot']);
+  const [banInput, setBanInput] = useState('');
+  const [mods, setMods] = useState(['@OfficialMod1', '@BibleBoss', '@ChessKing22']);
+  const [modInput, setModInput] = useState('');
+
+  const addWord = () => {
+    const w = wordInput.trim().toLowerCase();
+    if (w && !bannedWords.includes(w)) setBannedWords(ws => [...ws, w]);
+    setWordInput('');
+  };
+  const addBan = () => {
+    const u = banInput.trim();
+    if (u && !bannedUsers.includes(u)) setBannedUsers(us => [...us, u]);
+    setBanInput('');
+  };
+  const addMod = () => {
+    const m = modInput.trim();
+    if (m && !mods.includes(m)) setMods(ms => [...ms, m]);
+    setModInput('');
+  };
+
+  const ToggleRow = ({ label, icon, on, onToggle }: { label:string; icon:string; on:boolean; onToggle:()=>void }) => (
+    <div style={{ display:'flex', alignItems:'center', gap:12, padding:'11px 0', borderBottom:`1px solid ${C.border}` }}>
+      <span style={{ fontSize:18, width:28, textAlign:'center' }}>{icon}</span>
+      <span style={{ flex:1, fontSize:13, color:C.snow }}>{label}</span>
+      <button onClick={onToggle} style={{ background:on?`${C.emerald}22`:C.bg3, border:`1px solid ${on?C.emerald:C.border}`, color:on?C.emerald:C.ghost, borderRadius:7, padding:'4px 14px', fontSize:11, cursor:'pointer', fontWeight:700, minWidth:46 }}>{on?'ON':'OFF'}</button>
+    </div>
+  );
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:20, animation:'fadeUp .35s ease' }}>
+      <div>
+        <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:'.08em', color:C.gold }}>🛡 CHAT MOD</div>
+        <div style={{ fontSize:12, color:C.dim }}>Manage your chat environment and moderation settings</div>
+      </div>
+
+      <Card>
+        <Lbl>STREAM SETTINGS</Lbl>
+        <ToggleRow label="Slow Mode" icon="⏱" on={slowMode} onToggle={() => setSlowMode(v => !v)} />
+        {slowMode && (
+          <div style={{ display:'flex', gap:6, padding:'8px 0 4px', paddingLeft:40 }}>
+            <div style={{ fontSize:10, color:C.dim, alignSelf:'center', marginRight:4 }}>Delay:</div>
+            {[3,5,10,30].map(d => (
+              <button key={d} onClick={() => setSlowDelay(d)} style={{ background:slowDelay===d?`${C.violet}22`:C.bg3, border:`1px solid ${slowDelay===d?C.violet:C.border}`, color:slowDelay===d?C.violet:C.ghost, borderRadius:6, padding:'4px 12px', fontSize:11, fontWeight:700, cursor:'pointer' }}>{d}s</button>
+            ))}
+          </div>
+        )}
+        <ToggleRow label="Subscriber-Only Mode" icon="🎁" on={subOnly} onToggle={() => setSubOnly(v => !v)} />
+        <div style={{ borderBottom:'none' }}>
+          <ToggleRow label="Emote-Only Mode" icon="😀" on={emoteOnly} onToggle={() => setEmoteOnly(v => !v)} />
+        </div>
+      </Card>
+
+      <Card>
+        <Lbl>BANNED WORDS</Lbl>
+        <div style={{ display:'flex', flexWrap:'wrap', gap:6, marginBottom:10 }}>
+          {bannedWords.map(w => (
+            <div key={w} style={{ background:`${C.crimson}18`, border:`1px solid ${C.crimson}44`, borderRadius:7, padding:'3px 10px', display:'flex', alignItems:'center', gap:6 }}>
+              <span style={{ fontSize:11, color:C.crimson, fontFamily:"'IBM Plex Mono'" }}>{w}</span>
+              <button onClick={() => setBannedWords(ws => ws.filter(x => x!==w))} style={{ background:'none', border:'none', color:C.crimson, cursor:'pointer', fontSize:12, padding:0, lineHeight:1 }}>×</button>
+            </div>
+          ))}
+        </div>
+        <div style={{ display:'flex', gap:8 }}>
+          <input value={wordInput} onChange={e => setWordInput(e.target.value)} onKeyDown={e => e.key==='Enter' && addWord()} placeholder="Add word or phrase…" style={{ flex:1, background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'8px 12px', fontSize:12, color:C.snow, outline:'none' }} />
+          <Btn variant="ghost" size="sm" onClick={addWord}>+ Add</Btn>
+        </div>
+      </Card>
+
+      <Card>
+        <Lbl>BANNED USERS</Lbl>
+        <div style={{ display:'flex', flexDirection:'column', gap:6, marginBottom:10 }}>
+          {bannedUsers.map(u => (
+            <div key={u} style={{ display:'flex', alignItems:'center', gap:10, padding:'8px 12px', background:C.bg3, border:`1px solid ${C.border}`, borderRadius:9 }}>
+              <span style={{ flex:1, fontSize:12, color:C.snow, fontFamily:"'IBM Plex Mono'" }}>{u}</span>
+              <Btn variant="ghost" size="sm" style={{ color:C.emerald }} onClick={() => setBannedUsers(us => us.filter(x => x!==u))}>Unban</Btn>
+            </div>
+          ))}
+        </div>
+        <div style={{ display:'flex', gap:8 }}>
+          <input value={banInput} onChange={e => setBanInput(e.target.value)} onKeyDown={e => e.key==='Enter' && addBan()} placeholder="@username to ban…" style={{ flex:1, background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'8px 12px', fontSize:12, color:C.snow, outline:'none' }} />
+          <Btn variant="ghost" size="sm" style={{ color:C.crimson }} onClick={addBan}>Ban</Btn>
+        </div>
+      </Card>
+
+      <Card>
+        <Lbl>MODERATORS</Lbl>
+        <div style={{ display:'flex', flexDirection:'column', gap:6, marginBottom:10 }}>
+          {mods.map(m => (
+            <div key={m} style={{ display:'flex', alignItems:'center', gap:10, padding:'8px 12px', background:C.bg3, border:`1px solid ${C.border}`, borderRadius:9 }}>
+              <div style={{ width:32, height:32, borderRadius:9, background:`${C.violet}22`, border:`1px solid ${C.violet}44`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:13, fontWeight:700, color:C.violet, flexShrink:0 }}>{(m[1]??'?').toUpperCase()}</div>
+              <span style={{ flex:1, fontSize:12, color:C.snow }}>{m}</span>
+              <span style={{ fontSize:9, background:`${C.violet}22`, color:C.violet, borderRadius:5, padding:'2px 7px', fontWeight:700 }}>MOD</span>
+              <Btn variant="ghost" size="sm" style={{ color:C.dim }} onClick={() => setMods(ms => ms.filter(x => x!==m))}>✕</Btn>
+            </div>
+          ))}
+        </div>
+        <div style={{ display:'flex', gap:8 }}>
+          <input value={modInput} onChange={e => setModInput(e.target.value)} onKeyDown={e => e.key==='Enter' && addMod()} placeholder="@username to add as mod…" style={{ flex:1, background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'8px 12px', fontSize:12, color:C.snow, outline:'none' }} />
+          <Btn variant="violet" size="sm" onClick={addMod}>+ Add Mod</Btn>
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// RECORDINGS PAGE
+// ═══════════════════════════════════════════════════════════════════════════════
+
+interface RecordingSession {
+  id: string; title: string; date: string; durationMins: number;
+  status: 'complete' | 'failed' | 'live'; sizeMB: number; retentionDays: number;
+}
+
+const DEMO_RECORDINGS: RecordingSession[] = [
+  { id:'rec1', title:'Washington Classic 2026',  date:'Dec 10, 2026', durationMins:154, status:'complete', sizeMB:4820, retentionDays:29 },
+  { id:'rec2', title:'Members Q&A — Dec 8',       date:'Dec 8, 2026',  durationMins:72,  status:'complete', sizeMB:2240, retentionDays:27 },
+  { id:'rec3', title:'Friday Night Stream',       date:'Dec 5, 2026',  durationMins:210, status:'complete', sizeMB:6400, retentionDays:24 },
+  { id:'rec4', title:'PK Battle Special',         date:'Nov 28, 2026', durationMins:95,  status:'complete', sizeMB:2900, retentionDays:17 },
+  { id:'rec5', title:'Late Night Q&A',            date:'Nov 15, 2026', durationMins:88,  status:'complete', sizeMB:2700, retentionDays:4  },
+];
+
+export function RecordingsPage() {
+  const [recordings, setRecordings] = useState<RecordingSession[]>(DEMO_RECORDINGS);
+  const app = useApp();
+
+  const fmtMins = (m: number) => `${Math.floor(m/60)}h ${m%60}m`;
+  const fmtSize = (mb: number) => mb >= 1024 ? `${(mb/1024).toFixed(1)} GB` : `${mb} MB`;
+  const retColor = (d: number) => d < 1 ? C.crimson : d < 7 ? C.amber : C.emerald;
+  const totalMB = recordings.reduce((s, r) => s + r.sizeMB, 0);
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:20, animation:'fadeUp .35s ease' }}>
+      <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', flexWrap:'wrap', gap:10 }}>
+        <div>
+          <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:'.08em', color:C.gold }}>⏺ RECORDINGS</div>
+          <div style={{ fontSize:12, color:C.dim }}>{recordings.length} sessions · {fmtSize(totalMB)} total · 30-day retention</div>
+        </div>
+        <div style={{ fontSize:10, color:C.amber, background:`${C.amber}18`, border:`1px solid ${C.amber}44`, borderRadius:7, padding:'5px 12px' }}>⚠ Recordings expiring soon: 1</div>
+      </div>
+
+      <div style={{ display:'flex', flexDirection:'column', gap:10 }}>
+        {recordings.map(r => {
+          const rc = retColor(r.retentionDays);
+          return (
+            <div key={r.id} style={{ background:C.bg2, border:`1px solid ${r.retentionDays < 7 ? rc+'44' : C.border}`, borderRadius:14, padding:'16px 18px' }}>
+              <div style={{ display:'flex', alignItems:'flex-start', justifyContent:'space-between', flexWrap:'wrap', gap:10, marginBottom:12 }}>
+                <div>
+                  <div style={{ fontSize:14, fontWeight:700, color:C.snow, marginBottom:3 }}>{r.title}</div>
+                  <div style={{ display:'flex', gap:10, alignItems:'center', flexWrap:'wrap' }}>
+                    <span style={{ fontSize:10, color:C.dim }}>📅 {r.date}</span>
+                    <span style={{ fontSize:10, color:C.dim }}>⏱ {fmtMins(r.durationMins)}</span>
+                    <span style={{ fontSize:10, color:C.dim }}>💾 {fmtSize(r.sizeMB)}</span>
+                    <span style={{ background:`${rc}22`, color:rc, borderRadius:5, padding:'1px 8px', fontSize:9, fontWeight:800 }}>
+                      {r.retentionDays < 1 ? '⚠ EXPIRING TODAY' : r.retentionDays < 7 ? `⚠ ${r.retentionDays}d left` : `✓ ${r.retentionDays}d left`}
+                    </span>
+                  </div>
+                </div>
+                <span style={{ background:r.status==='complete'?`${C.emerald}22`:`${C.amber}22`, color:r.status==='complete'?C.emerald:C.amber, borderRadius:6, padding:'2px 10px', fontSize:9, fontWeight:800, flexShrink:0 }}>
+                  {r.status.toUpperCase()}
+                </span>
+              </div>
+              <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
+                <Btn variant="ghost" size="sm" onClick={() => window.open(`https://seewhylive.online/api/recordings/${r.id}/download`)}>⬇ Download</Btn>
+                <Btn variant="ghost" size="sm" onClick={() => app?.navigate?.('clips')}>✂ Create Clip</Btn>
+                <Btn variant="ghost" size="sm" style={{ color:C.crimson }} onClick={() => setRecordings(rs => rs.filter(x => x.id!==r.id))}>🗑 Delete</Btn>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {recordings.length === 0 && (
+        <div style={{ textAlign:'center', padding:'40px 0' }}>
+          <div style={{ fontSize:36, marginBottom:12 }}>⏺</div>
+          <div style={{ fontSize:13, color:C.ghost }}>No recordings yet</div>
+          <div style={{ fontSize:11, color:C.dim, marginTop:4 }}>Recordings appear here automatically when you go live</div>
+        </div>
+      )}
+    </div>
+  );
+}

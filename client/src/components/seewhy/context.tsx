@@ -6,6 +6,7 @@ export interface AppCtxType {
   addRevenue: (cents: number) => void;
   totalRevenue: number;
   tipTotal: number;
+  navigate: (page: string) => void;
 }
 
 export const AppCtx = createContext<AppCtxType | null>(null);
