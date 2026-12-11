@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { socketService } from '../../services/socket';
 import { BarChart, Bar, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts';
 import { C, REV_DATA, PAGES, TICKER } from './design';
 import { Btn, Card, Badge, LiveDot, Lbl, MV, Inp, Divider } from './primitives';
@@ -57,25 +58,155 @@ const YT_VIDEOS = [
   { id:'jNQXAC9IVRw', title:'AIverse Podcast — AI Tools 2026', channel:'AIverse', live:false },
 ];
 
+interface TwistOption { label: string; votes: number; }
+interface TwistPoll { question: string; options: TwistOption[]; open: boolean; winner: string | null; }
+
+type YTPlayer = {
+  seekTo(seconds: number, allowSeekAhead: boolean): void;
+  getCurrentTime(): number;
+  getDuration(): number;
+  loadVideoById(videoId: string): void;
+  destroy(): void;
+};
+
 export function WatchPartyPage() {
   const [activeVideo, setActiveVideo] = useState(YT_VIDEOS[0]);
   const [synced, setSynced] = useState(true);
   const [reactions, setReactions] = useState<{id:number;emoji:string;x:number}[]>([]);
+  const [twistPoll, setTwistPoll] = useState<TwistPoll | null>(null);
+  const [showTwistSetup, setShowTwistSetup] = useState(false);
+  const [twistQ, setTwistQ] = useState('');
+  const [twistOpts, setTwistOpts] = useState('The hero forgives the villain,The hero exposes the villain,Plot twist: they were family');
+  const [twistBurst, setTwistBurst] = useState(false);
+  const [scrubTime, setScrubTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const ytPlayerRef = useRef<YTPlayer | null>(null);
+  const scrubIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const viewers = useViewers();
+  const partyRoom = `watchparty:${activeVideo.id}`;
+  const fmtVideoTime = (s: number) => `${String(Math.floor(s/60)).padStart(2,'0')}:${String(Math.floor(s%60)).padStart(2,'0')}`;
+
+  useEffect(() => {
+    setScrubTime(0);
+    setDuration(0);
+    if (scrubIntervalRef.current) clearInterval(scrubIntervalRef.current);
+    if (ytPlayerRef.current) { ytPlayerRef.current.destroy(); ytPlayerRef.current = null; }
+
+    const W = window as unknown as Record<string, unknown>;
+    const initPlayer = () => {
+      const YT = W['YT'] as { Player: new(id: string, opts: unknown) => YTPlayer };
+      const player = new YT.Player('yt-player-watchparty', {
+        videoId: activeVideo.id,
+        playerVars: { rel: 0, modestbranding: 1, enablejsapi: 1, autoplay: 0 },
+        events: {
+          onReady: () => {
+            ytPlayerRef.current = player;
+            scrubIntervalRef.current = setInterval(() => {
+              if (ytPlayerRef.current) {
+                setScrubTime(ytPlayerRef.current.getCurrentTime());
+                setDuration(ytPlayerRef.current.getDuration());
+              }
+            }, 500);
+          },
+        },
+      });
+    };
+
+    if (W['YT'] && (W['YT'] as Record<string, unknown | undefined>)['Player']) {
+      initPlayer();
+    } else {
+      if (!document.querySelector('script[src*="youtube.com/iframe_api"]')) {
+        const tag = document.createElement('script');
+        tag.src = 'https://www.youtube.com/iframe_api';
+        document.head.appendChild(tag);
+      }
+      W['onYouTubeIframeAPIReady'] = initPlayer;
+    }
+
+    return () => {
+      if (scrubIntervalRef.current) { clearInterval(scrubIntervalRef.current); scrubIntervalRef.current = null; }
+      if (ytPlayerRef.current) { ytPlayerRef.current.destroy(); ytPlayerRef.current = null; }
+    };
+  }, [activeVideo.id]);
+
+  useEffect(() => {
+    const socket = socketService.connect();
+    socket.emit('room:join', partyRoom);
+    const onReaction = (data: { emoji: string }) => {
+      const r = { id: Date.now() + Math.random(), emoji: data.emoji, x: 20 + Math.random() * 60 };
+      setReactions(rs => [...rs, r]);
+      setTimeout(() => setReactions(rs => rs.filter(x => x.id !== r.id)), 1800);
+    };
+    const onSync = (data: { videoId: string }) => {
+      const v = YT_VIDEOS.find(x => x.id === data.videoId);
+      if (v && synced) setActiveVideo(v);
+    };
+    const onTwistVote = (data: { optionIndex: number }) => {
+      setTwistPoll(p => p && p.open ? { ...p, options: p.options.map((o, i) => i === data.optionIndex ? { ...o, votes: o.votes + 1 } : o) } : p);
+    };
+    const onTwistLaunch = (data: { poll: TwistPoll }) => {
+      setTwistPoll({ ...data.poll, open: true, winner: null });
+    };
+    const onSeek = (data: { time: number }) => {
+      if (synced && ytPlayerRef.current) ytPlayerRef.current.seekTo(data.time, true);
+    };
+    socketService.on('party:reaction', onReaction);
+    socketService.on('party:sync', onSync);
+    socketService.on('twist:vote', onTwistVote);
+    socketService.on('twist:launch', onTwistLaunch);
+    socketService.on('party:seek', onSeek);
+    return () => {
+      socketService.off('party:reaction', onReaction);
+      socketService.off('party:sync', onSync);
+      socketService.off('twist:vote', onTwistVote);
+      socketService.off('twist:launch', onTwistLaunch);
+      socketService.off('party:seek', onSeek);
+    };
+  }, [partyRoom, synced]);
+
   const fireReaction = (emoji: string) => {
     const r = { id:Date.now(), emoji, x:20+Math.random()*60 };
     setReactions(rs => [...rs,r]);
     setTimeout(() => setReactions(rs => rs.filter(x => x.id !== r.id)), 1800);
+    socketService.emit('party:reaction', { roomId: partyRoom, emoji });
   };
+
+  const launchTwistPoll = () => {
+    const opts = twistOpts.split(',').map(s => s.trim()).filter(Boolean).slice(0, 4);
+    if (!twistQ.trim() || opts.length < 2) return;
+    const poll: TwistPoll = { question: twistQ.trim(), options: opts.map(label => ({ label, votes: 0 })), open: true, winner: null };
+    setTwistPoll(poll);
+    setShowTwistSetup(false);
+    socketService.emit('twist:launch', { roomId: partyRoom, poll });
+  };
+
+  const voteTwist = (idx: number) => {
+    setTwistPoll(p => p && p.open ? { ...p, options: p.options.map((o, i) => i === idx ? { ...o, votes: o.votes + 1 } : o) } : p);
+    socketService.emit('twist:vote', { roomId: partyRoom, optionIndex: idx });
+  };
+
+  const closeTwistPoll = () => {
+    setTwistPoll(p => {
+      if (!p) return p;
+      const winner = p.options.reduce((best, o) => o.votes > best.votes ? o : best, p.options[0]);
+      return { ...p, open: false, winner: winner.label };
+    });
+    setTwistBurst(true);
+    setTimeout(() => setTwistBurst(false), 2600);
+  };
+
+  const handleScrub = (time: number) => {
+    setScrubTime(time);
+    if (ytPlayerRef.current) ytPlayerRef.current.seekTo(time, true);
+    if (synced) socketService.emit('party:seek', { roomId: partyRoom, time });
+  };
+
   return (
     <div style={{ display:'grid', gridTemplateColumns:'1fr 340px', gap:16, animation:'fadeUp .35s ease' }}>
       <div>
         <Card style={{ padding:0, overflow:'hidden', marginBottom:14 }}>
           <div style={{ position:'relative', aspectRatio:'16/9' }}>
-            <iframe src={`https://www.youtube.com/embed/${activeVideo.id}?rel=0&modestbranding=1`}
-              style={{ width:'100%', height:'100%', border:'none', position:'absolute', top:0, left:0 }}
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-              allowFullScreen title={activeVideo.title} />
+            <div id="yt-player-watchparty" style={{ width:'100%', height:'100%', position:'absolute', top:0, left:0, background:C.bg3 }} />
             {reactions.map(r => <div key={r.id} style={{ position:'absolute', bottom:'15%', left:`${r.x}%`, fontSize:28, animation:'coin 1.8s ease-out forwards', pointerEvents:'none', zIndex:10 }}>{r.emoji}</div>)}
             {activeVideo.live && <div style={{ position:'absolute', top:12, left:12, background:C.crimson, borderRadius:6, padding:'3px 10px', fontSize:11, fontWeight:700, display:'flex', alignItems:'center', gap:4 }}><LiveDot size={6}/>LIVE</div>}
           </div>
@@ -87,7 +218,78 @@ export function WatchPartyPage() {
             <button onClick={() => setSynced(s => !s)} style={{ background:synced?`${C.emerald}22`:'transparent', border:`1px solid ${synced?C.emerald:C.border}`, color:synced?C.emerald:C.ghost, borderRadius:7, padding:'5px 12px', fontSize:10, cursor:'pointer', fontWeight:700 }}>🔗 {synced?'SYNCED':'SYNC'}</button>
             {["🔥","👑","😂","❤️","🎲","⚡"].map(e => <button key={e} onClick={() => fireReaction(e)} style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:6, padding:'4px 7px', cursor:'pointer', fontSize:15 }}>{e}</button>)}
           </div>
+          <div style={{ padding:'8px 16px 10px', background:C.bg2, borderTop:`1px solid ${C.border}`, display:'flex', alignItems:'center', gap:10 }}>
+            <span style={{ fontSize:10, color:C.ghost, fontFamily:"'IBM Plex Mono'", minWidth:36 }}>{fmtVideoTime(scrubTime)}</span>
+            <input type="range" min={0} max={Math.max(duration, 1)} step={0.5} value={scrubTime}
+              onChange={e => handleScrub(Number(e.target.value))}
+              style={{ flex:1, accentColor:C.gold, cursor:'pointer', height:4 }} />
+            <span style={{ fontSize:10, color:C.ghost, fontFamily:"'IBM Plex Mono'", minWidth:36, textAlign:'right' }}>{fmtVideoTime(duration)}</span>
+            {synced && <span title="All synced viewers scrub together" style={{ fontSize:9, color:C.emerald, fontFamily:"'IBM Plex Mono'", whiteSpace:'nowrap' }}>↔ SYNC</span>}
+          </div>
         </Card>
+        {/* Drama twist voting */}
+        {twistBurst && (
+          <div style={{ position:'fixed', inset:0, pointerEvents:'none', zIndex:9999, overflow:'hidden' }}>
+            {Array.from({length:40},(_, i)=>(
+              <div key={i} style={{ position:'absolute', top:'50%', left:`${10+Math.random()*80}%`, width:8, height:4, background:['#D4AF37','#0ECF7C','#5C6BC0','#F03E3E'][i%4], borderRadius:2, animation:`sw-confetti ${1.1+Math.random()*0.9}s ${Math.random()*0.4}s ease-in forwards`, transform:`rotate(${Math.random()*360}deg)` }}/>
+            ))}
+            <style>{`@keyframes sw-confetti{0%{transform:translateY(-10px) rotate(0deg);opacity:1}100%{transform:translateY(80vh) rotate(540deg);opacity:0}}`}</style>
+          </div>
+        )}
+        <Card style={{ padding:14, marginBottom:14 }}>
+          <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:twistPoll ? 12 : 0 }}>
+            <Lbl>🎭 SCENE TWIST VOTE</Lbl>
+            {!twistPoll && <Btn size="sm" variant="violet" onClick={() => setShowTwistSetup(s => !s)}>{showTwistSetup ? 'Cancel' : '+ New Twist Vote'}</Btn>}
+            {twistPoll && twistPoll.open && <Btn size="sm" variant="crimson" onClick={closeTwistPoll}>Close &amp; Reveal Winner</Btn>}
+            {twistPoll && !twistPoll.open && <Btn size="sm" variant="ghost" onClick={() => { setTwistPoll(null); setShowTwistSetup(false); }}>Reset</Btn>}
+          </div>
+          {showTwistSetup && !twistPoll && (
+            <div style={{ display:'flex', flexDirection:'column', gap:8, marginBottom:12 }}>
+              <input value={twistQ} onChange={e => setTwistQ(e.target.value)} placeholder="What happens next? e.g. 'The killer is revealed as…'" style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:7, padding:'8px 12px', color:C.snow, fontSize:12, outline:'none' }}/>
+              <input value={twistOpts} onChange={e => setTwistOpts(e.target.value)} placeholder="Option A, Option B, Option C, Option D" style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:7, padding:'8px 12px', color:C.snow, fontSize:11, outline:'none' }}/>
+              <div style={{ fontSize:10, color:C.dim }}>Separate options with commas (up to 4)</div>
+              <Btn variant="violet" disabled={!twistQ.trim() || twistOpts.split(',').filter(Boolean).length < 2} onClick={launchTwistPoll}>🎭 Launch Twist Vote</Btn>
+            </div>
+          )}
+          {twistPoll && (
+            <div>
+              <div style={{ fontSize:13, fontWeight:700, color:C.snow, marginBottom:10 }}>{twistPoll.question}</div>
+              {twistPoll.winner && (
+                <div style={{ background:`${C.gold}18`, border:`1px solid ${C.gold}44`, borderRadius:9, padding:'10px 14px', marginBottom:10, display:'flex', alignItems:'center', gap:8 }}>
+                  <span style={{ fontSize:18 }}>🏆</span>
+                  <div>
+                    <div style={{ fontSize:11, color:C.gold, fontWeight:700 }}>AUDIENCE CHOSE:</div>
+                    <div style={{ fontSize:14, color:C.snow, fontWeight:700 }}>{twistPoll.winner}</div>
+                  </div>
+                </div>
+              )}
+              {(() => {
+                const total = twistPoll.options.reduce((s, o) => s + o.votes, 0) || 1;
+                return twistPoll.options.map((opt, i) => {
+                  const pct = Math.round(opt.votes / total * 100);
+                  const isWinner = !twistPoll.open && twistPoll.winner === opt.label;
+                  return (
+                    <div key={i} style={{ marginBottom:8 }}>
+                      <div style={{ display:'flex', justifyContent:'space-between', fontSize:12, marginBottom:3 }}>
+                        <span style={{ color: isWinner ? C.gold : C.snow, fontWeight: isWinner ? 700 : 400 }}>{opt.label}</span>
+                        <span style={{ color:C.ghost }}>{pct}%</span>
+                      </div>
+                      <div style={{ position:'relative', height:28, background:C.bg3, borderRadius:7, overflow:'hidden', cursor:twistPoll.open?'pointer':'default', border:`1px solid ${isWinner ? C.gold+'66' : 'transparent'}` }}
+                        onClick={() => twistPoll.open && voteTwist(i)}>
+                        <div style={{ position:'absolute', left:0, top:0, bottom:0, width:`${pct}%`, background: isWinner ? `${C.gold}44` : `${C.violet}44`, transition:'width .4s' }}/>
+                        <span style={{ position:'relative', fontSize:10, paddingLeft:8, lineHeight:'28px', color:C.snow }}>{opt.votes} votes{twistPoll.open && ' — tap to vote'}</span>
+                      </div>
+                    </div>
+                  );
+                });
+              })()}
+            </div>
+          )}
+          {!twistPoll && !showTwistSetup && (
+            <div style={{ fontSize:11, color:C.dim, paddingTop:4 }}>Let your audience vote on what happens next — host sets the options, viewers tap to vote in real time.</div>
+          )}
+        </Card>
+
         <Card style={{ padding:14 }}>
           <Lbl>QUEUE</Lbl>
           {YT_VIDEOS.map(v => (
@@ -124,6 +326,7 @@ const INIT_GUESTS: Guest[] = [
 ];
 
 type GreenGuest = { id:number|string; name:string; waiting:boolean; joinedAt:number; latency:number; hasRaised:boolean; };
+type StageRequest = { id:string; name:string; topic:string; requestedAt:number; };
 
 type LayoutMode = 'grid'|'spotlight'|'cinema'|'pip';
 type SceneMode = 'solo'|'interview'|'panel'|'cinema';
@@ -156,6 +359,17 @@ function MiniAudioMeter({ level }: { level: number }) {
   );
 }
 
+const SHARE_PLATFORMS = [
+  { name:'Instagram', icon:'📸', color:'#E1306C', url:(u:string) => `https://www.instagram.com/share?url=${encodeURIComponent(u)}` },
+  { name:'TikTok',    icon:'🎵', color:'#69C9D0', url:(u:string) => `https://www.tiktok.com/share?url=${encodeURIComponent(u)}` },
+  { name:'Facebook',  icon:'👥', color:'#1877F2', url:(u:string) => `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(u)}` },
+  { name:'Snapchat',  icon:'👻', color:'#FFFC00', url:(u:string) => `https://www.snapchat.com/scan?attachmentUrl=${encodeURIComponent(u)}` },
+  { name:'X/Twitter', icon:'✖',  color:'#1DA1F2', url:(u:string) => `https://twitter.com/intent/tweet?url=${encodeURIComponent(u)}&text=${encodeURIComponent('Watching SeeWhy LIVE! Join me')}` },
+  { name:'WhatsApp',  icon:'💬', color:'#25D366', url:(u:string) => `https://wa.me/?text=${encodeURIComponent('Watch with me: '+u)}` },
+  { name:'YouTube',   icon:'▶',  color:'#FF0000', url:(_:string) => 'https://youtube.com' },
+  { name:'Copy Link', icon:'🔗', color:'#D4AF37', url:(_:string) => 'copy' },
+];
+
 export function PanelPage({ isLive }: { isLive:boolean }) {
   const [hostVerified, setHostVerified] = useState(false);
   const [hostDenied, setHostDenied] = useState(false);
@@ -163,6 +377,11 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
   const [layout, setLayout] = useState<LayoutMode>('grid');
   const [scene, setScene] = useState<SceneMode>('panel');
   const [spotlight, setSpotlight] = useState(1);
+  const [expandedId, setExpandedId] = useState<number|null>(null);
+  const [audioMode, setAudioMode] = useState(false);
+  const [isPrivate, setIsPrivate] = useState(false);
+  const [showShare, setShowShare] = useState(false);
+  const [shareCopied, setShareCopied] = useState(false);
   const [guestName, setGuestName] = useState('');
   const [onAirSecs, setOnAirSecs] = useState(0);
   const [greenRoom, setGreenRoom] = useState<GreenGuest[]>([
@@ -172,8 +391,14 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
   const [bitrateSim, setBitrateSim] = useState(5200);
   const [rtmpLive, setRtmpLive] = useState(false);
   const [tick, setTick] = useState(0);
+  const [stageRequests, setStageRequests] = useState<StageRequest[]>([
+    { id:'sr1', name:'VibeCheck_K', topic:'Want to discuss the opening match', requestedAt: Date.now()-90000 },
+    { id:'sr2', name:'DominoFan99', topic:'Quick question about game rules', requestedAt: Date.now()-45000 },
+  ]);
   const [copyLabel, setCopyLabel] = useState('📋 Copy Link');
+  const [panelLimit, setPanelLimit] = useState(9); // default generous; real value loaded from /api/tiers/me
   const viewers = useViewers();
+  const shareUrl = (() => { try { const k = localStorage.getItem('sw-stream-key'); return k ? `https://seewhylive.online/watch/${k}` : 'https://seewhylive.online'; } catch { return 'https://seewhylive.online'; } })();
 
   // Poll RTMP ingest status from stream key stored by Studio
   useEffect(() => {
@@ -191,6 +416,16 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
     check();
     const iv = setInterval(check, 3000);
     return () => clearInterval(iv);
+  }, []);
+
+  // Fetch tier limits
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    if (!token) return;
+    fetch('/api/tiers/me', { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.ok ? r.json() : null)
+      .then(json => { if (json?.data?.panelLimit) setPanelLimit(json.data.panelLimit as number); })
+      .catch(() => { /* use default */ });
   }, []);
 
   // Load roster from API on mount and when going live
@@ -218,6 +453,41 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
 
   useEffect(() => { loadRoster(); }, [loadRoster]);
   useEffect(() => { if (isLive) loadRoster(); }, [isLive, loadRoster]);
+
+  // Tick every 2s to refresh green room join-time display
+  useEffect(() => { const iv = setInterval(() => setTick(t => t + 1), 2000); return () => clearInterval(iv); }, []);
+
+  // Listen for real-time stage:request events from viewers
+  useEffect(() => {
+    const key = localStorage.getItem('sw-stream-key');
+    if (!key) return;
+    const socket = socketService.connect();
+    socket.emit('room:join', `stream:${key}`);
+    const onRequest = (e: { name: string; topic: string; requestId: string }) => {
+      setStageRequests(r => [...r, { id: e.requestId || Date.now().toString(), name: e.name, topic: e.topic || 'Wants to join stage', requestedAt: Date.now() }]);
+    };
+    socketService.on('stage:request', onRequest);
+    return () => { socketService.off('stage:request', onRequest); };
+  }, []);
+
+  // Poll RTMP ingest status from stream key stored by Studio
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    const key = localStorage.getItem('sw-stream-key');
+    if (!token || !key) return;
+    const check = async () => {
+      try {
+        const res = await fetch(`/api/ingest/status?key=${encodeURIComponent(key)}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.ok) { const { data } = await res.json(); setRtmpLive(data.live ?? false); }
+      } catch { /* ignore */ }
+    };
+    check();
+    const iv = setInterval(check, 3000);
+    return () => clearInterval(iv);
+  }, []);
+
 
   // Tick every 2s to refresh green room join-time display
   useEffect(() => { const iv = setInterval(() => setTick(t => t + 1), 2000); return () => clearInterval(iv); }, []);
@@ -250,18 +520,22 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
   };
   const toggleBackstage = (id: number) => setGuests(gs => gs.map(g => g.id===id?{...g,status:g.status==='backstage'?'on_stage' as const:'backstage' as const}:g));
   const setVolume = (id: number, vol: number) => setGuests(gs => gs.map(g => g.id===id?{...g,volume:vol}:g));
-  const addGuest = () => { if (!guestName.trim()||guests.length>=20) return; setGuests(gs => [...gs,{id:Date.now(),name:guestName,role:'GUEST',muted:false,cam:true,speaking:false,bitrate:450,latency:80,audioLevel:0,status:'on_stage' as const,volume:100}]); setGuestName(''); };
+  const addGuest = () => { if (!guestName.trim()||guests.length>=panelLimit) return; setGuests(gs => [...gs,{id:Date.now(),name:guestName,role:'GUEST',muted:false,cam:true,speaking:false,bitrate:450,latency:80,audioLevel:0,status:'on_stage' as const,volume:100}]); setGuestName(''); };
   const promoteFromGreen = (id: number | string) => {
     const gr = greenRoom.find(g => String(g.id) === String(id));
     if (!gr) return;
-    setGuests(gs => [...gs,{id: typeof id==='number'?id:Date.now(),name:gr.name,role:'GUEST',muted:false,cam:true,speaking:false,bitrate:480,latency:70,audioLevel:0}]);
+    setGuests(gs => [...gs,{id: typeof id==='number'?id:Date.now(),name:gr.name,role:'GUEST',muted:false,cam:true,speaking:false,bitrate:480,latency:70,audioLevel:0,status:'on_stage' as const,volume:100}]);
     setGreenRoom(r=>r.filter(g=>String(g.id)!==String(id)));
     const token = localStorage.getItem('token');
     if (token) fetch(`/api/stage/promote/${id}`, { method:'POST', headers:{ Authorization:`Bearer ${token}` } }).catch(()=>{});
   };
 
   const stageGuests = scene==='solo'?guests.slice(0,1):scene==='interview'?guests.slice(0,2):guests;
-  const cols = layout==='cinema'?'1fr':layout==='pip'?'1fr':'repeat(auto-fill,minmax(220px,1fr))';
+  // Sort so expanded tile always renders first (Bigo-style full-width spotlight)
+  const sortedGuests = expandedId !== null
+    ? [...stageGuests].sort((a, b) => a.id === expandedId ? -1 : b.id === expandedId ? 1 : 0)
+    : stageGuests;
+  const cols = layout==='cinema'?'1fr':layout==='pip'?'1fr':expandedId!==null?'repeat(3,1fr)':'repeat(auto-fill,minmax(220px,1fr))';
 
   if (!hostVerified) {
     return hostDenied ? (
@@ -293,7 +567,10 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
           <div style={{ display:'flex', alignItems:'center', gap:5, padding:'4px 10px', background:`${C.violet}18`, border:`1px solid ${C.violet}33`, borderRadius:7 }}>
             <LiveDot color={C.violet} size={6}/><span style={{ fontSize:11, color:C.violet, fontWeight:700 }}>CO-STREAM</span><span style={{ fontSize:12, color:C.snow }}>👥 {viewers.toLocaleString()}</span>
           </div>
+          <button onClick={() => setAudioMode(a => !a)} aria-label={audioMode ? 'Disable audio-only mode' : 'Enable audio-only mode'} style={{ background:audioMode?`${C.amber}22`:'transparent', border:`1px solid ${audioMode?C.amber:C.border}`, color:audioMode?C.amber:C.ghost, borderRadius:7, padding:'0 10px', fontSize:12, cursor:'pointer', minHeight:44 }} title="Audio-only room">🎙 {audioMode?'AUDIO':'CAM'}</button>
+          <button onClick={() => setIsPrivate(p => !p)} aria-label={isPrivate ? 'Make public' : 'Make private'} style={{ background:isPrivate?`${C.crimson}22`:'transparent', border:`1px solid ${isPrivate?C.crimson:C.border}`, color:isPrivate?C.crimson:C.ghost, borderRadius:7, padding:'0 10px', fontSize:12, cursor:'pointer', minHeight:44 }} title="Private room">{isPrivate?'🔒':'🔓'}</button>
           <Btn variant="ghost" size="sm" onClick={() => { navigator.clipboard.writeText(window.location.href); setCopyLabel('✓ Copied'); setTimeout(()=>setCopyLabel('📋 Copy Link'), 1500); }}>{copyLabel}</Btn>
+          <Btn variant="gold" size="sm" onClick={() => setShowShare(true)}>📤 SHARE</Btn>
         </div>
 
         {/* Layout + Scene tabs */}
@@ -312,14 +589,32 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
 
         {/* Stage grid */}
         <div style={{ position:'relative', display:'grid', gridTemplateColumns:cols, gap:layout==='cinema'?0:8 }}>
-          {stageGuests.map((g, idx) => {
+          {sortedGuests.map((g, idx) => {
             const col = GUEST_COLORS_P[g.id % GUEST_COLORS_P.length];
             const isBig = layout==='pip' && idx===0;
+            const isExpanded = expandedId === g.id && layout !== 'cinema' && layout !== 'pip';
+            const isHost = g.role === 'HOST';
+            const toggleExpand = () => { setSpotlight(g.id); setExpandedId(e => e === g.id ? null : g.id); };
             return (
-              <div key={g.id} className="sw-guest-tile" onClick={() => setSpotlight(g.id)} style={{ position:'relative', background:g.cam?`${col}12`:C.bg2, border:`2px solid ${g.speaking?C.emerald:spotlight===g.id?C.gold:C.border}`, borderRadius:layout==='cinema'?0:10, overflow:'hidden', aspectRatio:'16/9', animation:g.speaking?'speak 1.5s ease infinite':undefined, cursor:'pointer', zIndex:isBig?2:1, gridColumn:isBig?'1/-1':undefined, opacity:g.status==='backstage'?0.4:1 }}>
-                <div style={{ width:'100%', height:'100%', display:'flex', alignItems:'center', justifyContent:'center' }}>
-                  {g.cam ? <div style={{ width:isBig?80:44, height:isBig?80:44, borderRadius:'50%', background:col, display:'flex', alignItems:'center', justifyContent:'center', fontSize:isBig?28:18, fontWeight:700, color:C.bg0 }}>{g.name[0]}</div>
-                    : <div style={{ textAlign:'center' }}><div style={{ fontSize:20, opacity:0.3 }}>📷</div></div>}
+              <div key={g.id} className="sw-guest-tile" onClick={toggleExpand} style={{ position:'relative', background:audioMode?`${col}08`:g.cam?`${col}12`:C.bg2, border:`2px solid ${isHost?C.gold:g.speaking?C.emerald:isExpanded?C.gold:spotlight===g.id?C.goldDim:C.border}`, borderRadius:layout==='cinema'?0:10, overflow:'hidden', aspectRatio:isExpanded?'21/9':'16/9', animation:g.speaking?'speak 1.5s ease infinite':isExpanded?'goldWall .3s ease':undefined, cursor:'pointer', zIndex:isBig||isExpanded?2:1, gridColumn:isBig?'1/-1':isExpanded?'1/-1':undefined, opacity:g.status==='backstage'?0.4:1, boxShadow:isHost?`0 0 18px ${C.goldGlow}`:undefined, transition:'all .25s' }}>
+                <div style={{ width:'100%', height:'100%', display:'flex', alignItems:'center', justifyContent:'center', flexDirection:'column', gap:6 }}>
+                  {audioMode ? (
+                    // Audio-only mode: show waveform bars instead of camera
+                    <div style={{ display:'flex', flexDirection:'column', alignItems:'center', gap:8 }}>
+                      <div style={{ display:'flex', gap:3, alignItems:'flex-end', height:40 }}>
+                        {Array.from({ length: 12 }, (_, i) => {
+                          const active = g.audioLevel > (i + 1) / 12;
+                          const h = 4 + i * 3;
+                          return <div key={i} style={{ width:4, height:active?h:4, background:active?col:`${col}33`, borderRadius:2, transition:'height .1s' }} />;
+                        })}
+                      </div>
+                      <div style={{ width:isExpanded?60:40, height:isExpanded?60:40, borderRadius:'50%', background:`${col}22`, border:`2px solid ${col}`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:isExpanded?24:16, fontWeight:700, color:col }}>{g.name[0]}</div>
+                    </div>
+                  ) : g.cam ? (
+                    <div style={{ width:isBig||isExpanded?80:44, height:isBig||isExpanded?80:44, borderRadius:'50%', background:col, display:'flex', alignItems:'center', justifyContent:'center', fontSize:isBig||isExpanded?28:18, fontWeight:700, color:C.bg0 }}>{g.name[0]}</div>
+                  ) : (
+                    <div style={{ textAlign:'center' }}><div style={{ fontSize:20, opacity:0.3 }}>📷</div></div>
+                  )}
                 </div>
                 <div style={{ position:'absolute', bottom:0, left:0, right:0, background:'linear-gradient(transparent,rgba(0,0,0,.85))', padding:'14px 10px 8px' }}>
                   <div style={{ display:'flex', alignItems:'center', gap:5 }}>
@@ -331,6 +626,14 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
                   {g.cam && !g.muted && <div style={{ marginTop:3 }}><MiniAudioMeter level={g.audioLevel} /></div>}
                 </div>
                 {g.status==='backstage' && <div style={{ position:'absolute', top:6, left:6, background:'rgba(0,0,0,.7)', borderRadius:5, padding:'2px 7px', fontSize:9, fontWeight:700, color:'#a78bfa', letterSpacing:'.08em' }}>BACKSTAGE</div>}
+                {isHost && (
+                  <div style={{ position:'absolute', inset:0, pointerEvents:'none', zIndex:2 }}>
+                    <div style={{ position:'absolute', top:5, left:5, width:14, height:14, borderTop:`2px solid ${C.gold}`, borderLeft:`2px solid ${C.gold}`, borderRadius:'2px 0 0 0' }} />
+                    <div style={{ position:'absolute', top:5, right:5, width:14, height:14, borderTop:`2px solid ${C.gold}`, borderRight:`2px solid ${C.gold}`, borderRadius:'0 2px 0 0' }} />
+                    <div style={{ position:'absolute', bottom:5, left:5, width:14, height:14, borderBottom:`2px solid ${C.gold}`, borderLeft:`2px solid ${C.gold}`, borderRadius:'0 0 0 2px' }} />
+                    <div style={{ position:'absolute', bottom:5, right:5, width:14, height:14, borderBottom:`2px solid ${C.gold}`, borderRight:`2px solid ${C.gold}`, borderRadius:'0 0 2px 0' }} />
+                  </div>
+                )}
                 <div className="sw-guest-actions" style={{ position:'absolute', inset:0, background:'rgba(0,0,0,.72)', display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', gap:6, opacity:0, transition:'opacity .18s' }}>
                   <div style={{ display:'flex', gap:5 }}>
                     <button onClick={e => { e.stopPropagation(); toggle(g.id,'muted'); }} aria-label={g.muted?`Unmute ${g.name}`:`Mute ${g.name}`} style={{ background:g.muted?`${C.crimson}33`:C.bg3, border:`1px solid ${g.muted?C.crimson:C.border}`, color:g.muted?C.crimson:C.ghost, borderRadius:6, padding:'0 10px', cursor:'pointer', fontSize:13, minHeight:44, minWidth:44 }}>{g.muted?'🔇':'🎙'}</button>
@@ -386,9 +689,47 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
           </Card>
         )}
 
+        {/* Stage Request Queue */}
+        <Card style={{ marginTop:14, padding:12 }}>
+          <div style={{ display:'flex', alignItems:'center', gap:8, marginBottom:8 }}>
+            <Lbl>STAGE REQUEST QUEUE</Lbl>
+            {stageRequests.length > 0 && <Badge color={C.amber}>{stageRequests.length} pending</Badge>}
+          </div>
+          {stageRequests.length === 0 ? (
+            <div style={{ fontSize:11, color:C.dim, padding:'4px 0' }}>No stage requests yet — viewers can request time via the audience link.</div>
+          ) : (
+            stageRequests.map((sr, idx) => {
+              void tick;
+              const waitSecs = Math.floor((Date.now() - sr.requestedAt) / 1000);
+              const waitLabel = waitSecs < 60 ? `${waitSecs}s` : `${Math.floor(waitSecs/60)}m ${waitSecs%60}s`;
+              return (
+                <div key={sr.id} style={{ display:'flex', alignItems:'center', gap:8, padding:'8px 0', borderBottom:`1px solid ${C.border}` }}>
+                  <div style={{ width:22, height:22, borderRadius:7, background:C.amber+'33', display:'flex', alignItems:'center', justifyContent:'center', fontSize:11, fontWeight:800, color:C.amber, flexShrink:0 }}>#{idx+1}</div>
+                  <div style={{ flex:1, minWidth:0 }}>
+                    <div style={{ fontSize:12, color:C.snow, fontWeight:600 }}>{sr.name}</div>
+                    <div style={{ fontSize:10, color:C.ghost, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>"{sr.topic}"</div>
+                    <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'" }}>Waiting {waitLabel}</div>
+                  </div>
+                  <div style={{ display:'flex', flexDirection:'column', gap:4 }}>
+                    <Btn size="sm" variant="emerald" onClick={() => {
+                      setGreenRoom(r => [...r, { id: sr.id, name: sr.name, waiting:true, joinedAt:Date.now(), latency:80, hasRaised:true }]);
+                      setStageRequests(r => r.filter(x => x.id !== sr.id));
+                    }}>Approve</Btn>
+                    <Btn size="sm" variant="ghost" style={{ color:C.crimson }} onClick={() => setStageRequests(r => r.filter(x => x.id !== sr.id))}>Decline</Btn>
+                  </div>
+                </div>
+              );
+            })
+          )}
+          {/* Socket: viewers emit stage:request → host sees it here */}
+        </Card>
+
         <Card style={{ marginTop:14, padding:13 }}>
           <Lbl>GUEST INVITE</Lbl>
-          <div style={{ background:C.bg3, borderRadius:8, padding:'8px 12px', fontFamily:"'IBM Plex Mono'", fontSize:11, color:C.gold }}>https://seewhy.live/join/sw-live-001</div>
+          <div style={{ display:'flex', gap:8, alignItems:'center' }}>
+            <div style={{ flex:1, background:C.bg3, borderRadius:8, padding:'8px 12px', fontFamily:"'IBM Plex Mono'", fontSize:11, color:C.gold }}>https://seewhy.live/join/sw-live-001{isPrivate?' 🔒':''}</div>
+            <Btn size="sm" variant="ghost" onClick={() => setShowShare(true)}>📤</Btn>
+          </div>
         </Card>
       </div>
       <div style={{ display:'flex', flexDirection:'column', gap:14 }}>
@@ -396,7 +737,7 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
           <Lbl>STAGE MANAGER</Lbl>
           <div style={{ display:'flex', gap:6, marginBottom:10 }}>
             <Inp value={guestName} onChange={e => setGuestName(e.target.value)} placeholder="Guest name" style={{ fontSize:11 }} />
-            <Btn size="sm" onClick={addGuest} disabled={guests.length>=20}>+ ADD</Btn>
+            <Btn size="sm" onClick={addGuest} disabled={guests.length>=panelLimit}>+ ADD</Btn>
           </div>
           <Divider style={{ marginBottom:10 }} />
           {guests.map(g => (
@@ -408,10 +749,30 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
               <button onClick={() => kick(g.id)} aria-label={`Remove ${g.name}`} style={{ background:'none', border:'none', cursor:'pointer', fontSize:14, color:C.crimson, opacity:0.6, minHeight:44, minWidth:44 }}>✕</button>
             </div>
           ))}
-          <div style={{ marginTop:8, fontSize:12, color:C.dim, textAlign:'center' }}>{guests.length}/20 · {20-guests.length} slots open</div>
+          <div style={{ marginTop:8, fontSize:12, color:C.dim, textAlign:'center' }}>{guests.length}/{panelLimit} · {panelLimit-guests.length} slots open</div>
         </Card>
         <Chat height={320} compact />
       </div>
+
+      {/* Share Modal */}
+      {showShare && (
+        <div style={{ position:'fixed', inset:0, zIndex:300, background:'rgba(0,0,0,.85)', backdropFilter:'blur(8px)', display:'flex', alignItems:'center', justifyContent:'center' }} onClick={() => setShowShare(false)}>
+          <div onClick={e => e.stopPropagation()} style={{ background:C.bg1, border:`1px solid ${C.borderHi}`, borderRadius:16, padding:24, width:420, maxWidth:'90vw' }}>
+            <div style={{ fontFamily:"'Bebas Neue'", fontSize:22, color:C.gold, letterSpacing:'.08em', marginBottom:4 }}>📤 SHARE THIS STREAM</div>
+            <div style={{ fontSize:11, color:C.ghost, marginBottom:16 }}>Bring your audience from any platform to SeeWhy LIVE</div>
+            <div style={{ display:'grid', gridTemplateColumns:'repeat(4,1fr)', gap:8, marginBottom:16 }}>
+              {SHARE_PLATFORMS.map(p => (
+                <button key={p.name} onClick={() => { const u = p.url(shareUrl); if (u === 'copy') { navigator.clipboard.writeText(shareUrl); setShareCopied(true); setTimeout(() => setShareCopied(false), 2000); } else window.open(u, '_blank'); }} style={{ background:`${p.color}18`, border:`1px solid ${p.color}44`, borderRadius:10, padding:'10px 6px', cursor:'pointer', textAlign:'center', transition:'all .18s' }}>
+                  <div style={{ fontSize:20, marginBottom:4 }}>{p.name === 'Copy Link' && shareCopied ? '✓' : p.icon}</div>
+                  <div style={{ fontSize:9, color:C.ghost, fontWeight:600, lineHeight:1.2 }}>{p.name === 'Copy Link' && shareCopied ? 'COPIED!' : p.name}</div>
+                </button>
+              ))}
+            </div>
+            <div style={{ background:C.bg3, borderRadius:8, padding:'8px 12px', fontFamily:"'IBM Plex Mono'", fontSize:10, color:C.gold, marginBottom:12, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{shareUrl}</div>
+            <Btn variant="ghost" full onClick={() => setShowShare(false)}>CLOSE</Btn>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -532,6 +893,19 @@ export function EmbedPlayerPage() {
   const [showPaywall, setShowPaywall] = useState(false);
   const [copied, setCopied] = useState(false);
   const app = useApp();
+  const streamId = localStorage.getItem('activeStreamId') || '';
+
+  // Check paywall access on mount — if already purchased, skip countdown
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    if (!token || !streamId) return;
+    fetch(`/api/paywall/check?streamId=${encodeURIComponent(streamId)}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then(r => r.json())
+      .then(d => { if (d.success && d.data.hasAccess) { setUnlocked(true); setPaywallActive(false); } })
+      .catch(() => {});
+  }, [streamId]);
 
   useEffect(() => {
     if (!paywallActive || unlocked) return;
@@ -691,8 +1065,8 @@ export function MonetizePage({ tipTotal }: { totalRevenue:number; tipTotal:numbe
           </div>
         </Card>
         <Card>
-          <Lbl>SUBSCRIPTION TIERS</Lbl>
-          {[['🥉 Bronze','$1/mo',100,'#CD7F32'],['🥈 Silver','$5/mo',500,C.ghost],['🥇 Gold','$15/mo',1500,C.gold]].map(([name,price,cents,color]) => (
+          <Lbl>VIEWER SUBSCRIPTION TIERS</Lbl>
+          {[['🎵 Fan','$5/mo',500,C.sky],['❤️ Supporter','$10/mo',1000,C.amber],['💯 Ride or Die','$20/mo',2000,C.gold]].map(([name,price,cents,color]) => (
             <div key={String(name)} style={{ display:'flex', alignItems:'center', justifyContent:'space-between', padding:'10px 12px', background:`${color}10`, border:`1px solid ${color}33`, borderRadius:9, marginBottom:7 }}>
               <div>
                 <div style={{ fontSize:12, fontWeight:700, color:String(color) }}>{name}</div>
@@ -703,6 +1077,47 @@ export function MonetizePage({ tipTotal }: { totalRevenue:number; tipTotal:numbe
           ))}
         </Card>
       </div>
+      {/* Direct payment methods — zero fee */}
+      <Card glow color={C.emerald} style={{ marginTop:16, padding:16 }}>
+        <Lbl color={C.emerald}>DIRECT PAYMENTS — ZERO PLATFORM FEE</Lbl>
+        <div style={{ fontSize:11, color:C.ghost, marginBottom:14 }}>Send money directly to the creator. No middleman. No fee.</div>
+        <div style={{ display:'grid', gridTemplateColumns:'repeat(5,1fr)', gap:8 }}>
+          {[
+            { name:'PayPal',  icon:'🅿', color:'#003087', url:'https://paypal.me/SwanyThree' },
+            { name:'CashApp', icon:'$',  color:'#00C244', url:'https://cash.app/$SwanyThree' },
+            { name:'Venmo',   icon:'V',  color:'#3D95CE', url:'https://venmo.com/SwanyThree' },
+            { name:'Zelle',   icon:'Z',  color:'#6B1BE3', url:'https://zellepay.com' },
+            { name:'Chime',   icon:'🏦', color:'#1EC677', url:'https://chime.com' },
+          ].map(m => (
+            <button key={m.name} onClick={() => window.open(m.url, '_blank')} style={{ background:`${m.color}18`, border:`1px solid ${m.color}44`, borderRadius:10, padding:'12px 8px', cursor:'pointer', textAlign:'center', transition:'all .18s' }}>
+              <div style={{ fontSize:20, fontWeight:900, color:m.color, marginBottom:4, fontFamily:'monospace' }}>{m.icon}</div>
+              <div style={{ fontSize:9, color:C.ghost, fontWeight:600 }}>{m.name}</div>
+              <div style={{ fontSize:8, color:C.dim }}>0% fee</div>
+            </button>
+          ))}
+        </div>
+        <div style={{ marginTop:12, fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'", textAlign:'center' }}>External payment apps. SeeWhy LIVE earns nothing from these transactions.</div>
+      </Card>
+      {/* Creator platform tiers */}
+      <Card style={{ marginTop:16, padding:16 }}>
+        <Lbl>CREATOR PLATFORM TIERS</Lbl>
+        <div style={{ display:'grid', gridTemplateColumns:'repeat(4,1fr)', gap:8 }}>
+          {[
+            { name:'FREE',    price:'$0',    panels:'1 panel',  color:C.ghost,   icon:'◎',  perks:['Solo streams','Basic chat'] },
+            { name:'CREATOR', price:'$19/mo',panels:'3 panels', color:C.sky,     icon:'✦',  perks:['3-panel','Paywall','Video posts'] },
+            { name:'PRO',     price:'$49/mo',panels:'6 panels', color:C.violet,  icon:'◈',  perks:['6-panel','AURA AI','Audio rooms'] },
+            { name:'STUDIO',  price:'$149/mo',panels:'9 panels',color:C.gold,    icon:'◉',  perks:['9-panel','White-label','Analytics'] },
+          ].map(t => (
+            <div key={t.name} style={{ background:`${t.color}10`, border:`1px solid ${t.color}33`, borderRadius:12, padding:'14px 10px', textAlign:'center' }}>
+              <div style={{ fontSize:22, color:t.color, marginBottom:4 }}>{t.icon}</div>
+              <div style={{ fontFamily:"'Bebas Neue'", fontSize:18, color:t.color }}>{t.name}</div>
+              <div style={{ fontSize:14, fontWeight:700, color:t.color, marginBottom:8 }}>{t.price}</div>
+              <div style={{ fontSize:9, color:C.amber, marginBottom:8, fontWeight:700 }}>{t.panels}</div>
+              {t.perks.map(p => <div key={p} style={{ fontSize:9, color:C.ghost, marginBottom:3 }}>✓ {p}</div>)}
+            </div>
+          ))}
+        </div>
+      </Card>
     </div>
   );
 }
@@ -722,7 +1137,28 @@ export function DestinationsPage() {
   const [ingestActive, setIngestActive] = useState(false);
   const [ingestBitrate, setIngestBitrate] = useState(0);
   const [newName, setNewName] = useState('');
+  const [newRtmpUrl, setNewRtmpUrl] = useState('');
   const [newKey, setNewKey] = useState('');
+  const streamKey = localStorage.getItem('sw-stream-key') || '';
+
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    if (!token || !streamKey) return;
+    fetch(`/api/destinations?streamKey=${encodeURIComponent(streamKey)}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then(r => r.json())
+      .then(d => {
+        if (d.success && d.data.length > 0) {
+          setDests(d.data.map((r: { id: string; label: string; platform: string; enabled: boolean; reach: number }) => ({
+            id: String(r.id), name: r.label, icon: '▶', color: C.sky,
+            rtmp: 'rtmp://***/**', key: '****', enabled: r.enabled,
+            bitrate: 0, health: 0, viewers: r.reach ?? 0,
+          })));
+        }
+      })
+      .catch(() => {});
+  }, [streamKey]);
 
   useEffect(() => {
     if (!ingestActive) return;
@@ -735,7 +1171,36 @@ export function DestinationsPage() {
 
   const toggleDest = (id: string) => {
     if (!ingestActive) return;
+    const token = localStorage.getItem('token');
+    if (token) {
+      fetch(`/api/destinations/${id}/toggle`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => {});
+    }
     setDests(ds => ds.map(d => d.id===id?{...d,enabled:!d.enabled,bitrate:!d.enabled?2400:0,health:!d.enabled?97:0,viewers:!d.enabled?Math.floor(Math.random()*200+20):0}:d));
+  };
+
+  const addDest = () => {
+    if (!newName || !newKey) return;
+    const token = localStorage.getItem('token');
+    if (token && streamKey) {
+      fetch('/api/destinations', {
+        method: 'POST',
+        headers: { 'Content-Type':'application/json', Authorization:`Bearer ${token}` },
+        body: JSON.stringify({ streamKey, label: newName, platform: 'custom', rtmpUrl: newRtmpUrl || 'rtmp://custom', rtmpKey: newKey }),
+      })
+        .then(r => r.json())
+        .then(d => {
+          if (d.success) {
+            setDests(ds => [...ds, { id: String(d.data.id), name: newName, icon:'▶', color:C.sky, rtmp: newRtmpUrl || 'rtmp://custom', key: newKey, enabled:false, bitrate:0, health:0, viewers:0 }]);
+          }
+        })
+        .catch(() => {});
+    } else {
+      setDests(ds => [...ds, { id:'d'+Date.now(), name:newName, icon:'▶', color:C.sky, rtmp:newRtmpUrl||'rtmp://custom', key:newKey, enabled:false, bitrate:0, health:0, viewers:0 }]);
+    }
+    setNewName(''); setNewRtmpUrl(''); setNewKey('');
   };
 
   return (
@@ -795,8 +1260,9 @@ export function DestinationsPage() {
           <Lbl color={C.gold}>ADD DESTINATION</Lbl>
           <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
             <Inp value={newName} onChange={e => setNewName(e.target.value)} placeholder="Channel name" />
+            <Inp value={newRtmpUrl} onChange={e => setNewRtmpUrl(e.target.value)} placeholder="RTMP URL (rtmp://…)" />
             <Inp value={newKey} onChange={e => setNewKey(e.target.value)} placeholder="Stream key" />
-            <Btn full onClick={() => { if (!newName||!newKey) return; setDests(ds => [...ds,{id:'d'+Date.now(),name:newName,icon:'▶',color:C.sky,rtmp:'rtmp://custom',key:newKey,enabled:false,bitrate:0,health:0,viewers:0}]); setNewName(''); setNewKey(''); }}>+ ADD</Btn>
+            <Btn full onClick={addDest}>+ ADD</Btn>
           </div>
         </Card>
         <Card>
@@ -821,14 +1287,38 @@ export function DestinationsPage() {
 // ═══════════════════════════════════════════════════════════════════════════════
 export function AnalyticsPage({ tipTotal }: { tipTotal:number }) {
   const [hist] = useState(() => Array(24).fill(null).map((_,i) => ({ h:i, v:Math.floor(50+Math.random()*300+(i>18?200:0)) })));
+  const [grossCents, setGrossCents] = useState(0);
+  const [creatorCents, setCreatorCents] = useState(0);
+  const [liveTipTotal, setLiveTipTotal] = useState(tipTotal);
+
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    const streamId = localStorage.getItem('activeStreamId');
+    if (!token || !streamId || streamId === 'demo') return;
+    fetch(`/api/analytics/${streamId}`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.json())
+      .then(d => {
+        if (d.success) {
+          setGrossCents(d.data.revenue.grossCents);
+          setCreatorCents(d.data.revenue.creatorCents);
+          setLiveTipTotal(d.data.revenue.tipTotal);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   const tG = REV_DATA.reduce((a,r) => a+r.gross, 0);
   const tC = REV_DATA.reduce((a,r) => a+r.creator, 0);
+  const displayGross   = grossCents   > 0 ? `$${(grossCents/100).toFixed(2)}`   : `$${tG.toLocaleString()}`;
+  const displayCreator = creatorCents > 0 ? `$${(creatorCents/100).toFixed(2)}` : `$${tC.toLocaleString()}`;
+  const displayTips    = `$${(liveTipTotal/100).toFixed(2)}`;
+
   return (
     <div style={{ animation:'fadeUp .35s ease' }}>
       <div style={{ fontFamily:"'Bebas Neue'", fontSize:24, letterSpacing:'.08em', color:C.gold, marginBottom:4 }}>📊 ANALYTICS DASHBOARD</div>
-      <div style={{ fontSize:10, color:C.ghost, fontFamily:"'IBM Plex Mono'", marginBottom:16 }}>Supabase rxlgywvfclyjdfyvfvyc · Real-time · 90/10 enforced</div>
+      <div style={{ fontSize:10, color:C.ghost, fontFamily:"'IBM Plex Mono'", marginBottom:16 }}>Real-time · 90/10 enforced</div>
       <div style={{ display:'grid', gridTemplateColumns:'repeat(4,1fr)', gap:10, marginBottom:16 }}>
-        {[['GROSS',`$${tG.toLocaleString()}`,C.gold],['CREATOR',`$${tC.toLocaleString()}`,C.emerald],['PEAK','890',C.sky],['TIPS',`$${(tipTotal/100).toFixed(2)}`,C.amber]].map(([l,v,c]) => (
+        {[['GROSS',displayGross,C.gold],['CREATOR',displayCreator,C.emerald],['PEAK','890',C.sky],['TIPS',displayTips,C.amber]].map(([l,v,c]) => (
           <Card key={String(l)} style={{ padding:14 }}>
             <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, color:String(c) }}>{v}</div>
             <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'", fontWeight:700 }}>{l}</div>
@@ -869,6 +1359,3017 @@ export function AnalyticsPage({ tipTotal }: { tipTotal:number }) {
         <Card><Lbl>CHAT ENGAGEMENT</Lbl>{[['Msgs/hr','1,240',C.sky],['Languages','6',C.violet],['Translations','840',C.emerald],['Tip-click rate','4.2%',C.amber]].map(([k,v,c]) => <MV key={String(k)} label={String(k)} value={String(v)} color={String(c)} />)}</Card>
         <Card><Lbl>STREAM QUALITY</Lbl>{[['Bitrate','2,500 kbps',C.emerald],['FPS','60',C.emerald],['CPU','38%',C.sky],['Buffer','98%',C.emerald]].map(([k,v,c]) => <MV key={String(k)} label={String(k)} value={String(v)} color={String(c)} />)}</Card>
       </div>
+    </div>
+  );
+}
+
+// ─── Golden Wall ─────────────────────────────────────────────────────────────
+interface GoldenEntry { id:number; user:string; amount:number; message:string; ts:string; type:'tip'|'gift'; tier:'Fan'|'Supporter'|'Ride or Die'; }
+const TIER_COLOR = { 'Fan':C.sky, 'Supporter':C.amber, 'Ride or Die':C.accent } as const;
+const DEMO_ENTRIES: GoldenEntry[] = [
+  { id:1, user:'@crunchtime99', amount:2000, message:'Let\'s gooo! 🔥🔥', ts:'2:14 PM', type:'tip', tier:'Supporter' },
+  { id:2, user:'@jaybird_live', amount:500,  message:'Keep doing your thing!', ts:'2:15 PM', type:'tip', tier:'Fan' },
+  { id:3, user:'@queenb_x',    amount:5000, message:'Ride or Die for life 👑', ts:'2:16 PM', type:'gift', tier:'Ride or Die' },
+  { id:4, user:'@lowkey_fan',  amount:1000, message:'First time donating — love the stream', ts:'2:17 PM', type:'tip', tier:'Fan' },
+  { id:5, user:'@drip_official', amount:3500, message:'💎💎 worth every penny', ts:'2:18 PM', type:'gift', tier:'Supporter' },
+];
+
+export function GoldenWallPage() {
+  const [entries, setEntries] = useState<GoldenEntry[]>(DEMO_ENTRIES);
+  const streamId = localStorage.getItem('activeStreamId') || 'demo';
+  const [streamGoalCents, setStreamGoalCents] = useState(100000);
+  const [goalEditing, setGoalEditing] = useState(false);
+  const [goalInputValue, setGoalInputValue] = useState('1000');
+
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    if (token && streamId !== 'demo') {
+      fetch(`/api/golden-wall/${streamId}`, { headers: { Authorization: `Bearer ${token}` } })
+        .then(r => r.json())
+        .then(d => {
+          if (d.success && d.data.length > 0) {
+            setEntries(d.data.map((e: { id:number; user:string; amount_cents:number; message:string; entry_type:string; tier:string; created_at:string }) => ({
+              id: e.id, user: e.user, amount: e.amount_cents,
+              message: e.message, type: e.entry_type as 'tip'|'gift',
+              tier: e.tier as 'Fan'|'Supporter'|'Ride or Die',
+              ts: new Date(e.created_at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}),
+            })));
+          }
+        })
+        .catch(() => {});
+    }
+
+    const socket = socketService.connect();
+    socket.emit('room:join', `stream:${streamId}`);
+    const onEntry = (e: { id:number; user:string; amountCents:number; message:string; entryType:string; tier:string; ts:string }) => {
+      setEntries(prev => [{
+        id: e.id, user: e.user, amount: e.amountCents,
+        message: e.message, type: e.entryType as 'tip'|'gift',
+        tier: e.tier as 'Fan'|'Supporter'|'Ride or Die',
+        ts: new Date(e.ts).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}),
+      }, ...prev].slice(0, 50));
+    };
+    socketService.on('golden_wall:entry', onEntry);
+    return () => { socketService.off('golden_wall:entry', onEntry); };
+  }, [streamId]);
+
+  const totalCents = entries.reduce((s,e) => s+e.amount, 0);
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:20 }}>
+      <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between' }}>
+        <div>
+          <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:2, color:C.gold }}>GOLDEN WALL</div>
+          <div style={{ fontSize:12, color:C.dim, marginTop:2 }}>Live supporter shoutouts — real-time public display</div>
+        </div>
+        <div style={{ background:C.goldSoft, border:`1px solid ${C.gold}44`, borderRadius:12, padding:'10px 20px', textAlign:'center' }}>
+          <div style={{ fontFamily:"'Orbitron'", fontSize:22, color:C.gold, fontWeight:700 }}>${(totalCents/100).toFixed(2)}</div>
+          <div style={{ fontSize:10, color:C.goldDim, marginTop:2 }}>{entries.length} ENTRIES</div>
+        </div>
+      </div>
+
+      {/* Stream Goal */}
+      <div style={{ background:C.bg2, border:`1px solid ${C.gold}44`, borderRadius:14, padding:16 }}>
+        <div style={{ display:'flex', alignItems:'center', gap:10, marginBottom:12 }}>
+          <span style={{ fontSize:20 }}>🚀</span>
+          <div style={{ flex:1 }}>
+            <div style={{ fontSize:12, fontWeight:700, color:C.snow }}>Stream Goal</div>
+            <div style={{ fontSize:10, color:C.dim }}>Set a fundraising target — supporters see live progress</div>
+          </div>
+          {!goalEditing ? (
+            <button onClick={() => { setGoalEditing(true); setGoalInputValue(String(streamGoalCents / 100)); }} style={{ background:'transparent', border:`1px solid ${C.border}`, color:C.ghost, borderRadius:7, padding:'4px 10px', fontSize:11, cursor:'pointer' }}>Edit Goal</button>
+          ) : (
+            <div style={{ display:'flex', gap:6, alignItems:'center' }}>
+              <span style={{ fontSize:12, color:C.ghost }}>$</span>
+              <input type="number" value={goalInputValue} onChange={e => setGoalInputValue(e.target.value)} style={{ background:C.bg3, border:`1px solid ${C.gold}`, borderRadius:6, padding:'4px 8px', color:C.snow, fontSize:12, width:80, outline:'none' }} />
+              <button onClick={() => { const v = parseFloat(goalInputValue); if (v > 0) setStreamGoalCents(Math.floor(v * 100)); setGoalEditing(false); }} style={{ background:`${C.gold}22`, border:`1px solid ${C.gold}`, color:C.gold, borderRadius:6, padding:'4px 10px', fontSize:11, cursor:'pointer', fontWeight:700 }}>Set</button>
+            </div>
+          )}
+        </div>
+        <div style={{ display:'flex', justifyContent:'space-between', fontSize:11, color:C.ghost, marginBottom:6 }}>
+          <span style={{ color:C.gold, fontFamily:"'Orbitron'", fontWeight:700 }}>${(totalCents/100).toFixed(0)}</span>
+          <span>${(streamGoalCents/100).toFixed(0)}</span>
+        </div>
+        <div style={{ position:'relative', height:14, background:C.bg3, borderRadius:7, overflow:'hidden' }}>
+          <div style={{ position:'absolute', left:0, top:0, bottom:0, width:`${Math.min(100, (totalCents / streamGoalCents) * 100).toFixed(1)}%`, background:`linear-gradient(90deg,${C.gold},${C.amber})`, borderRadius:7, transition:'width .6s ease', boxShadow:`0 0 8px ${C.goldGlow}` }} />
+        </div>
+        <div style={{ fontSize:10, color:C.dim, marginTop:6, textAlign:'right' }}>{Math.min(100, Math.floor(totalCents / streamGoalCents * 100))}% of goal reached</div>
+      </div>
+
+      <div style={{ display:'flex', gap:12 }}>
+        {(['Fan','Supporter','Ride or Die'] as const).map(t => {
+          const cnt = entries.filter(e=>e.tier===t);
+          const tot = cnt.reduce((s,e)=>s+e.amount,0);
+          return (
+            <div key={t} style={{ flex:1, background:C.bg2, border:`1px solid ${TIER_COLOR[t]}33`, borderRadius:12, padding:14, textAlign:'center' }}>
+              <div style={{ fontSize:11, color:TIER_COLOR[t], fontWeight:600, marginBottom:6 }}>{t.toUpperCase()}</div>
+              <div style={{ fontFamily:"'Orbitron'", fontSize:16, color:C.snow, fontWeight:700 }}>${(tot/100).toFixed(2)}</div>
+              <div style={{ fontSize:10, color:C.dim, marginTop:2 }}>{cnt.length} supporters</div>
+            </div>
+          );
+        })}
+      </div>
+
+      <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fill,minmax(260px,1fr))', gap:12 }}>
+        {entries.map((e,i) => (
+          <div key={e.id} style={{
+            background: e.tier==='Ride or Die' ? `linear-gradient(135deg,${C.accent}22,${C.bg2})` : C.bg2,
+            border:`1px solid ${TIER_COLOR[e.tier]}44`,
+            borderRadius:14, padding:16,
+            animation: i===0 ? 'goldWall .4s ease' : undefined,
+          }}>
+            <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:8 }}>
+              <div style={{ display:'flex', alignItems:'center', gap:8 }}>
+                <div style={{ width:36, height:36, borderRadius:'50%', background:`${TIER_COLOR[e.tier]}22`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:16 }}>
+                  {e.type==='tip'?'💰':'🎁'}
+                </div>
+                <div>
+                  <div style={{ fontSize:13, fontWeight:600, color:C.snow }}>{e.user}</div>
+                  <div style={{ fontSize:10, color:TIER_COLOR[e.tier], fontWeight:600 }}>{e.tier}</div>
+                </div>
+              </div>
+              <div style={{ textAlign:'right' }}>
+                <div style={{ fontFamily:"'Orbitron'", fontSize:15, color:C.gold, fontWeight:700 }}>${(e.amount/100).toFixed(2)}</div>
+                <div style={{ fontSize:9, color:C.dim }}>{e.ts}</div>
+              </div>
+            </div>
+            {e.message && <div style={{ fontSize:12, color:C.ghost, fontStyle:'italic', borderTop:`1px solid ${C.border}`, paddingTop:8 }}>"{e.message}"</div>}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ─── AURA AI Co-Host ─────────────────────────────────────────────────────────
+const AURA_MODES = [
+  { key:'SASSY', label:'SASSY', icon:'💅', color:C.accent, desc:'Witty, sharp, unapologetically bold commentary' },
+  { key:'HYPE',  label:'HYPE',  icon:'🔥', color:C.amber,  desc:'High-energy hype machine — keeps the crowd pumped' },
+  { key:'CALM',  label:'CALM',  icon:'🌊', color:C.sky,    desc:'Smooth, insightful, keeps things chill and focused' },
+  { key:'KIND',  label:'KIND',  icon:'💜', color:C.violet, desc:'Warm, supportive, makes every viewer feel welcome' },
+] as const;
+type AuraMode = typeof AURA_MODES[number]['key'];
+
+const AURA_SAMPLES: Record<AuraMode, string[]> = {
+  SASSY: ["Okay honey, that was actually fire 🔥","Your viewers are EATING. This. UP.","Not me picking favorites, but... actually yes."],
+  HYPE:  ["LET'S GOOO! The energy is INSANE right now! 🔥","We are PEAKING! Someone CLIP THAT!","Chat is going OFF! This is what we came for!"],
+  CALM:  ["Beautiful moment right there. The community loves this.","That's the kind of authentic content that builds real loyalty.","Keep this energy — it's resonating deeply."],
+  KIND:  ["Your dedication to this community shows every stream 💜","Every single one of your viewers matters — and they know it.","You make this space feel genuinely safe and welcoming."],
+};
+
+interface AuraMsg { id:number; mode:AuraMode; text:string; ts:string; trigger:string; }
+
+const VOICEOVER_TONES = [
+  { key:'neutral',   label:'Neutral',   icon:'🎙', color:C.ghost,   desc:'Clear, balanced delivery' },
+  { key:'whisper',   label:'Whisper',   icon:'🤫', color:C.sky,    desc:'Intimate, hushed, draws viewers in' },
+  { key:'dramatic',  label:'Dramatic',  icon:'🎭', color:C.violet, desc:'Big emotion, peak moments' },
+  { key:'angry',     label:'Charged',   icon:'⚡', color:C.crimson, desc:'High intensity, confrontational' },
+  { key:'hype',      label:'Hype',      icon:'🔥', color:C.amber,  desc:'High-energy, crowd-pumping' },
+  { key:'storytell', label:'Narrator',  icon:'📖', color:C.gold,   desc:'Warm storytelling voice' },
+] as const;
+type VoiceoverTone = typeof VOICEOVER_TONES[number]['key'];
+
+export function AuraPage() {
+  const [mode, setMode] = useState<AuraMode>('HYPE');
+  const [enabled, setEnabled] = useState(false);
+  const [callCount, setCallCount] = useState(0);
+  const [triggering, setTriggering] = useState(false);
+  const [log, setLog] = useState<AuraMsg[]>([]);
+  const [logline, setLogline] = useState('');
+  const [generatingPrompts, setGeneratingPrompts] = useState(false);
+  const [generatedTalkingPoints, setGeneratedTalkingPoints] = useState<string[]>([]);
+  const [voiceTone, setVoiceTone] = useState<VoiceoverTone>('neutral');
+  const [moments, setMoments] = useState<{ id:number; ts:string; label:string; }[]>([]);
+  const streamId = localStorage.getItem('activeStreamId') || 'demo';
+
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    if (!token || streamId === 'demo') {
+      setLog([
+        { id:1, mode:'HYPE', text:"Welcome everyone to the stream! Let's make some NOISE! 🔥", ts:'2:00 PM', trigger:'stream_start' },
+        { id:2, mode:'HYPE', text:"Someone just tipped — the generosity in this chat is UNREAL!", ts:'2:04 PM', trigger:'tip_received' },
+        { id:3, mode:'HYPE', text:"New viewer in the building! Let's show them what this community is about!", ts:'2:09 PM', trigger:'new_viewer' },
+      ]);
+      setCallCount(7);
+      return;
+    }
+    fetch(`/api/aura/log/${streamId}`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.json())
+      .then(d => {
+        if (d.success) {
+          setLog(d.data.map((e: { id:number; mode:string; response:string; trigger_type:string; created_at:string }) => ({
+            id: e.id, mode: e.mode as AuraMode, text: e.response, trigger: e.trigger_type,
+            ts: new Date(e.created_at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}),
+          })));
+          setCallCount(d.data.length % 20);
+        }
+      })
+      .catch(() => {});
+
+    const socket = socketService.connect();
+    socket.emit('room:join', `stream:${streamId}`);
+    const onAura = (e: { mode:string; text:string; trigger:string }) => {
+      setLog(prev => [{ id:Date.now(), mode:e.mode as AuraMode, text:e.text, trigger:e.trigger, ts:new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}) }, ...prev]);
+      setCallCount(c => Math.min(c+1,20));
+    };
+    socketService.on('aura:message', onAura);
+    return () => { socketService.off('aura:message', onAura); };
+  }, [streamId]);
+
+  const triggerAura = async () => {
+    if (callCount >= 20 || triggering) return;
+    const token = localStorage.getItem('token');
+    if (!token || streamId === 'demo') {
+      const samples = AURA_SAMPLES[mode];
+      const text = samples[Math.floor(Math.random()*samples.length)];
+      setLog(prev => [{ id:Date.now(), mode, text, ts:new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}), trigger:'manual' }, ...prev]);
+      setCallCount(c => c+1);
+      return;
+    }
+    setTriggering(true);
+    try {
+      const r = await fetch('/api/aura/trigger', {
+        method:'POST',
+        headers:{ 'Content-Type':'application/json', Authorization:`Bearer ${token}` },
+        body: JSON.stringify({ streamId, mode, trigger:'manual' }),
+      });
+      const d = await r.json();
+      if (d.success) setCallCount(d.data.callCount);
+    } catch {}
+    setTriggering(false);
+  };
+
+  const generateFromLogline = async () => {
+    if (!logline.trim() || generatingPrompts) return;
+    const token = localStorage.getItem('token');
+    setGeneratingPrompts(true);
+    setGeneratedTalkingPoints([]);
+    try {
+      if (!token || streamId === 'demo') {
+        // Demo mode: simple local generation
+        await new Promise(r => setTimeout(r, 1200));
+        setGeneratedTalkingPoints([
+          `Open with: "${logline.trim().slice(0, 60)}…" — set the scene for your viewers`,
+          `Ask your audience: "What do YOU think about ${logline.split(' ').slice(0, 4).join(' ')}?"`,
+          `Callback moment: bring the stream back to "${logline.split(' ').slice(0, 3).join(' ')}" after every segment`,
+          `Build tension: tease a reveal about ${logline.split(' ').slice(-3).join(' ')} for the final 10 minutes`,
+          `Close with a poll: "Did today's stream deliver on ${logline.split(' ').slice(0, 2).join(' ')}?"`,
+        ]);
+      } else {
+        const r = await fetch('/api/aura/logline-prompts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ streamId, logline: logline.trim(), mode }),
+        });
+        const d = await r.json();
+        if (d.success && Array.isArray(d.data)) setGeneratedTalkingPoints(d.data as string[]);
+      }
+    } catch { /* silent */ }
+    setGeneratingPrompts(false);
+  };
+
+  const selectedMode = AURA_MODES.find(m => m.key===mode)!;
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:20 }}>
+      <div style={{ display:'flex', alignItems:'center', gap:16 }}>
+        <div style={{ width:52, height:52, borderRadius:16, background:`linear-gradient(135deg,${C.violet},${C.accent})`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:26, animation:'auraPulse 2s ease infinite' }}>
+          🤖
+        </div>
+        <div style={{ flex:1 }}>
+          <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:2 }}>
+            <span style={{ color:C.violet }}>AURA</span> <span style={{ color:C.snow }}>AI CO-HOST</span>
+          </div>
+          <div style={{ fontSize:12, color:C.dim }}>Powered by Claude — Pro &amp; Studio tiers only</div>
+        </div>
+        <div style={{ background:C.bg2, border:`1px solid ${C.border}`, borderRadius:12, padding:'10px 16px', textAlign:'center' }}>
+          <div style={{ fontFamily:"'Orbitron'", fontSize:18, color: callCount>=20?C.crimson:C.emerald, fontWeight:700 }}>{callCount}/20</div>
+          <div style={{ fontSize:10, color:C.dim }}>calls this hour</div>
+        </div>
+      </div>
+
+      <div style={{ background:C.bg2, border:`1px solid ${C.violet}44`, borderRadius:14, padding:16 }}>
+        <div style={{ fontSize:11, color:C.violet, fontWeight:600, marginBottom:12, letterSpacing:1 }}>PERSONALITY MODE</div>
+        <div style={{ display:'grid', gridTemplateColumns:'repeat(2,1fr)', gap:10 }}>
+          {AURA_MODES.map(m => (
+            <button key={m.key} onClick={() => setMode(m.key)} style={{
+              background: mode===m.key ? `${m.color}18` : C.bg3,
+              border:`1px solid ${mode===m.key ? m.color : C.border}`,
+              borderRadius:12, padding:'12px 14px', cursor:'pointer', textAlign:'left',
+              transition:'all .15s', outline:'none',
+            }}>
+              <div style={{ display:'flex', alignItems:'center', gap:8, marginBottom:4 }}>
+                <span style={{ fontSize:18 }}>{m.icon}</span>
+                <span style={{ fontFamily:"'Bebas Neue'", fontSize:16, letterSpacing:1, color:mode===m.key?m.color:C.snow }}>{m.label}</span>
+              </div>
+              <div style={{ fontSize:10, color:C.dim, lineHeight:1.4 }}>{m.desc}</div>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div style={{ background:C.bg2, border:`1px solid ${C.border}`, borderRadius:14, padding:16 }}>
+        <div style={{ fontSize:11, color:C.ghost, fontWeight:600, marginBottom:12, letterSpacing:1 }}>AUTO-TRIGGERS</div>
+        <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
+          {[['stream_start','Stream goes live','On'],['tip_received','Tip received','On'],['gift_received','Gift received','On'],['new_viewer','New viewer joins','Off'],['stream_end','Stream ends','On']].map(([k,label,def]) => (
+            <div key={k} style={{ display:'flex', alignItems:'center', justifyContent:'space-between', padding:'8px 0', borderBottom:`1px solid ${C.border}` }}>
+              <div style={{ fontSize:13, color:C.snow }}>{label}</div>
+              <div style={{ fontSize:11, color: def==='On'?C.emerald:C.dim, fontWeight:600 }}>{def}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div style={{ display:'flex', gap:12 }}>
+        <button onClick={() => setEnabled(e => !e)} style={{
+          flex:1, background: enabled?`${C.violet}22`:C.bg3,
+          border:`1px solid ${enabled?C.violet:C.border}`, borderRadius:12,
+          color: enabled?C.violet:C.ghost, fontWeight:600, fontSize:13,
+          cursor:'pointer', padding:'12px 0',
+        }}>
+          {enabled?'AURA ENABLED ●':'ENABLE AURA'}
+        </button>
+        <button onClick={triggerAura} disabled={callCount>=20} style={{
+          flex:1, background:callCount>=20?C.bg3:`${selectedMode.color}22`,
+          border:`1px solid ${callCount>=20?C.border:selectedMode.color}`, borderRadius:12,
+          color:callCount>=20?C.dim:selectedMode.color, fontWeight:600, fontSize:13,
+          cursor:callCount>=20?'not-allowed':'pointer', padding:'12px 0',
+        }}>
+          {callCount>=20?'CAP REACHED':triggering?'THINKING…':'TRIGGER NOW'}
+        </button>
+      </div>
+
+      {/* AI Moments */}
+      <div style={{ background:C.bg2, border:`1px solid ${C.violet}44`, borderRadius:14, padding:16 }}>
+        <div style={{ display:'flex', alignItems:'center', gap:10, marginBottom:12 }}>
+          <div style={{ flex:1 }}>
+            <div style={{ fontSize:11, color:C.violet, fontWeight:600, letterSpacing:1 }}>✂ AI MOMENTS</div>
+            <div style={{ fontSize:10, color:C.dim, marginTop:2 }}>Bookmark highlight moments during your stream — export as clips later</div>
+          </div>
+          <button onClick={() => {
+            const now = new Date();
+            const ts = now.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+            const labels = ['🔥 Hype peak','💡 Key insight','😂 Funny moment','👑 Power play','⚡ Plot twist','🎯 Clutch'];
+            const label = labels[Math.floor(Math.random() * labels.length)];
+            setMoments(m => [{ id:Date.now(), ts, label }, ...m].slice(0, 20));
+          }} style={{ background:`${C.violet}22`, border:`1px solid ${C.violet}`, color:C.violet, borderRadius:9, padding:'8px 14px', fontSize:12, fontWeight:700, cursor:'pointer', display:'flex', alignItems:'center', gap:6, whiteSpace:'nowrap' }}>
+            ✂ MARK MOMENT
+          </button>
+        </div>
+        {moments.length === 0 ? (
+          <div style={{ fontSize:11, color:C.dim, textAlign:'center', padding:'12px 0' }}>No moments marked yet — tap "✂ MARK MOMENT" during a live stream</div>
+        ) : (
+          <div style={{ display:'flex', flexDirection:'column', gap:6, maxHeight:200, overflowY:'auto' }}>
+            {moments.map((m, i) => (
+              <div key={m.id} style={{ display:'flex', alignItems:'center', gap:10, padding:'7px 10px', background:C.bg3, borderRadius:9, animation:i===0?'fadeUp .25s ease':undefined }}>
+                <div style={{ width:28, height:28, borderRadius:7, background:`${C.violet}22`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:13, flexShrink:0 }}>{i+1}</div>
+                <div style={{ flex:1 }}>
+                  <div style={{ fontSize:12, color:C.snow, fontWeight:600 }}>{m.label}</div>
+                  <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'" }}>{m.ts}</div>
+                </div>
+                <button onClick={() => setMoments(ms => ms.filter(x => x.id !== m.id))} style={{ background:'transparent', border:'none', color:C.dim, cursor:'pointer', fontSize:14, padding:'0 4px' }}>✕</button>
+              </div>
+            ))}
+          </div>
+        )}
+        {moments.length > 0 && (
+          <div style={{ display:'flex', gap:8, marginTop:10 }}>
+            <Btn size="sm" variant="violet" full>Export {moments.length} Moment{moments.length>1?'s':''} as Clips</Btn>
+            <Btn size="sm" variant="ghost" onClick={() => setMoments([])}>Clear All</Btn>
+          </div>
+        )}
+      </div>
+
+      {/* Stream Logline → auto-generate talking points */}
+      <div style={{ background:C.bg2, border:`1px solid ${C.violet}44`, borderRadius:14, padding:16 }}>
+        <div style={{ fontSize:11, color:C.violet, fontWeight:600, marginBottom:4, letterSpacing:1 }}>STORY BIBLE — AUTO-PROMPT GENERATOR</div>
+        <div style={{ fontSize:11, color:C.dim, marginBottom:12 }}>Paste your stream logline and AURA generates 5 talking points in {selectedMode.label} mode.</div>
+        <textarea
+          value={logline}
+          onChange={e => setLogline(e.target.value)}
+          placeholder="e.g. Tonight we're breaking down the 2026 Domino Classic, calling out controversial plays, and crowning the real MVP live…"
+          rows={3}
+          style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'9px 13px', color:C.snow, fontSize:12, width:'100%', outline:'none', resize:'vertical', fontFamily:"'DM Sans',sans-serif", marginBottom:10 }}
+        />
+        <Btn variant={generatingPrompts?'ghost':'violet'} disabled={!logline.trim()||generatingPrompts} onClick={generateFromLogline} full>
+          {generatingPrompts ? '✦ GENERATING…' : `✦ GENERATE ${selectedMode.label} TALKING POINTS`}
+        </Btn>
+        {generatedTalkingPoints.length > 0 && (
+          <div style={{ marginTop:12, display:'flex', flexDirection:'column', gap:8 }}>
+            {generatedTalkingPoints.map((pt, i) => (
+              <div key={i} style={{ display:'flex', gap:10, background:C.bg3, borderRadius:10, padding:'10px 12px' }}>
+                <div style={{ width:22, height:22, borderRadius:7, background:`${selectedMode.color}22`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:11, fontWeight:800, color:selectedMode.color, flexShrink:0 }}>{i+1}</div>
+                <div style={{ fontSize:12, color:C.snow, lineHeight:1.5 }}>{pt}</div>
+              </div>
+            ))}
+            <Btn size="sm" variant="ghost" onClick={() => setGeneratedTalkingPoints([])}>Clear</Btn>
+          </div>
+        )}
+
+        {/* Multi-track voiceover tone selector */}
+        <div style={{ marginTop:16, borderTop:`1px solid ${C.border}`, paddingTop:14 }}>
+          <div style={{ fontSize:11, color:C.ghost, fontWeight:600, marginBottom:8, letterSpacing:1 }}>VOICEOVER TONE — talking points will read in this style</div>
+          <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:7 }}>
+            {VOICEOVER_TONES.map(t => (
+              <button key={t.key} onClick={() => setVoiceTone(t.key)} style={{
+                background: voiceTone===t.key ? `${t.color}22` : C.bg3,
+                border: `1px solid ${voiceTone===t.key ? t.color : C.border}`,
+                borderRadius:9, padding:'8px 10px', cursor:'pointer', textAlign:'left', outline:'none',
+              }}>
+                <div style={{ display:'flex', alignItems:'center', gap:6, marginBottom:2 }}>
+                  <span style={{ fontSize:14 }}>{t.icon}</span>
+                  <span style={{ fontSize:11, fontWeight:700, color: voiceTone===t.key ? t.color : C.snow }}>{t.label}</span>
+                  {voiceTone===t.key && <span style={{ fontSize:9, color:t.color, marginLeft:'auto' }}>✓</span>}
+                </div>
+                <div style={{ fontSize:9, color:C.dim, lineHeight:1.3 }}>{t.desc}</div>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div style={{ background:C.bg2, border:`1px solid ${C.border}`, borderRadius:14, padding:16 }}>
+        <div style={{ fontSize:11, color:C.ghost, fontWeight:600, marginBottom:12, letterSpacing:1 }}>RECENT ACTIVITY</div>
+        <div style={{ display:'flex', flexDirection:'column', gap:10 }}>
+          {log.map(entry => {
+            const modeInfo = AURA_MODES.find(m=>m.key===entry.mode)!;
+            return (
+              <div key={entry.id} style={{ display:'flex', gap:10, animation:'fadeUp .3s ease' }}>
+                <div style={{ width:32, height:32, borderRadius:10, background:`${modeInfo.color}22`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:14, flexShrink:0 }}>{modeInfo.icon}</div>
+                <div style={{ flex:1 }}>
+                  <div style={{ fontSize:13, color:C.snow, lineHeight:1.4 }}>"{entry.text}"</div>
+                  <div style={{ display:'flex', gap:8, marginTop:4 }}>
+                    <span style={{ fontSize:9, color:modeInfo.color, fontWeight:600 }}>{entry.mode}</span>
+                    <span style={{ fontSize:9, color:C.dim }}>·</span>
+                    <span style={{ fontSize:9, color:C.dim }}>{entry.trigger.replace('_',' ')}</span>
+                    <span style={{ fontSize:9, color:C.dim }}>·</span>
+                    <span style={{ fontSize:9, color:C.dim }}>{entry.ts}</span>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// VIDEO POSTS PAGE  (Creator/Pro/Studio tier — 10-min uploads)
+// ═══════════════════════════════════════════════════════════════════════════════
+
+interface VideoPost {
+  id: string;
+  title: string;
+  description: string | null;
+  duration_secs: number | null;
+  size_bytes: number | null;
+  status: 'uploading' | 'processing' | 'ready' | 'error';
+  paywall: boolean;
+  view_count: number;
+  created_at: string;
+}
+
+function fmtBytes(b: number) {
+  if (b > 1_000_000_000) return `${(b / 1_000_000_000).toFixed(1)} GB`;
+  if (b > 1_000_000) return `${(b / 1_000_000).toFixed(1)} MB`;
+  return `${Math.round(b / 1000)} KB`;
+}
+
+function fmtDur(s: number) {
+  const m = Math.floor(s / 60);
+  const sec = Math.floor(s % 60);
+  return `${m}:${String(sec).padStart(2, '0')}`;
+}
+
+function StatusBadge({ status }: { status: VideoPost['status'] }) {
+  const map: Record<VideoPost['status'], [string, string]> = {
+    uploading:  ['↑ UPLOADING',  C.amber],
+    processing: ['⚙ PROCESSING', C.sky],
+    ready:      ['✓ READY',      C.emerald],
+    error:      ['✗ ERROR',      C.crimson],
+  };
+  const [label, color] = map[status];
+  return <Badge color={color} style={{ fontSize: 9 }}>{label}</Badge>;
+}
+
+export function VideoPostsPage() {
+  const [posts, setPosts] = useState<VideoPost[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [uploading, setUploading] = useState(false);
+  const [uploadPct, setUploadPct] = useState(0);
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [paywall, setPaywall] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [editId, setEditId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    return () => { if (previewUrl) URL.revokeObjectURL(previewUrl); };
+  }, [previewUrl]);
+
+  const streamKey = (() => { try { return localStorage.getItem('sw-stream-key') || ''; } catch { return ''; } })();
+
+  const load = useCallback(async () => {
+    const token = localStorage.getItem('token');
+    if (!token || !streamKey) { setLoading(false); return; }
+    try {
+      const res = await fetch(`/api/video-posts?streamKey=${encodeURIComponent(streamKey)}`, { headers: { Authorization: `Bearer ${token}` } });
+      if (res.ok) { const { data } = await res.json(); setPosts(data as VideoPost[]); }
+    } catch { /* silent */ } finally { setLoading(false); }
+  }, [streamKey]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const handleUpload = async (file: File) => {
+    if (!title.trim()) { setError('Enter a title first'); return; }
+    if (file.size > 2_000_000_000) { setError('File must be under 2 GB'); return; }
+    const token = localStorage.getItem('token');
+    if (!token || !streamKey) { setError('Not logged in'); return; }
+    setError(null);
+    setUploading(true);
+    setUploadPct(0);
+    try {
+      const createRes = await fetch('/api/video-posts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ streamKey, title: title.trim(), description: description.trim() || undefined, contentType: file.type || 'video/mp4', paywall }),
+      });
+      if (!createRes.ok) throw new Error((await createRes.json().catch(() => ({}))).error || 'Create failed');
+      const { data: { id, uploadUrl } } = await createRes.json();
+
+      // XHR for upload progress
+      await new Promise<void>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.upload.onprogress = (e) => { if (e.lengthComputable) setUploadPct(Math.floor(e.loaded / e.total * 100)); };
+        xhr.onload = () => xhr.status < 300 ? resolve() : reject(new Error(`S3 upload failed: ${xhr.status}`));
+        xhr.onerror = () => reject(new Error('Upload failed'));
+        xhr.open('PUT', uploadUrl);
+        xhr.setRequestHeader('Content-Type', file.type || 'video/mp4');
+        xhr.send(file);
+      });
+
+      await fetch(`/api/video-posts/${id}/ready`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ sizeBytes: file.size }),
+      });
+
+      setTitle(''); setDescription(''); setPaywall(false);
+      setPreviewUrl(null);
+      await load();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Upload failed');
+    } finally {
+      setUploading(false);
+      setUploadPct(0);
+    }
+  };
+
+  const saveEdit = async () => {
+    if (!editId || !editTitle.trim()) return;
+    const token = localStorage.getItem('token');
+    if (!token) return;
+    await fetch(`/api/video-posts/${editId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ title: editTitle.trim() }),
+    });
+    setEditId(null);
+    await load();
+  };
+
+  const deletePost = async (id: string) => {
+    const token = localStorage.getItem('token');
+    if (!token) return;
+    await fetch(`/api/video-posts/${id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
+    setPosts(p => p.filter(x => x.id !== id));
+  };
+
+  return (
+    <div style={{ padding: 20, maxWidth: 700, margin: '0 auto' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 20 }}>
+        <div style={{ fontSize: 18, fontWeight: 800, color: C.snow, fontFamily: "'DM Sans'" }}>VIDEO POSTS</div>
+        <Badge color={C.sky}>Creator+</Badge>
+        <span style={{ fontSize: 11, color: C.dim }}>Up to 10 min · stored 30 days</span>
+      </div>
+
+      {/* Upload form */}
+      <Card style={{ marginBottom: 20 }}>
+        <Lbl>Upload a Video</Lbl>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <Inp
+            value={title}
+            onChange={e => setTitle(e.target.value)}
+            placeholder="Video title…"
+            disabled={uploading}
+          />
+          <Inp
+            value={description}
+            onChange={e => setDescription(e.target.value)}
+            placeholder="Description (optional)"
+            disabled={uploading}
+          />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <button
+              onClick={() => setPaywall(p => !p)}
+              aria-pressed={paywall}
+              style={{ background: paywall ? `${C.gold}22` : C.bg3, border: `1px solid ${paywall ? C.gold : C.border}`, borderRadius: 7, padding: '5px 12px', fontSize: 11, color: paywall ? C.gold : C.ghost, cursor: 'pointer' }}
+            >
+              {paywall ? '🔒 Paywall ON' : '🔓 Paywall OFF'}
+            </button>
+            <span style={{ fontSize: 10, color: C.dim }}>Paywall requires viewer subscription to watch</span>
+          </div>
+
+          {error && <div style={{ background: `${C.crimson}18`, border: `1px solid ${C.crimson}44`, borderRadius: 7, padding: '7px 12px', fontSize: 11, color: '#fca5a5' }}>{error}</div>}
+
+          {/* 9:16 phone frame preview */}
+          {previewUrl && (
+            <div style={{ display: 'flex', justifyContent: 'center', margin: '8px 0' }}>
+              <div style={{ position: 'relative', width: 220, height: 390, borderRadius: 32, border: `2px solid ${C.border}`, background: '#000', overflow: 'hidden', boxShadow: `0 0 0 6px ${C.bg3}` }}>
+                {/* speaker notch */}
+                <div style={{ position: 'absolute', top: 10, left: '50%', transform: 'translateX(-50%)', width: 48, height: 6, borderRadius: 3, background: C.border, zIndex: 2 }} />
+                <video
+                  src={previewUrl}
+                  controls
+                  style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                />
+                {uploading && (
+                  <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,.65)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
+                    <div style={{ fontSize: 12, color: C.snow, fontWeight: 700 }}>Uploading…</div>
+                    <div style={{ width: 140, height: 6, background: C.bg3, borderRadius: 3, overflow: 'hidden' }}>
+                      <div style={{ width: `${uploadPct}%`, height: '100%', background: C.emerald, transition: 'width .3s', borderRadius: 3 }} />
+                    </div>
+                    <div style={{ fontSize: 11, color: C.ghost }}>{uploadPct}%</div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {!uploading && (
+            <div>
+              <input
+                ref={fileRef}
+                type="file"
+                accept="video/*"
+                style={{ display: 'none' }}
+                onChange={e => {
+                  const f = e.target.files?.[0];
+                  if (f) {
+                    if (previewUrl) URL.revokeObjectURL(previewUrl);
+                    setPreviewUrl(URL.createObjectURL(f));
+                    handleUpload(f);
+                  }
+                  e.target.value = '';
+                }}
+              />
+              <Btn
+                variant="emerald"
+                disabled={!title.trim() || !streamKey}
+                onClick={() => fileRef.current?.click()}
+              >
+                Choose Video File
+              </Btn>
+              {!streamKey && <span style={{ fontSize: 11, color: C.amber, marginLeft: 10 }}>Open Studio first to set stream key</span>}
+            </div>
+          )}
+        </div>
+      </Card>
+
+      {/* Post list */}
+      {loading ? (
+        <div style={{ fontSize: 11, color: C.dim, padding: 8 }}>Loading…</div>
+      ) : posts.length === 0 ? (
+        <div style={{ fontSize: 11, color: C.dim, padding: 8 }}>No video posts yet — upload your first clip above.</div>
+      ) : (
+        posts.map(p => (
+          <Card key={p.id} style={{ marginBottom: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+              <div style={{ width: 80, height: 48, background: C.bg3, borderRadius: 6, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22, flexShrink: 0 }}>🎬</div>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                {editId === p.id ? (
+                  <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
+                    <Inp value={editTitle} onChange={e => setEditTitle(e.target.value)} style={{ flex: 1 }} />
+                    <Btn size="sm" variant="emerald" onClick={saveEdit}>Save</Btn>
+                    <Btn size="sm" variant="ghost" onClick={() => setEditId(null)}>Cancel</Btn>
+                  </div>
+                ) : (
+                  <div style={{ fontSize: 13, fontWeight: 600, color: C.snow, marginBottom: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.title}</div>
+                )}
+                {p.description && <div style={{ fontSize: 11, color: C.ghost, marginBottom: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.description}</div>}
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <StatusBadge status={p.status} />
+                  {p.paywall && <Badge color={C.gold} style={{ fontSize: 9 }}>🔒 PAYWALL</Badge>}
+                  {p.duration_secs != null && <span style={{ fontSize: 10, color: C.dim }}>{fmtDur(p.duration_secs)}</span>}
+                  {p.size_bytes != null && <span style={{ fontSize: 10, color: C.dim }}>{fmtBytes(p.size_bytes)}</span>}
+                  <span style={{ fontSize: 10, color: C.dim }}>👁 {p.view_count}</span>
+                  <span style={{ fontSize: 10, color: C.dim }}>{new Date(p.created_at).toLocaleDateString()}</span>
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                <Btn size="sm" variant="ghost" onClick={() => { setEditId(p.id); setEditTitle(p.title); }}>✏</Btn>
+                <Btn size="sm" variant="ghost" style={{ color: C.crimson }} onClick={() => deletePost(p.id)}>✕</Btn>
+              </div>
+            </div>
+          </Card>
+        ))
+      )}
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// CHARACTER BIBLE
+// ═══════════════════════════════════════════════════════════════════════════════
+type Character = {
+  id: string;
+  name: string;
+  archetype: string;
+  description: string;
+  s3_key: string | null;
+  photo_url: string | null;
+  created_at: string;
+};
+
+const ARCHETYPES = ['Host/Creator','Villain','Hero','Comic Relief','Sidekick','Mentor','Wild Card','Mystery','Rival'];
+const ARCHETYPE_COLORS: Record<string,string> = {
+  'Host/Creator':C.gold, 'Villain':C.crimson, 'Hero':C.emerald, 'Comic Relief':C.amber,
+  'Sidekick':C.sky, 'Mentor':C.violet, 'Wild Card':C.rose, 'Mystery':C.ghost, 'Rival':C.burgundy,
+};
+const DEMO_CHARS: Character[] = [
+  { id:'c1', name:'SwanyThree', archetype:'Host/Creator', description:'Founder & CEO of DOMINO Entertainment — charismatic, competitive, always has a plan.', s3_key:null, photo_url:null, created_at:'' },
+  { id:'c2', name:'CaliBones_23', archetype:'Rival', description:'West Coast challenger. Bone roller extraordinaire. Never backs down from a PK battle.', s3_key:null, photo_url:null, created_at:'' },
+  { id:'c3', name:'DominoKing', archetype:'Mentor', description:'Elder statesman of the dice game. Quiet, calculated, always three moves ahead.', s3_key:null, photo_url:null, created_at:'' },
+];
+
+export function CharacterBiblePage() {
+  const [characters, setCharacters] = useState<Character[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [showAdd, setShowAdd] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [newArchetype, setNewArchetype] = useState('Host/Creator');
+  const [newDesc, setNewDesc] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [uploadingId, setUploadingId] = useState<string | null>(null);
+  const [uploadPct, setUploadPct] = useState(0);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const uploadTargetRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    if (!token) { setCharacters(DEMO_CHARS); setLoading(false); return; }
+    fetch('/api/character-bible', { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.json())
+      .then(d => { if (d.success) setCharacters(d.data as Character[]); else setCharacters(DEMO_CHARS); })
+      .catch(() => setCharacters(DEMO_CHARS))
+      .finally(() => setLoading(false));
+  }, []);
+
+  const createCharacter = async () => {
+    if (!newName.trim() || creating) return;
+    const token = localStorage.getItem('token');
+    if (!token) {
+      setCharacters(cs => [...cs, { id:String(Date.now()), name:newName.trim(), archetype:newArchetype, description:newDesc.trim(), s3_key:null, photo_url:null, created_at:new Date().toISOString() }]);
+      setNewName(''); setNewDesc(''); setShowAdd(false);
+      return;
+    }
+    setCreating(true);
+    try {
+      const r = await fetch('/api/character-bible', {
+        method:'POST',
+        headers:{ 'Content-Type':'application/json', Authorization:`Bearer ${token}` },
+        body: JSON.stringify({ name:newName.trim(), archetype:newArchetype, description:newDesc.trim() }),
+      });
+      const d = await r.json();
+      if (d.success) { setCharacters(cs => [...cs, d.data as Character]); setNewName(''); setNewDesc(''); setShowAdd(false); }
+    } catch {}
+    setCreating(false);
+  };
+
+  const deleteCharacter = async (id: string) => {
+    setCharacters(cs => cs.filter(c => c.id !== id));
+    const token = localStorage.getItem('token');
+    if (!token) return;
+    fetch(`/api/character-bible/${id}`, { method:'DELETE', headers:{ Authorization:`Bearer ${token}` } }).catch(() => {});
+  };
+
+  const triggerPhotoUpload = (id: string) => {
+    uploadTargetRef.current = id;
+    fileInputRef.current?.click();
+  };
+
+  const onFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    const id = uploadTargetRef.current;
+    if (!file || !id) return;
+    e.target.value = '';
+    const token = localStorage.getItem('token');
+    if (!token) return;
+    setUploadingId(id);
+    setUploadPct(0);
+    try {
+      const r = await fetch(`/api/character-bible/${id}/photo-url`, {
+        method:'POST',
+        headers:{ 'Content-Type':'application/json', Authorization:`Bearer ${token}` },
+        body: JSON.stringify({ contentType: file.type }),
+      });
+      const d = await r.json() as { success: boolean; data: { uploadUrl: string; s3Key: string; photoUrl: string } };
+      if (!d.success) return;
+      await new Promise<void>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.upload.onprogress = ev => { if (ev.lengthComputable) setUploadPct(Math.round(ev.loaded/ev.total*100)); };
+        xhr.onload = () => xhr.status < 300 ? resolve() : reject(new Error('upload failed'));
+        xhr.onerror = () => reject(new Error('network'));
+        xhr.open('PUT', d.data.uploadUrl);
+        xhr.setRequestHeader('Content-Type', file.type);
+        xhr.send(file);
+      });
+      const pr = await fetch(`/api/character-bible/${id}`, {
+        method:'PATCH',
+        headers:{ 'Content-Type':'application/json', Authorization:`Bearer ${token}` },
+        body: JSON.stringify({ photoReady: true, s3Key: d.data.s3Key }),
+      });
+      const pd = await pr.json() as { success: boolean; data: Character };
+      if (pd.success) setCharacters(cs => cs.map(c => c.id === id ? { ...c, s3_key: d.data.s3Key, photo_url: d.data.photoUrl } : c));
+    } catch {}
+    setUploadingId(null);
+  };
+
+  const archetypeColor = (a: string) => ARCHETYPE_COLORS[a] || C.ghost;
+
+  if (loading) return <div style={{ color:C.ghost, textAlign:'center', marginTop:60 }}>Loading character bible…</div>;
+
+  return (
+    <div style={{ animation:'fadeUp .35s ease', maxWidth:900, margin:'0 auto' }}>
+      <input ref={fileInputRef} type="file" accept="image/*" style={{ display:'none' }} onChange={onFileSelected} />
+      <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:20 }}>
+        <div>
+          <div style={{ fontSize:22, fontFamily:"'Bebas Neue'", letterSpacing:'.1em', color:C.gold }}>CHARACTER BIBLE</div>
+          <div style={{ fontSize:12, color:C.ghost, marginTop:2 }}>Define your recurring cast — AURA references these in real-time commentary</div>
+        </div>
+        <Btn variant="gold" onClick={() => setShowAdd(s => !s)}>{showAdd ? '✕ Cancel' : '+ New Character'}</Btn>
+      </div>
+
+      {showAdd && (
+        <Card style={{ padding:16, marginBottom:20, border:`1px solid ${C.gold}44` }}>
+          <div style={{ fontSize:11, fontWeight:700, color:C.dim, letterSpacing:'.1em', textTransform:'uppercase', fontFamily:"'IBM Plex Mono'", marginBottom:10 }}>NEW CHARACTER</div>
+          <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:10, marginBottom:10 }}>
+            <Inp value={newName} onChange={e => setNewName(e.target.value)} placeholder="Character name" />
+            <select value={newArchetype} onChange={e => setNewArchetype(e.target.value)}
+              style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:7, padding:'8px 12px', color:C.snow, fontSize:12, outline:'none', cursor:'pointer' }}>
+              {ARCHETYPES.map(a => <option key={a} value={a}>{a}</option>)}
+            </select>
+          </div>
+          <Inp value={newDesc} onChange={e => setNewDesc(e.target.value)} rows={3} placeholder="Character description — personality, backstory, recurring role…" style={{ marginBottom:10 }} />
+          <Btn variant="gold" disabled={!newName.trim() || creating} onClick={createCharacter}>{creating ? 'Creating…' : '+ Add to Bible'}</Btn>
+        </Card>
+      )}
+
+      {characters.length === 0 ? (
+        <div style={{ color:C.dim, textAlign:'center', padding:48, border:`1px dashed ${C.border}`, borderRadius:12 }}>
+          No characters yet — add your first cast member above.
+        </div>
+      ) : (
+        <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fill, minmax(260px, 1fr))', gap:14 }}>
+          {characters.map(c => (
+            <Card key={c.id} style={{ padding:0, overflow:'hidden' }}>
+              <div style={{ position:'relative', height:140, background:C.bg3, display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer' }}
+                onClick={() => triggerPhotoUpload(c.id)}>
+                {c.photo_url ? (
+                  <img src={c.photo_url} alt={c.name} style={{ width:'100%', height:'100%', objectFit:'cover' }} />
+                ) : (
+                  <div style={{ textAlign:'center' }}>
+                    <div style={{ fontSize:40, marginBottom:4 }}>🎭</div>
+                    <div style={{ fontSize:10, color:C.dim }}>Tap to add reference photo</div>
+                  </div>
+                )}
+                {uploadingId === c.id && (
+                  <div style={{ position:'absolute', inset:0, background:'rgba(0,0,0,.7)', display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', gap:8 }}>
+                    <div style={{ fontSize:12, color:C.snow }}>{uploadPct}%</div>
+                    <div style={{ width:'70%', height:4, background:C.bg2, borderRadius:2 }}>
+                      <div style={{ width:`${uploadPct}%`, height:'100%', background:C.gold, borderRadius:2, transition:'width .2s' }}/>
+                    </div>
+                  </div>
+                )}
+                <div style={{ position:'absolute', top:8, right:8 }}>
+                  <span style={{ background:archetypeColor(c.archetype)+'33', border:`1px solid ${archetypeColor(c.archetype)}66`, color:archetypeColor(c.archetype), borderRadius:6, padding:'2px 8px', fontSize:10, fontWeight:700, fontFamily:"'IBM Plex Mono'" }}>{c.archetype.toUpperCase()}</span>
+                </div>
+              </div>
+              <div style={{ padding:'12px 14px' }}>
+                <div style={{ fontSize:15, fontWeight:700, color:C.snow, marginBottom:4 }}>{c.name}</div>
+                {c.description && <div style={{ fontSize:11, color:C.ghost, lineHeight:1.5, marginBottom:10 }}>{c.description}</div>}
+                <div style={{ display:'flex', gap:6 }}>
+                  <Btn size="sm" variant="ghost" style={{ flex:1, fontSize:10 }} onClick={() => triggerPhotoUpload(c.id)}>📷 Photo</Btn>
+                  <Btn size="sm" variant="ghost" style={{ color:C.crimson }} onClick={() => deleteCharacter(c.id)}>✕</Btn>
+                </div>
+              </div>
+            </Card>
+          ))}
+        </div>
+      )}
+      <div style={{ marginTop:16, padding:'10px 14px', background:C.goldSoft, border:`1px solid ${C.goldDim}`, borderRadius:9 }}>
+        <div style={{ fontSize:11, color:C.gold, fontWeight:700, marginBottom:3 }}>💡 AURA INTEGRATION</div>
+        <div style={{ fontSize:11, color:C.ghost }}>AURA AI references your character bible during streams. Add photos to help anchor cast recognition across episodes.</div>
+      </div>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// SCHEDULE PAGE
+// ═══════════════════════════════════════════════════════════════════════════════
+interface ScheduledStream {
+  id: string;
+  title: string;
+  description: string;
+  start: Date;
+  durationMins: number;
+  platforms: string[];
+  tier: 'public' | 'members' | 'private';
+  registered: number;
+}
+
+const STREAM_PLATFORMS = [
+  { key:'seewhy',    label:'SeeWhy Live',   icon:'🟡', color:C.gold,     locked:true },
+  { key:'twitch',    label:'Twitch',         icon:'💜', color:'#9146FF',  locked:false },
+  { key:'youtube',   label:'YouTube Live',   icon:'▶',  color:'#FF0000',  locked:false },
+  { key:'tiktok',    label:'TikTok Live',    icon:'🎵', color:'#69C9D0',  locked:false },
+  { key:'facebook',  label:'Facebook Live',  icon:'👥', color:'#1877F2',  locked:false },
+  { key:'twitter',   label:'X Live',         icon:'✖',  color:'#1DA1F2',  locked:false },
+  { key:'instagram', label:'Instagram Live', icon:'📸', color:'#E1306C',  locked:false },
+] as const;
+
+const DEMO_SCHEDULED: ScheduledStream[] = [
+  {
+    id:'sch1', title:'Washington Classic 2026 — Live Domino Championship',
+    description:'Full championship broadcast with AURA commentary, Golden Wall tips, and live predictions.',
+    start:new Date(Date.now() + 3*24*3600*1000 + 2*3600*1000),
+    durationMins:180, platforms:['seewhy','twitch','youtube','tiktok'], tier:'public', registered:234,
+  },
+  {
+    id:'sch2', title:'Members-Only Q&A — Game Strategy Deep Dive',
+    description:'Fan/Supporter/Ride or Die tier exclusive session. Advanced tactics and viewer challenges.',
+    start:new Date(Date.now() + 7*24*3600*1000),
+    durationMins:90, platforms:['seewhy','twitch'], tier:'members', registered:47,
+  },
+  {
+    id:'sch3', title:'Behind The Scenes — Crew Practice Session',
+    description:'Private stream for the inner circle.',
+    start:new Date(Date.now() + 14*24*3600*1000),
+    durationMins:60, platforms:['seewhy'], tier:'private', registered:12,
+  },
+];
+
+function Countdown({ target }: { target: Date }) {
+  const [diff, setDiff] = useState(() => target.getTime() - Date.now());
+  useEffect(() => {
+    const iv = setInterval(() => setDiff(target.getTime() - Date.now()), 1000);
+    return () => clearInterval(iv);
+  }, [target]);
+  if (diff <= 0) return <span style={{ color:C.crimson, fontWeight:700 }}>STARTING NOW</span>;
+  const d = Math.floor(diff / 86400000);
+  const h = Math.floor((diff % 86400000) / 3600000);
+  const m = Math.floor((diff % 3600000) / 60000);
+  const s = Math.floor((diff % 60000) / 1000);
+  if (d > 0) return <span>{d}d {h}h {m}m</span>;
+  return <span style={{ color:C.amber }}>{String(h).padStart(2,'0')}:{String(m).padStart(2,'0')}:{String(s).padStart(2,'0')}</span>;
+}
+
+const TIER_BADGES: Record<string,[string,string]> = {
+  public:  ['🌐 PUBLIC',  C.emerald],
+  members: ['👥 MEMBERS', C.violet],
+  private: ['🔒 PRIVATE', C.amber],
+};
+
+export function SchedulePage() {
+  const token = localStorage.getItem('token');
+  const [streams, setStreams] = useState<ScheduledStream[]>(DEMO_SCHEDULED);
+  const [creating, setCreating] = useState(false);
+  const [shareStreamId, setShareStreamId] = useState<string|null>(null);
+  const [shareCopied2, setShareCopied2] = useState(false);
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [dateTime, setDateTime] = useState('');
+  const [durationMins, setDurationMins] = useState(60);
+  const [selPlatforms, setSelPlatforms] = useState<string[]>(['seewhy']);
+  const [tier, setTier] = useState<'public'|'members'|'private'>('public');
+
+  useEffect(() => {
+    if (!token) return;
+    fetch('/api/schedule', { headers: { Authorization:`Bearer ${token}` } })
+      .then(r => r.json())
+      .then(d => { if (d.success && d.data.length > 0) setStreams(d.data.map((s: { id:string; title:string; description:string; start_time:string; duration_mins:number; platforms:string[]; tier:string; registered_count:number }) => ({ id:s.id, title:s.title, description:s.description, start:new Date(s.start_time), durationMins:s.duration_mins, platforms:s.platforms, tier:s.tier as 'public'|'members'|'private', registered:s.registered_count }))); })
+      .catch(() => {});
+  }, [token]);
+
+  const togglePlatform = (key: string) => {
+    if (key === 'seewhy') return;
+    setSelPlatforms(ps => ps.includes(key) ? ps.filter(p=>p!==key) : [...ps,key]);
+  };
+
+  const submit = () => {
+    if (!title.trim() || !dateTime) return;
+    const s: ScheduledStream = {
+      id: 'sch' + Date.now(), title: title.trim(), description: description.trim(),
+      start: new Date(dateTime), durationMins, platforms: selPlatforms, tier, registered: 0,
+    };
+    setStreams(prev => [...prev, s].sort((a,b) => a.start.getTime() - b.start.getTime()));
+    if (token) {
+      fetch('/api/schedule', {
+        method:'POST',
+        headers:{ 'Content-Type':'application/json', Authorization:`Bearer ${token}` },
+        body: JSON.stringify({ title:s.title, description:s.description, startTime:s.start.toISOString(), durationMins:s.durationMins, platforms:s.platforms, tier:s.tier }),
+      }).catch(() => {});
+    }
+    setTitle(''); setDescription(''); setDateTime(''); setDurationMins(60); setSelPlatforms(['seewhy']); setTier('public');
+    setCreating(false);
+  };
+
+  const upcoming = streams.filter(s => s.start.getTime() > Date.now());
+  const past = streams.filter(s => s.start.getTime() <= Date.now());
+  const shareUrl = (id: string) => `https://seewhylive.online/watch/${id}`;
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:20, animation:'fadeUp .35s ease' }}>
+      <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between' }}>
+        <div>
+          <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:'.08em', color:C.gold }}>📅 SCHEDULE</div>
+          <div style={{ fontSize:12, color:C.dim }}>Plan your streams · Distribute across platforms · Build your audience</div>
+        </div>
+        <Btn variant="gold" onClick={() => setCreating(c => !c)}>{creating ? '✕ Cancel' : '+ NEW STREAM'}</Btn>
+      </div>
+
+      {/* Stats strip */}
+      <div style={{ display:'flex', gap:10 }}>
+        {[['UPCOMING', String(upcoming.length), C.gold],['REGISTERED', String(streams.reduce((a,s)=>a+s.registered,0)), C.emerald],['PLATFORMS', String(new Set(streams.flatMap(s=>s.platforms)).size), C.violet]].map(([l,v,c]) => (
+          <div key={l} style={{ flex:1, background:C.bg2, border:`1px solid ${C.border}`, borderRadius:10, padding:'12px 14px' }}>
+            <div style={{ fontFamily:"'Orbitron'", fontSize:20, fontWeight:700, color:c as string }}>{v}</div>
+            <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'", letterSpacing:'.1em', marginTop:2 }}>{l}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* Create form */}
+      {creating && (
+        <div style={{ background:C.bg2, border:`1px solid ${C.gold}44`, borderRadius:14, padding:20, animation:'fadeUp .2s ease' }}>
+          <div style={{ fontFamily:"'Bebas Neue'", fontSize:16, fontWeight:700, color:C.gold, letterSpacing:1, marginBottom:16 }}>SCHEDULE NEW STREAM</div>
+          <input value={title} onChange={e=>setTitle(e.target.value)} placeholder="Stream title…" style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'9px 13px', color:C.snow, fontSize:13, width:'100%', outline:'none', marginBottom:10 }} />
+          <textarea value={description} onChange={e=>setDescription(e.target.value)} placeholder="Description (optional)…" rows={2} style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'9px 13px', color:C.snow, fontSize:12, width:'100%', outline:'none', resize:'none', marginBottom:10, fontFamily:"'DM Sans',sans-serif" }} />
+          <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:10, marginBottom:14 }}>
+            <div>
+              <div style={{ fontSize:10, color:C.dim, marginBottom:5, fontFamily:"'IBM Plex Mono'" }}>DATE &amp; TIME</div>
+              <input type="datetime-local" value={dateTime} onChange={e=>setDateTime(e.target.value)} style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'8px 12px', color:C.snow, fontSize:12, width:'100%', outline:'none', colorScheme:'dark' }} />
+            </div>
+            <div>
+              <div style={{ fontSize:10, color:C.dim, marginBottom:5, fontFamily:"'IBM Plex Mono'" }}>DURATION</div>
+              <div style={{ display:'flex', gap:5 }}>
+                {[30,60,90,120,180].map(d => (
+                  <button key={d} onClick={()=>setDurationMins(d)} style={{ flex:1, background:durationMins===d?`${C.violet}22`:C.bg3, border:`1px solid ${durationMins===d?C.violet:C.border}`, borderRadius:6, padding:'8px 2px', fontSize:11, color:durationMins===d?C.violet:C.ghost, cursor:'pointer' }}>{d < 60?`${d}m`:d===60?'1h':d===90?'1.5h':d===120?'2h':'3h'}</button>
+                ))}
+              </div>
+            </div>
+          </div>
+          <div style={{ marginBottom:14 }}>
+            <div style={{ fontSize:10, color:C.dim, marginBottom:8, fontFamily:"'IBM Plex Mono'" }}>DISTRIBUTION PLATFORMS</div>
+            <div style={{ display:'flex', gap:7, flexWrap:'wrap' }}>
+              {STREAM_PLATFORMS.map(p => {
+                const on = selPlatforms.includes(p.key);
+                return (
+                  <button key={p.key} onClick={()=>togglePlatform(p.key)} disabled={p.locked} style={{ background:on?`${p.color}22`:C.bg3, border:`1px solid ${on?p.color:C.border}`, borderRadius:8, padding:'6px 11px', fontSize:11, color:on?p.color:C.ghost, cursor:p.locked?'default':'pointer', display:'flex', alignItems:'center', gap:5, opacity:p.locked?1:1, transition:'all .15s' }}>
+                    <span>{p.icon}</span><span>{p.label}</span>{p.locked && <span style={{ fontSize:9, color:C.goldDim }}>✓</span>}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <div style={{ marginBottom:16 }}>
+            <div style={{ fontSize:10, color:C.dim, marginBottom:8, fontFamily:"'IBM Plex Mono'" }}>ACCESS</div>
+            <div style={{ display:'flex', gap:7 }}>
+              {(['public','members','private'] as const).map(t => {
+                const [lbl, col] = TIER_BADGES[t];
+                return <button key={t} onClick={()=>setTier(t)} style={{ background:tier===t?`${col}22`:C.bg3, border:`1px solid ${tier===t?col:C.border}`, borderRadius:8, padding:'7px 14px', fontSize:11, color:tier===t?col:C.ghost, cursor:'pointer', fontWeight:tier===t?700:400 }}>{lbl}</button>;
+              })}
+            </div>
+          </div>
+          <Btn variant="gold" full disabled={!title.trim()||!dateTime} onClick={submit}>📅 SCHEDULE STREAM</Btn>
+        </div>
+      )}
+
+      {/* Upcoming streams */}
+      {upcoming.length > 0 && (
+        <div>
+          <div style={{ fontSize:11, color:C.dim, fontFamily:"'IBM Plex Mono'", letterSpacing:'.1em', marginBottom:12 }}>UPCOMING — {upcoming.length}</div>
+          <div style={{ display:'flex', flexDirection:'column', gap:12 }}>
+            {upcoming.map(s => {
+              const [tierLabel, tierColor] = TIER_BADGES[s.tier];
+              return (
+                <div key={s.id} style={{ background:C.bg2, border:`1px solid ${C.border}`, borderRadius:14, padding:16, display:'flex', gap:14, alignItems:'flex-start' }}>
+                  <div style={{ width:80, height:52, background:`linear-gradient(135deg,${C.goldSoft},${C.bg3})`, borderRadius:9, display:'flex', alignItems:'center', justifyContent:'center', fontSize:24, flexShrink:0, border:`1px solid ${C.border}` }}>📺</div>
+                  <div style={{ flex:1, minWidth:0 }}>
+                    <div style={{ display:'flex', alignItems:'center', gap:8, marginBottom:4, flexWrap:'wrap' }}>
+                      <div style={{ fontSize:14, fontWeight:700, color:C.snow, flex:1, minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{s.title}</div>
+                      <span style={{ background:`${tierColor}22`, border:`1px solid ${tierColor}44`, color:tierColor, borderRadius:5, padding:'2px 8px', fontSize:9, fontWeight:700, flexShrink:0 }}>{tierLabel}</span>
+                    </div>
+                    {s.description && <div style={{ fontSize:11, color:C.ghost, marginBottom:8, lineHeight:1.5, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{s.description}</div>}
+                    <div style={{ display:'flex', gap:6, alignItems:'center', flexWrap:'wrap', marginBottom:8 }}>
+                      <div style={{ display:'flex', gap:4 }}>
+                        {s.platforms.map(pk => { const p = STREAM_PLATFORMS.find(x=>x.key===pk); return p ? <span key={pk} title={p.label} style={{ width:22, height:22, borderRadius:5, background:`${p.color}22`, border:`1px solid ${p.color}44`, display:'inline-flex', alignItems:'center', justifyContent:'center', fontSize:11 }}>{p.icon}</span> : null; })}
+                      </div>
+                      <span style={{ fontSize:10, color:C.dim }}>·</span>
+                      <span style={{ fontSize:11, color:C.ghost }}>{s.durationMins < 60 ? `${s.durationMins}m` : `${s.durationMins/60}h`}</span>
+                      <span style={{ fontSize:10, color:C.dim }}>·</span>
+                      <span style={{ fontSize:11, color:C.ghost }}>{s.registered} interested</span>
+                    </div>
+                    <div style={{ display:'flex', alignItems:'center', gap:10 }}>
+                      <div style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:7, padding:'4px 10px', fontFamily:"'IBM Plex Mono'", fontSize:11, color:C.amber }}>⏱ <Countdown target={s.start} /></div>
+                      <div style={{ fontSize:10, color:C.dim }}>{s.start.toLocaleDateString([],{weekday:'short',month:'short',day:'numeric'})} · {s.start.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}</div>
+                    </div>
+                  </div>
+                  <div style={{ display:'flex', flexDirection:'column', gap:6, flexShrink:0 }}>
+                    <Btn size="sm" variant="ghost" onClick={() => setShareStreamId(shareStreamId===s.id?null:s.id)}>📤 Share</Btn>
+                    <Btn size="sm" variant="ghost" onClick={() => setStreams(ss => ss.filter(x=>x.id!==s.id))}>🗑</Btn>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Inline share sheet */}
+      {shareStreamId && (
+        <div style={{ background:C.bg2, border:`1px solid ${C.gold}44`, borderRadius:14, padding:16, animation:'fadeUp .2s ease' }}>
+          <div style={{ fontSize:11, color:C.gold, fontWeight:700, marginBottom:12 }}>📤 SHARE STREAM</div>
+          <div style={{ background:C.bg3, borderRadius:7, padding:'7px 12px', fontFamily:"'IBM Plex Mono'", fontSize:10, color:C.gold, marginBottom:12, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{shareUrl(shareStreamId)}</div>
+          <div style={{ display:'grid', gridTemplateColumns:'repeat(4,1fr)', gap:8, marginBottom:10 }}>
+            {SHARE_PLATFORMS.map(p => (
+              <button key={p.name} onClick={() => { const u = p.url(shareUrl(shareStreamId!)); if (u==='copy') { navigator.clipboard.writeText(shareUrl(shareStreamId!)); setShareCopied2(true); setTimeout(()=>setShareCopied2(false),2000); } else window.open(u,'_blank'); }} style={{ background:`${p.color}18`, border:`1px solid ${p.color}44`, borderRadius:9, padding:'9px 4px', cursor:'pointer', textAlign:'center' }}>
+                <div style={{ fontSize:18, marginBottom:3 }}>{p.name==='Copy Link'&&shareCopied2?'✓':p.icon}</div>
+                <div style={{ fontSize:9, color:C.ghost, fontWeight:600 }}>{p.name==='Copy Link'&&shareCopied2?'COPIED!':p.name}</div>
+              </button>
+            ))}
+          </div>
+          <Btn size="sm" variant="ghost" full onClick={()=>setShareStreamId(null)}>Close</Btn>
+        </div>
+      )}
+
+      {/* Past streams */}
+      {past.length > 0 && (
+        <div>
+          <div style={{ fontSize:11, color:C.dim, fontFamily:"'IBM Plex Mono'", letterSpacing:'.1em', marginBottom:10 }}>PAST STREAMS — {past.length}</div>
+          {past.map(s => (
+            <div key={s.id} style={{ display:'flex', alignItems:'center', gap:12, padding:'10px 14px', background:C.bg2, border:`1px solid ${C.border}`, borderRadius:10, marginBottom:8, opacity:0.6 }}>
+              <span style={{ fontSize:14 }}>📺</span>
+              <div style={{ flex:1, fontSize:12, color:C.ghost, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{s.title}</div>
+              <div style={{ fontSize:10, color:C.dim }}>{s.start.toLocaleDateString()}</div>
+              <Btn size="sm" variant="ghost">▶ Replay</Btn>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {streams.length === 0 && !creating && (
+        <div style={{ textAlign:'center', padding:'40px 0', color:C.dim }}>
+          <div style={{ fontSize:40, marginBottom:12 }}>📅</div>
+          <div style={{ fontSize:14, color:C.ghost, marginBottom:8 }}>No streams scheduled yet</div>
+          <div style={{ fontSize:11, color:C.dim, marginBottom:16 }}>Schedule your first stream to start building your audience</div>
+          <Btn variant="gold" onClick={()=>setCreating(true)}>+ SCHEDULE YOUR FIRST STREAM</Btn>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// SUBSCRIBERS PAGE
+// ═══════════════════════════════════════════════════════════════════════════════
+interface Subscriber { id:number; user:string; tier:'Fan'|'Supporter'|'Ride or Die'; since:string; monthlyCents:number; ltv:number; active:boolean; }
+
+const TIER_MONTHLY: Record<string,number> = { 'Fan':500, 'Supporter':1000, 'Ride or Die':2000 };
+const TIER_COL: Record<string,string> = { 'Fan':C.sky, 'Supporter':C.amber, 'Ride or Die':C.accent };
+
+const DEMO_SUBS: Subscriber[] = [
+  { id:1, user:'@crunchtime99',   tier:'Ride or Die', since:'Jan 2026', monthlyCents:2000, ltv:12000, active:true },
+  { id:2, user:'@jaybird_live',   tier:'Supporter',   since:'Feb 2026', monthlyCents:1000, ltv:3000,  active:true },
+  { id:3, user:'@queenb_x',      tier:'Fan',          since:'Mar 2026', monthlyCents:500,  ltv:500,   active:true },
+  { id:4, user:'@lowkey_fan',    tier:'Fan',          since:'Mar 2026', monthlyCents:500,  ltv:1000,  active:true },
+  { id:5, user:'@drip_official', tier:'Supporter',   since:'Apr 2026', monthlyCents:1000, ltv:4000,  active:true },
+  { id:6, user:'@oldschool_D',   tier:'Ride or Die', since:'Dec 2025', monthlyCents:2000, ltv:16000, active:false },
+  { id:7, user:'@west_coast_K',  tier:'Fan',          since:'Apr 2026', monthlyCents:500,  ltv:500,   active:true },
+  { id:8, user:'@vibe_check99',  tier:'Supporter',   since:'Feb 2026', monthlyCents:1000, ltv:5000,  active:true },
+];
+
+export function SubscribersPage() {
+  const token = localStorage.getItem('token');
+  const [subs, setSubs] = useState<Subscriber[]>(DEMO_SUBS);
+  const [filterTier, setFilterTier] = useState<string>('all');
+  const [filterActive, setFilterActive] = useState(true);
+  const [msgTarget, setMsgTarget] = useState<number|null>(null);
+  const [msgText, setMsgText] = useState('');
+
+  useEffect(() => {
+    if (!token) return;
+    fetch('/api/subscriptions', { headers: { Authorization:`Bearer ${token}` } })
+      .then(r => r.json())
+      .then(d => { if (d.success && d.data.length > 0) setSubs(d.data); })
+      .catch(() => {});
+  }, [token]);
+
+  const activeSubs = subs.filter(s => s.active);
+  const mrr = activeSubs.reduce((sum,s) => sum + s.monthlyCents, 0);
+  const creatorMrr = mrr - Math.floor(mrr * 0.10);
+  const ltv = subs.reduce((sum,s) => sum + s.ltv, 0);
+
+  const tierCounts = (['Fan','Supporter','Ride or Die'] as const).map(t => ({
+    tier: t,
+    count: activeSubs.filter(s => s.tier===t).length,
+    rev: activeSubs.filter(s=>s.tier===t).reduce((a,s)=>a+s.monthlyCents,0),
+  }));
+
+  const displayed = subs.filter(s =>
+    (filterTier==='all' || s.tier===filterTier) &&
+    (!filterActive || s.active)
+  );
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:20, animation:'fadeUp .35s ease' }}>
+      <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between' }}>
+        <div>
+          <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:'.08em', color:C.gold }}>👥 SUBSCRIBERS</div>
+          <div style={{ fontSize:12, color:C.dim }}>Fan · Supporter · Ride or Die — 90% creator split</div>
+        </div>
+        <div style={{ background:C.goldSoft, border:`1px solid ${C.gold}44`, borderRadius:12, padding:'10px 20px', textAlign:'center' }}>
+          <div style={{ fontFamily:"'Orbitron'", fontSize:20, color:C.gold, fontWeight:700 }}>${(creatorMrr/100).toFixed(0)}/mo</div>
+          <div style={{ fontSize:9, color:C.goldDim, marginTop:2 }}>YOUR MRR (after 10% fee)</div>
+        </div>
+      </div>
+
+      {/* KPI strip */}
+      <div style={{ display:'grid', gridTemplateColumns:'repeat(4,1fr)', gap:10 }}>
+        {[['ACTIVE SUBS',String(activeSubs.length),C.emerald],['GROSS MRR',`$${(mrr/100).toFixed(0)}`,C.gold],['LTV TOTAL',`$${(ltv/100).toFixed(0)}`,C.violet],['CHURNED',String(subs.filter(s=>!s.active).length),C.crimson]].map(([l,v,c]) => (
+          <Card key={String(l)} style={{ padding:14 }}>
+            <div style={{ fontFamily:"'Orbitron'", fontSize:20, fontWeight:700, color:c as string }}>{v}</div>
+            <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'", letterSpacing:'.08em', marginTop:3 }}>{l}</div>
+          </Card>
+        ))}
+      </div>
+
+      {/* Tier breakdown */}
+      <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:12 }}>
+        {tierCounts.map(({ tier, count, rev }) => (
+          <div key={tier} style={{ background:C.bg2, border:`1px solid ${TIER_COL[tier]}44`, borderRadius:12, padding:16, textAlign:'center' }}>
+            <div style={{ fontFamily:"'Bebas Neue'", fontSize:18, color:TIER_COL[tier], letterSpacing:.5 }}>{tier}</div>
+            <div style={{ fontFamily:"'Orbitron'", fontSize:22, color:C.snow, fontWeight:700, margin:'6px 0' }}>{count}</div>
+            <div style={{ fontSize:10, color:C.dim }}>subscribers</div>
+            <div style={{ marginTop:8, fontSize:11, color:TIER_COL[tier], fontWeight:600 }}>${(rev/100).toFixed(0)}/mo</div>
+          </div>
+        ))}
+      </div>
+
+      {/* Filters */}
+      <div style={{ display:'flex', gap:8, alignItems:'center', flexWrap:'wrap' }}>
+        <div style={{ display:'flex', gap:4 }}>
+          {(['all','Fan','Supporter','Ride or Die']).map(t => (
+            <button key={t} onClick={()=>setFilterTier(t)} style={{ background:filterTier===t?`${t==='all'?C.gold:TIER_COL[t]}22`:C.bg3, border:`1px solid ${filterTier===t?(t==='all'?C.gold:TIER_COL[t]):C.border}`, borderRadius:7, padding:'5px 11px', fontSize:11, color:filterTier===t?(t==='all'?C.gold:TIER_COL[t]):C.ghost, cursor:'pointer' }}>{t==='all'?'All':t}</button>
+          ))}
+        </div>
+        <button onClick={()=>setFilterActive(a=>!a)} style={{ background:!filterActive?`${C.crimson}22`:C.bg3, border:`1px solid ${!filterActive?C.crimson:C.border}`, borderRadius:7, padding:'5px 11px', fontSize:11, color:!filterActive?C.crimson:C.ghost, cursor:'pointer' }}>{filterActive?'Active only':'Show churned'}</button>
+      </div>
+
+      {/* Subscriber table */}
+      <div style={{ display:'flex', flexDirection:'column', gap:6 }}>
+        {displayed.map(s => (
+          <div key={s.id} style={{ background:C.bg2, border:`1px solid ${s.active?C.border:C.bg3}`, borderRadius:11, padding:'12px 16px', opacity:s.active?1:0.5 }}>
+            <div style={{ display:'flex', alignItems:'center', gap:12 }}>
+              <div style={{ width:36, height:36, borderRadius:11, background:`${TIER_COL[s.tier]}22`, border:`2px solid ${TIER_COL[s.tier]}44`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:14, fontWeight:700, color:TIER_COL[s.tier], flexShrink:0 }}>{s.user[1].toUpperCase()}</div>
+              <div style={{ flex:1, minWidth:0 }}>
+                <div style={{ display:'flex', alignItems:'center', gap:8 }}>
+                  <span style={{ fontSize:13, fontWeight:600, color:C.snow }}>{s.user}</span>
+                  <span style={{ background:`${TIER_COL[s.tier]}22`, color:TIER_COL[s.tier], borderRadius:5, padding:'1px 7px', fontSize:9, fontWeight:700 }}>{s.tier.toUpperCase()}</span>
+                  {!s.active && <span style={{ background:`${C.crimson}22`, color:C.crimson, borderRadius:5, padding:'1px 6px', fontSize:9, fontWeight:700 }}>CHURNED</span>}
+                </div>
+                <div style={{ fontSize:10, color:C.dim, marginTop:2 }}>since {s.since} · LTV ${(s.ltv/100).toFixed(0)}</div>
+              </div>
+              <div style={{ textAlign:'right', flexShrink:0 }}>
+                <div style={{ fontFamily:"'Orbitron'", fontSize:13, color:C.gold, fontWeight:700 }}>${(s.monthlyCents/100).toFixed(0)}/mo</div>
+                <div style={{ fontSize:9, color:C.dim }}>creator: ${((s.monthlyCents - Math.floor(s.monthlyCents * 0.10))/100).toFixed(0)}</div>
+              </div>
+              <div style={{ display:'flex', gap:6, flexShrink:0 }}>
+                <button onClick={()=>setMsgTarget(msgTarget===s.id?null:s.id)} style={{ background:`${C.violet}22`, border:`1px solid ${C.violet}44`, color:C.violet, borderRadius:7, padding:'0 10px', fontSize:12, cursor:'pointer', minHeight:36 }}>💬</button>
+                {s.active && <button onClick={()=>setSubs(ss=>ss.map(x=>x.id===s.id?{...x,active:false}:x))} style={{ background:`${C.crimson}11`, border:`1px solid ${C.crimson}22`, color:C.dim, borderRadius:7, padding:'0 8px', fontSize:12, cursor:'pointer', minHeight:36 }}>✕</button>}
+              </div>
+            </div>
+            {msgTarget===s.id && (
+              <div style={{ marginTop:10, display:'flex', gap:8 }}>
+                <input value={msgText} onChange={e=>setMsgText(e.target.value)} placeholder={`Message ${s.user}…`} style={{ flex:1, background:C.bg3, border:`1px solid ${C.border}`, borderRadius:7, padding:'7px 12px', color:C.snow, fontSize:12, outline:'none' }} />
+                <Btn size="sm" variant="violet" onClick={()=>{ setMsgTarget(null); setMsgText(''); }}>Send</Btn>
+              </div>
+            )}
+          </div>
+        ))}
+        {displayed.length === 0 && (
+          <div style={{ textAlign:'center', padding:'30px 0', color:C.dim, fontSize:12 }}>No subscribers match the current filter.</div>
+        )}
+      </div>
+
+      {/* Tier pricing reference */}
+      <div style={{ background:C.bg2, border:`1px solid ${C.border}`, borderRadius:12, padding:14 }}>
+        <div style={{ fontSize:10, color:C.dim, fontFamily:"'IBM Plex Mono'", letterSpacing:'.1em', marginBottom:10 }}>VIEWER SUBSCRIPTION TIERS</div>
+        <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:8 }}>
+          {(['Fan','Supporter','Ride or Die'] as const).map(t => (
+            <div key={t} style={{ background:C.bg3, border:`1px solid ${TIER_COL[t]}33`, borderRadius:9, padding:'10px 12px', textAlign:'center' }}>
+              <div style={{ fontSize:12, fontWeight:700, color:TIER_COL[t] }}>{t}</div>
+              <div style={{ fontFamily:"'Orbitron'", fontSize:16, color:C.snow, margin:'4px 0' }}>${(TIER_MONTHLY[t]/100).toFixed(0)}/mo</div>
+              <div style={{ fontSize:9, color:C.dim }}>You earn ${((TIER_MONTHLY[t] - Math.floor(TIER_MONTHLY[t]*0.10))/100).toFixed(0)}/sub</div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// AUDIO ROOM PAGE  (Clubhouse-style drop-in audio)
+// ═══════════════════════════════════════════════════════════════════════════════
+interface RoomSpeaker {
+  id: number;
+  name: string;
+  role: 'HOST' | 'CO-HOST' | 'SPEAKER';
+  muted: boolean;
+  speaking: boolean;
+  level: number;
+  color: string;
+}
+
+interface RoomListener {
+  id: number;
+  name: string;
+  raised: boolean;
+}
+
+const ROOM_COLORS = [C.gold, C.sky, C.violet, C.emerald, C.rose, C.amber, C.cyan];
+
+const INIT_SPEAKERS: RoomSpeaker[] = [
+  { id:1, name:'SwanyThree',   role:'HOST',    muted:false, speaking:true,  level:0.7, color:C.gold },
+  { id:2, name:'@jaybird_live',role:'SPEAKER', muted:false, speaking:false, level:0,   color:C.sky },
+  { id:3, name:'@queenb_x',   role:'CO-HOST', muted:true,  speaking:false, level:0,   color:C.violet },
+];
+
+const INIT_LISTENERS: RoomListener[] = [
+  { id:4, name:'@crunchtime99', raised:true  },
+  { id:5, name:'@lowkey_fan',   raised:false },
+  { id:6, name:'@drip_official',raised:true  },
+  { id:7, name:'@west_coast_K', raised:false },
+  { id:8, name:'@vibe_check99', raised:false },
+  { id:9, name:'@oldschool_D',  raised:false },
+];
+
+export function AudioRoomPage() {
+  const [roomActive, setRoomActive] = useState(false);
+  const [roomTitle, setRoomTitle] = useState('');
+  const [roomTopic, setRoomTopic] = useState('');
+  const [myRole, setMyRole] = useState<'HOST'|'SPEAKER'|'LISTENER'>('HOST');
+  const [muted, setMuted] = useState(false);
+  const [speakers, setSpeakers] = useState<RoomSpeaker[]>([]);
+  const [listeners, setListeners] = useState<RoomListener[]>([]);
+  const [reactions, setReactions] = useState<{ id:number; emoji:string; x:number }[]>([]);
+  const [raised, setRaised] = useState(false);
+  const [selectedSpeaker, setSelectedSpeaker] = useState<number|null>(null);
+  const [listenerCount] = useState(24);
+  const [roomId] = useState(() => `room_${Date.now()}`);
+
+  useEffect(() => {
+    if (!roomActive) return;
+    const iv = setInterval(() => {
+      setSpeakers(ss => ss.map(s => ({
+        ...s,
+        speaking: !s.muted && (s.role==='HOST' ? Math.random()>0.35 : Math.random()>0.65),
+        level: !s.muted ? Math.random() * 0.9 + 0.1 : 0,
+      })));
+    }, 700);
+    return () => clearInterval(iv);
+  }, [roomActive]);
+
+  useEffect(() => {
+    if (!roomActive) return;
+    const socket = socketService.connect();
+    socket.emit('room:join', `audioroom:${roomId}`);
+    const onReact = (data: { emoji?: string }) => {
+      if (!data.emoji) return;
+      const id = Date.now();
+      const x = 10 + Math.random() * 80;
+      setReactions(rs => [...rs, { id, emoji: data.emoji!, x }]);
+      setTimeout(() => setReactions(rs => rs.filter(r => r.id !== id)), 2600);
+    };
+    socketService.on('audio:react', onReact);
+    return () => { socketService.off('audio:react', onReact); };
+  }, [roomActive, roomId]);
+
+  const startRoom = () => {
+    if (!roomTitle.trim()) return;
+    setSpeakers(INIT_SPEAKERS);
+    setListeners(INIT_LISTENERS);
+    setRoomActive(true);
+    setMyRole('HOST');
+    setMuted(false);
+  };
+
+  const promoteSpeaker = (l: RoomListener) => {
+    setSpeakers(ss => [...ss, { id:l.id, name:l.name, role:'SPEAKER', muted:false, speaking:false, level:0, color:ROOM_COLORS[(l.id) % ROOM_COLORS.length] }]);
+    setListeners(ls => ls.filter(x => x.id !== l.id));
+    socketService.connect().emit('audio:promote', { roomId, name: l.name });
+  };
+
+  const removeSpeaker = (id: number) => {
+    const s = speakers.find(x => x.id===id);
+    if (!s || s.role==='HOST') return;
+    setSpeakers(ss => ss.filter(x => x.id!==id));
+    setListeners(ls => [...ls, { id, name:s.name, raised:false }]);
+    setSelectedSpeaker(null);
+  };
+
+  const muteToggle = (id: number) => {
+    setSpeakers(ss => ss.map(s => s.id===id ? {...s, muted:!s.muted} : s));
+    setSelectedSpeaker(null);
+    socketService.connect().emit('audio:mute', { roomId, speakerId: id });
+  };
+
+  const sendReaction = (emoji: string) => {
+    const id = Date.now();
+    const x = 10 + Math.random() * 80;
+    setReactions(rs => [...rs, { id, emoji, x }]);
+    setTimeout(() => setReactions(rs => rs.filter(r => r.id!==id)), 2600);
+    socketService.connect().emit('audio:react', { roomId, emoji });
+  };
+
+  const endRoom = () => {
+    socketService.connect().emit('audio:end', { roomId });
+    setRoomActive(false);
+    setSpeakers([]);
+    setListeners([]);
+    setReactions([]);
+    setRaised(false);
+    setSelectedSpeaker(null);
+  };
+
+  if (!roomActive) {
+    return (
+      <div style={{ display:'flex', flexDirection:'column', gap:20, animation:'fadeUp .35s ease', maxWidth:560, margin:'0 auto' }}>
+        <div style={{ textAlign:'center', padding:'30px 0' }}>
+          <div style={{ fontSize:60, marginBottom:12, animation:'float 3s ease infinite' }}>🎙</div>
+          <div style={{ fontFamily:"'Bebas Neue'", fontSize:30, letterSpacing:'.1em', color:C.gold, marginBottom:6 }}>AUDIO ROOM</div>
+          <div style={{ fontSize:13, color:C.ghost, lineHeight:1.6 }}>Drop-in audio for your community. Host, co-host, or listen. Raise your hand to speak.</div>
+        </div>
+        <Card>
+          <Lbl>ROOM TOPIC</Lbl>
+          <input value={roomTitle} onChange={e=>setRoomTitle(e.target.value)} placeholder="What's this room about?" style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'10px 14px', color:C.snow, fontSize:14, width:'100%', outline:'none', marginBottom:10 }} />
+          <input value={roomTopic} onChange={e=>setRoomTopic(e.target.value)} placeholder="Tags or description (optional)" style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'9px 14px', color:C.snow, fontSize:12, width:'100%', outline:'none', marginBottom:14 }} />
+          <Btn variant="gold" full disabled={!roomTitle.trim()} onClick={startRoom}>🎙 START AUDIO ROOM</Btn>
+        </Card>
+        <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:10 }}>
+          {[['No Video','📵','Audio-only experience'],['Drop-in','🚪','Join and leave freely'],['Raise Hand','🤚','Listeners request to speak']].map(([t,ic,d]) => (
+            <div key={String(t)} style={{ background:C.bg2, border:`1px solid ${C.border}`, borderRadius:12, padding:14, textAlign:'center' }}>
+              <div style={{ fontSize:24, marginBottom:6 }}>{ic}</div>
+              <div style={{ fontSize:11, fontWeight:700, color:C.snow, marginBottom:3 }}>{t}</div>
+              <div style={{ fontSize:10, color:C.dim, lineHeight:1.4 }}>{d}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  const raisedListeners = listeners.filter(l => l.raised);
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:16, animation:'fadeUp .35s ease', position:'relative' }}>
+
+      {/* Floating reactions */}
+      <div style={{ position:'fixed', bottom:120, left:0, right:0, pointerEvents:'none', zIndex:100 }}>
+        {reactions.map(r => (
+          <span key={r.id} style={{ position:'absolute', bottom:0, left:`${r.x}%`, fontSize:28, animation:'floatUp 2.6s ease-out forwards' }}>
+            {r.emoji}
+          </span>
+        ))}
+      </div>
+
+      {/* Room header */}
+      <div style={{ background:C.bg2, border:`1px solid ${C.border}`, borderRadius:12, padding:'12px 16px', display:'flex', alignItems:'center', gap:12 }}>
+        <LiveDot color={C.crimson} size={8} />
+        <div style={{ flex:1 }}>
+          <div style={{ fontSize:14, fontWeight:700, color:C.snow }}>{roomTitle}</div>
+          {roomTopic && <div style={{ fontSize:11, color:C.dim, marginTop:1 }}>{roomTopic}</div>}
+        </div>
+        <Badge color={C.emerald}>👥 {listenerCount + speakers.length + listeners.length}</Badge>
+        <Btn size="sm" variant={myRole==='HOST'?'burgundy':'ghost'} onClick={endRoom}>{myRole==='HOST'?'END ROOM':'LEAVE'}</Btn>
+      </div>
+
+      {/* Stage */}
+      <div>
+        <div style={{ fontSize:10, color:C.dim, fontFamily:"'IBM Plex Mono'", letterSpacing:'.1em', marginBottom:12 }}>ON STAGE — {speakers.length}</div>
+        <div style={{ display:'flex', flexWrap:'wrap', gap:14 }}>
+          {speakers.map(s => {
+            const sel = selectedSpeaker===s.id;
+            const barHeights = Array.from({length:6},(_,i) => s.speaking ? 2 + Math.abs(Math.sin(s.level * 10 + i * 1.3)) * 12 : 2);
+            return (
+              <div key={s.id} onClick={() => myRole==='HOST' && s.role!=='HOST' && setSelectedSpeaker(sel?null:s.id)} style={{ position:'relative', display:'flex', flexDirection:'column', alignItems:'center', gap:6, padding:'18px 14px', background:sel?`${s.color}18`:C.bg2, border:`1px solid ${sel?s.color:C.border}`, borderRadius:16, minWidth:96, cursor:myRole==='HOST'&&s.role!=='HOST'?'pointer':'default', transition:'all .2s' }}>
+                {/* Avatar */}
+                <div style={{ width:72, height:72, borderRadius:'50%', background:`${s.color}22`, border:`3px solid ${s.speaking?C.emerald:s.muted?C.crimson:s.color}44`, display:'flex', alignItems:'center', justifyContent:'center', animation:s.speaking?'speakRing 1.4s ease infinite':undefined, transition:'border-color .3s', position:'relative' }}>
+                  <span style={{ fontSize:24, fontWeight:800, color:s.color }}>{(s.name[0]==='@'?s.name[1]:s.name[0]).toUpperCase()}</span>
+                  {s.muted && <div style={{ position:'absolute', bottom:-2, right:-2, width:22, height:22, borderRadius:'50%', background:C.crimson, border:`2px solid ${C.bg2}`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:10 }}>🔇</div>}
+                  {s.role==='HOST' && <div style={{ position:'absolute', top:-5, left:'50%', transform:'translateX(-50%)', background:C.gold, color:C.bg0, fontSize:7, fontWeight:900, padding:'1px 6px', borderRadius:4, letterSpacing:'.08em', whiteSpace:'nowrap' }}>HOST</div>}
+                </div>
+                {/* Waveform */}
+                <div style={{ display:'flex', gap:2, alignItems:'flex-end', height:16 }}>
+                  {barHeights.map((h,i) => (
+                    <div key={i} style={{ width:3, height:h, background:s.speaking?C.emerald:`${s.color}33`, borderRadius:1, transition:'height .12s' }} />
+                  ))}
+                </div>
+                <div style={{ fontSize:11, fontWeight:700, color:C.snow, maxWidth:84, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', textAlign:'center' }}>{s.name}</div>
+                <span style={{ background:s.role==='HOST'?`${C.gold}22`:s.role==='CO-HOST'?`${C.violet}22`:`${C.ghost}18`, color:s.role==='HOST'?C.gold:s.role==='CO-HOST'?C.violet:C.ghost, borderRadius:5, padding:'2px 7px', fontSize:8, fontWeight:700 }}>{s.role}</span>
+                {/* Host context menu */}
+                {sel && (
+                  <div style={{ position:'absolute', top:'calc(100% + 6px)', left:'50%', transform:'translateX(-50%)', zIndex:60, background:C.bg1, border:`1px solid ${C.borderHi}`, borderRadius:11, padding:8, display:'flex', flexDirection:'column', gap:5, minWidth:130, boxShadow:'0 8px 32px rgba(0,0,0,.5)' }} onClick={e=>e.stopPropagation()}>
+                    <button onClick={()=>muteToggle(s.id)} style={{ background:C.bg3, border:`1px solid ${C.border}`, color:C.ghost, borderRadius:7, padding:'7px 12px', fontSize:11, cursor:'pointer', textAlign:'left' }}>{s.muted?'🎙 Unmute':'🔇 Mute'}</button>
+                    <button onClick={()=>removeSpeaker(s.id)} style={{ background:`${C.crimson}18`, border:`1px solid ${C.crimson}33`, color:C.crimson, borderRadius:7, padding:'7px 12px', fontSize:11, cursor:'pointer', textAlign:'left' }}>Remove from Stage</button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          {/* Empty slots */}
+          {speakers.length < 6 && Array.from({length: Math.min(2, 6-speakers.length)}).map((_,i) => (
+            <div key={`empty-${i}`} style={{ display:'flex', flexDirection:'column', alignItems:'center', gap:6, padding:'18px 14px', border:`1px dashed ${C.border}`, borderRadius:16, minWidth:96, opacity:0.35 }}>
+              <div style={{ width:72, height:72, borderRadius:'50%', background:C.bg3, display:'flex', alignItems:'center', justifyContent:'center', fontSize:22, color:C.muted }}>+</div>
+              <div style={{ fontSize:10, color:C.dim }}>Empty</div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Raised hands */}
+      {myRole==='HOST' && raisedListeners.length > 0 && (
+        <div style={{ background:`${C.amber}0A`, border:`1px solid ${C.amber}33`, borderRadius:12, padding:14 }}>
+          <div style={{ fontSize:10, color:C.amber, fontFamily:"'IBM Plex Mono'", letterSpacing:'.1em', marginBottom:10 }}>🤚 RAISED HANDS — {raisedListeners.length}</div>
+          <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
+            {raisedListeners.map(l => (
+              <div key={l.id} style={{ display:'flex', alignItems:'center', gap:10 }}>
+                <div style={{ width:30, height:30, borderRadius:'50%', background:`${C.amber}22`, border:`1px solid ${C.amber}44`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:12, color:C.amber, fontWeight:700, flexShrink:0 }}>{(l.name[1]||'?').toUpperCase()}</div>
+                <span style={{ flex:1, fontSize:12, color:C.snow }}>{l.name}</span>
+                <Btn size="sm" variant="gold" onClick={()=>promoteSpeaker(l)}>Bring On Stage</Btn>
+                <button onClick={()=>setListeners(ls=>ls.map(x=>x.id===l.id?{...x,raised:false}:x))} style={{ background:'transparent', border:'none', color:C.dim, cursor:'pointer', fontSize:16, padding:'0 4px' }}>✕</button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Listeners */}
+      <div>
+        <div style={{ fontSize:10, color:C.dim, fontFamily:"'IBM Plex Mono'", letterSpacing:'.1em', marginBottom:10 }}>LISTENING — {listenerCount + listeners.length}</div>
+        <div style={{ display:'flex', flexWrap:'wrap', gap:7 }}>
+          {listeners.slice(0, 20).map(l => (
+            <div key={l.id} title={l.name} style={{ position:'relative', width:36, height:36, borderRadius:'50%', background:`${C.ghost}18`, border:`1px solid ${l.raised?C.amber:C.border}`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:12, color:C.ghost, cursor:'default' }}>
+              {(l.name[1]||'?').toUpperCase()}
+              {l.raised && <div style={{ position:'absolute', top:-4, right:-4, fontSize:11 }}>🤚</div>}
+            </div>
+          ))}
+          {listenerCount > 0 && <div style={{ width:36, height:36, borderRadius:'50%', background:C.bg3, border:`1px solid ${C.border}`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:10, color:C.dim }}>+{listenerCount}</div>}
+        </div>
+      </div>
+
+      {/* Controls bar */}
+      <div style={{ position:'sticky', bottom:0, background:`${C.bg0}F0`, backdropFilter:'blur(10px)', borderTop:`1px solid ${C.border}`, margin:'0 -24px', padding:'12px 24px', display:'flex', gap:8, alignItems:'center', flexWrap:'wrap' }}>
+        {myRole !== 'LISTENER' ? (
+          <Btn variant={muted?'crimson':'emerald'} onClick={()=>{ setMuted(m=>!m); muteToggle(1); }}>
+            {muted?'🔇 MUTED':'🎙 LIVE'}
+          </Btn>
+        ) : (
+          <Btn variant={raised?'amber':'ghost'} onClick={()=>{setRaised(r=>!r); sendReaction('🤚');}}>
+            {raised?'🤚 HAND RAISED':'🤚 ASK TO SPEAK'}
+          </Btn>
+        )}
+        <div style={{ display:'flex', gap:5 }}>
+          {['❤','🔥','😂','👏','⚡','💯'].map(e => (
+            <button key={e} onClick={()=>sendReaction(e)} style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'0 8px', fontSize:16, cursor:'pointer', minHeight:40, minWidth:40 }}>{e}</button>
+          ))}
+        </div>
+        <div style={{ flex:1 }} />
+        {myRole==='HOST' && (
+          <Btn size="sm" variant="ghost" onClick={()=>{ const n = `New Speaker ${speakers.length+1}`; setSpeakers(ss=>[...ss,{id:Date.now(),name:n,role:'SPEAKER',muted:false,speaking:false,level:0,color:ROOM_COLORS[ss.length%ROOM_COLORS.length]}]); }}>+ Invite</Btn>
+        )}
+        <Btn size="sm" variant={myRole==='HOST'?'burgundy':'ghost'} onClick={endRoom}>{myRole==='HOST'?'🔴 END':'← LEAVE'}</Btn>
+      </div>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// CLIPS PAGE
+// ═══════════════════════════════════════════════════════════════════════════════
+
+function MockWaveform({ seed }: { seed: string }) {
+  let h = 5381;
+  for (let j = 0; j < seed.length; j++) h = ((h << 5) + h) ^ seed.charCodeAt(j);
+  const bars = Array.from({ length: 32 }, () => {
+    h = ((h * 1664525) + 1013904223) | 0;
+    return 18 + Math.abs(h % 64);
+  });
+  return (
+    <div style={{ display:'flex', gap:1.5, alignItems:'flex-end', height:52 }}>
+      {bars.map((bh, i) => (
+        <div key={i} style={{ flex:1, height:`${bh}%`, background:`linear-gradient(to top, ${C.gold}, ${C.amber}66)`, borderRadius:1 }} />
+      ))}
+    </div>
+  );
+}
+
+interface Clip {
+  id: string; title: string; streamTitle: string; streamDate: string;
+  durationSecs: number; inPct: number; outPct: number; published: boolean;
+}
+
+const DEMO_CLIPS: Clip[] = [
+  { id:'cl1', title:'🔥 Hype peak at the domino throw', streamTitle:'Washington Classic 2026', streamDate:'Dec 10', durationSecs:45, inPct:12, outPct:88, published:false },
+  { id:'cl2', title:'💡 Strategy breakdown moment', streamTitle:'Members Q&A — Dec 8', streamDate:'Dec 8', durationSecs:92, inPct:5, outPct:72, published:true },
+  { id:'cl3', title:'😂 Crowd loses it on that play', streamTitle:'Washington Classic 2026', streamDate:'Dec 10', durationSecs:28, inPct:0, outPct:100, published:false },
+  { id:'cl4', title:'⚡ Plot twist — final round reveal', streamTitle:'Washington Classic 2026', streamDate:'Dec 10', durationSecs:65, inPct:20, outPct:95, published:false },
+];
+
+export function ClipsPage() {
+  const token = localStorage.getItem('token');
+  const [clips, setClips] = useState<Clip[]>(DEMO_CLIPS);
+  const [filter, setFilter] = useState<'all'|'drafts'|'published'>('all');
+  const [editing, setEditing] = useState<string|null>(null);
+
+  useEffect(() => {
+    if (!token) return;
+    fetch('/api/clips', { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.json())
+      .then(d => {
+        if (d.success && d.data.length > 0) {
+          setClips(d.data.map((c: { id: number; title: string; stream_title: string; stream_date: string; duration_secs: number; in_pct: number; out_pct: number; published: boolean }) => ({
+            id: String(c.id), title: c.title, streamTitle: c.stream_title,
+            streamDate: new Date(c.stream_date).toLocaleDateString(),
+            durationSecs: c.duration_secs, inPct: c.in_pct, outPct: c.out_pct, published: c.published,
+          })));
+        }
+      })
+      .catch(() => {});
+  }, [token]);
+
+  const updateClip = (id: string, patch: Partial<Clip>) => {
+    setClips(cs => cs.map(c => c.id === id ? { ...c, ...patch } : c));
+    if (!token) return;
+    const { inPct, outPct, published, title } = patch;
+    fetch(`/api/clips/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type':'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ inPct, outPct, published, title }),
+    }).catch(() => {});
+  };
+  const fmtS = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  const displayed = clips.filter(c =>
+    filter === 'all' || (filter === 'published' ? c.published : !c.published)
+  );
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:20, animation:'fadeUp .35s ease' }}>
+      <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', flexWrap:'wrap', gap:10 }}>
+        <div>
+          <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:'.08em', color:C.gold }}>✂ CLIPS</div>
+          <div style={{ fontSize:12, color:C.dim }}>Highlight moments from your streams — trim, publish, share</div>
+        </div>
+        <div style={{ display:'flex', gap:6 }}>
+          {(['all','drafts','published'] as const).map(f => (
+            <button key={f} onClick={() => setFilter(f)} style={{ background:filter===f?`${C.violet}22`:C.bg3, border:`1px solid ${filter===f?C.violet:C.border}`, borderRadius:7, padding:'5px 12px', fontSize:11, color:filter===f?C.violet:C.ghost, cursor:'pointer', textTransform:'capitalize' }}>{f}</button>
+          ))}
+        </div>
+      </div>
+
+      <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fill,minmax(280px,1fr))', gap:14 }}>
+        {displayed.map(clip => {
+          const isEditing = editing === clip.id;
+          const trimDur = Math.round(clip.durationSecs * (clip.outPct - clip.inPct) / 100);
+          return (
+            <div key={clip.id} style={{ background:C.bg2, border:`1px solid ${clip.published ? C.emerald+'44' : C.border}`, borderRadius:14, overflow:'hidden' }}>
+              <div style={{ background:C.bg3, padding:'10px 12px 4px', position:'relative' }}>
+                <MockWaveform seed={clip.id} />
+                <div style={{ position:'absolute', top:10, bottom:4, left:`calc(12px + ${(clip.inPct * 0.76).toFixed(1)}%)`, right:`calc(12px + ${((100 - clip.outPct) * 0.76).toFixed(1)}%)`, background:`${C.gold}18`, borderLeft:`2px solid ${C.gold}`, borderRight:`2px solid ${C.gold}`, pointerEvents:'none' }} />
+                {clip.published && <div style={{ position:'absolute', top:6, right:8, background:`${C.emerald}EE`, color:C.bg0, borderRadius:5, padding:'2px 7px', fontSize:9, fontWeight:800 }}>✓ PUBLISHED</div>}
+              </div>
+              {isEditing && (
+                <div style={{ padding:'8px 12px', background:C.bg3, borderBottom:`1px solid ${C.border}` }}>
+                  <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:10, marginBottom:6 }}>
+                    <div>
+                      <div style={{ fontSize:9, color:C.dim, marginBottom:3 }}>IN ({Math.round(clip.inPct)}%)</div>
+                      <input type="range" min={0} max={clip.outPct - 5} value={clip.inPct} onChange={e => updateClip(clip.id, { inPct: Number(e.target.value) })} style={{ width:'100%', accentColor:C.gold }} />
+                    </div>
+                    <div>
+                      <div style={{ fontSize:9, color:C.dim, marginBottom:3 }}>OUT ({Math.round(clip.outPct)}%)</div>
+                      <input type="range" min={clip.inPct + 5} max={100} value={clip.outPct} onChange={e => updateClip(clip.id, { outPct: Number(e.target.value) })} style={{ width:'100%', accentColor:C.gold }} />
+                    </div>
+                  </div>
+                  <div style={{ fontSize:10, color:C.amber }}>⏱ Clip: {fmtS(trimDur)} of {fmtS(clip.durationSecs)}</div>
+                </div>
+              )}
+              <div style={{ padding:'10px 12px' }}>
+                <div style={{ fontSize:13, fontWeight:700, color:C.snow, marginBottom:3 }}>{clip.title}</div>
+                <div style={{ fontSize:10, color:C.dim, marginBottom:10 }}>{clip.streamTitle} · {clip.streamDate} · {fmtS(clip.durationSecs)}</div>
+                <div style={{ display:'flex', gap:6, flexWrap:'wrap' }}>
+                  <Btn size="sm" variant="ghost" onClick={() => setEditing(isEditing ? null : clip.id)}>✂ {isEditing ? 'Done' : 'Trim'}</Btn>
+                  {!clip.published && <Btn size="sm" variant="emerald" onClick={() => updateClip(clip.id, { published: true })}>▶ Publish</Btn>}
+                  <Btn size="sm" variant="ghost" onClick={() => navigator.clipboard.writeText(`https://seewhylive.online/clip/${clip.id}`)}>📤 Share</Btn>
+                  <Btn size="sm" variant="ghost" style={{ color:C.crimson }} onClick={() => {
+                    setClips(cs => cs.filter(c => c.id !== clip.id));
+                    if (token) fetch(`/api/clips/${clip.id}`, { method:'DELETE', headers:{ Authorization:`Bearer ${token}` } }).catch(()=>{});
+                  }}>🗑</Btn>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {displayed.length === 0 && (
+        <div style={{ textAlign:'center', padding:'40px 0' }}>
+          <div style={{ fontSize:40, marginBottom:12 }}>✂</div>
+          <div style={{ fontSize:14, color:C.ghost, marginBottom:6 }}>No clips yet</div>
+          <div style={{ fontSize:11, color:C.dim }}>Mark moments using ✂ AI MOMENTS in the AURA page during your next stream</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// OBS ALERTS PAGE
+// ═══════════════════════════════════════════════════════════════════════════════
+
+type AlertKey = 'tip' | 'follow' | 'sub' | 'raid' | 'pk';
+
+const ALERT_TYPES_CFG: { key: AlertKey; label: string; icon: string; color: string; testable: boolean }[] = [
+  { key:'tip',    label:'Tip Alert',          icon:'💰', color:C.gold,    testable:true  },
+  { key:'follow', label:'New Follower',        icon:'👋', color:C.emerald, testable:true  },
+  { key:'sub',    label:'Subscription',        icon:'🎁', color:C.violet,  testable:true  },
+  { key:'raid',   label:'Raid Incoming',       icon:'⚔️', color:C.crimson, testable:true  },
+  { key:'pk',     label:'PK Battle Challenge', icon:'🔴', color:C.amber,   testable:false },
+];
+
+const ALERT_PREVIEWS: Record<Exclude<AlertKey,'pk'>, { icon:string; title:string; msg:string; color:string }> = {
+  tip:    { icon:'💰', title:'TIP RECEIVED',    msg:'@crunchtime99 tipped $20.00! 🔥',       color:C.gold    },
+  follow: { icon:'👋', title:'NEW FOLLOWER',     msg:'@newcomer_live just followed you!',      color:C.emerald },
+  sub:    { icon:'🎁', title:'NEW SUBSCRIBER',  msg:'@drip_official → Ride or Die 👑',         color:C.violet  },
+  raid:   { icon:'⚔️', title:'RAID INCOMING',   msg:'@CaliBones_23 raiding with 150 viewers!', color:C.crimson },
+};
+
+export function OBSAlertsPage() {
+  const streamKey = localStorage.getItem('sw-stream-key') ?? 'DEMO-KEY-XXXX';
+  const alertUrl = `https://seewhylive.online/alerts/${streamKey}`;
+  const [alertTypes, setAlertTypes] = useState<Record<AlertKey, boolean>>({ tip:true, follow:true, sub:true, raid:true, pk:false });
+  const [duration, setDuration] = useState(5);
+  const [preview, setPreview] = useState<Exclude<AlertKey,'pk'>|null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const testAlert = (key: Exclude<AlertKey,'pk'>) => {
+    setPreview(key);
+    setTimeout(() => setPreview(null), duration * 1000 + 600);
+  };
+
+  const alert = preview ? ALERT_PREVIEWS[preview] : null;
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:20, animation:'fadeUp .35s ease' }}>
+      <div>
+        <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:'.08em', color:C.gold }}>📺 OBS ALERTS</div>
+        <div style={{ fontSize:12, color:C.dim }}>Browser source overlay configuration for OBS / Streamlabs</div>
+      </div>
+
+      {alert && (
+        <div style={{ position:'fixed', top:90, left:20, zIndex:400, animation:'slideLeft .4s ease' }}>
+          <div style={{ background:C.bg1, border:`2px solid ${alert.color}`, borderRadius:14, padding:'16px 20px', maxWidth:420, boxShadow:`0 8px 40px ${alert.color}44`, display:'flex', gap:14, alignItems:'center' }}>
+            <div style={{ width:52, height:52, borderRadius:14, background:`${alert.color}22`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:26, flexShrink:0 }}>{alert.icon}</div>
+            <div>
+              <div style={{ fontFamily:"'Bebas Neue'", fontSize:16, color:alert.color, letterSpacing:1 }}>{alert.title}</div>
+              <div style={{ fontSize:13, color:C.snow, marginTop:3, lineHeight:1.4 }}>{alert.msg}</div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <Card>
+        <Lbl>BROWSER SOURCE URL</Lbl>
+        <div style={{ fontSize:11, color:C.ghost, marginBottom:12 }}>Add as Browser Source in OBS · 1920×1080 · background transparent</div>
+        <div style={{ display:'flex', gap:8, marginBottom:12 }}>
+          <div style={{ flex:1, background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'9px 13px', fontFamily:"'IBM Plex Mono'", fontSize:11, color:C.sky, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{alertUrl}</div>
+          <Btn variant={copied ? 'emerald' : 'ghost'} size="sm" onClick={() => { navigator.clipboard.writeText(alertUrl); setCopied(true); setTimeout(() => setCopied(false), 2000); }}>{copied ? '✓ Copied' : '📋 Copy'}</Btn>
+        </div>
+        <div style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'10px 14px' }}>
+          <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'", marginBottom:5 }}>OBS CUSTOM CSS</div>
+          <code style={{ fontSize:11, color:C.emerald, fontFamily:"'IBM Plex Mono'" }}>body {"{ background: transparent !important; }"}</code>
+        </div>
+      </Card>
+
+      <Card>
+        <Lbl>ALERT TYPES</Lbl>
+        <div style={{ display:'flex', flexDirection:'column', gap:0 }}>
+          {ALERT_TYPES_CFG.map((a, i) => (
+            <div key={a.key} style={{ display:'flex', alignItems:'center', gap:12, padding:'11px 0', borderBottom:i < ALERT_TYPES_CFG.length - 1 ? `1px solid ${C.border}` : 'none' }}>
+              <span style={{ fontSize:20, width:28, textAlign:'center' }}>{a.icon}</span>
+              <span style={{ flex:1, fontSize:13, color:C.snow }}>{a.label}</span>
+              {a.testable && (
+                <button onClick={() => testAlert(a.key as Exclude<AlertKey,'pk'>)} style={{ background:`${a.color}18`, border:`1px solid ${a.color}44`, color:a.color, borderRadius:7, padding:'4px 10px', fontSize:10, cursor:'pointer', fontWeight:700 }}>TEST</button>
+              )}
+              <button onClick={() => setAlertTypes(t => ({ ...t, [a.key]: !t[a.key] } as Record<AlertKey,boolean>))} style={{ background:alertTypes[a.key] ? `${a.color}22` : C.bg3, border:`1px solid ${alertTypes[a.key] ? a.color : C.border}`, color:alertTypes[a.key] ? a.color : C.ghost, borderRadius:7, padding:'4px 14px', fontSize:11, cursor:'pointer', fontWeight:700, minWidth:46 }}>
+                {alertTypes[a.key] ? 'ON' : 'OFF'}
+              </button>
+            </div>
+          ))}
+        </div>
+      </Card>
+
+      <Card>
+        <Lbl>ALERT DURATION</Lbl>
+        <div style={{ display:'flex', gap:8 }}>
+          {[3,5,8,10].map(d => (
+            <button key={d} onClick={() => setDuration(d)} style={{ flex:1, background:duration===d ? `${C.violet}22` : C.bg3, border:`1px solid ${duration===d ? C.violet : C.border}`, borderRadius:8, padding:'10px 0', fontSize:14, fontWeight:700, color:duration===d ? C.violet : C.ghost, cursor:'pointer' }}>{d}s</button>
+          ))}
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// LEADERBOARD PAGE
+// ═══════════════════════════════════════════════════════════════════════════════
+
+interface LBEntry { rank:number; user:string; tier:string; value:number; change:number; }
+
+const LB_DATA: Record<'tippers'|'gifters'|'chatters', LBEntry[]> = {
+  tippers: [
+    { rank:1, user:'@crunchtime99',  tier:'Ride or Die', value:12000, change:0  },
+    { rank:2, user:'@oldschool_D',   tier:'Ride or Die', value:8500,  change:+1 },
+    { rank:3, user:'@drip_official', tier:'Supporter',   value:3500,  change:-1 },
+    { rank:4, user:'@jaybird_live',  tier:'Supporter',   value:3000,  change:0  },
+    { rank:5, user:'@queenb_x',      tier:'Fan',          value:1500,  change:+2 },
+    { rank:6, user:'@west_coast_K',  tier:'Fan',          value:1000,  change:0  },
+    { rank:7, user:'@vibe_check99',  tier:'Fan',          value:800,   change:-2 },
+  ],
+  gifters: [
+    { rank:1, user:'@queenb_x',      tier:'Ride or Die', value:5000, change:+2 },
+    { rank:2, user:'@crunchtime99',  tier:'Ride or Die', value:4200, change:-1 },
+    { rank:3, user:'@drip_official', tier:'Supporter',   value:2800, change:0  },
+    { rank:4, user:'@lowkey_fan',    tier:'Fan',          value:1200, change:+1 },
+    { rank:5, user:'@fanbase_rep',   tier:'Fan',          value:800,  change:0  },
+  ],
+  chatters: [
+    { rank:1, user:'@west_coast_K',  tier:'Fan',          value:234, change:0  },
+    { rank:2, user:'@vibe_check99',  tier:'Supporter',   value:189, change:+1 },
+    { rank:3, user:'@lowkey_fan',    tier:'Fan',          value:142, change:0  },
+    { rank:4, user:'@crunchtime99',  tier:'Ride or Die', value:98,  change:-1 },
+    { rank:5, user:'@fanbase_rep',   tier:'Fan',          value:76,  change:+3 },
+  ],
+};
+
+const LB_TIER_COL: Record<string,string> = { 'Fan':C.sky, 'Supporter':C.amber, 'Ride or Die':C.accent };
+
+export function LeaderboardPage() {
+  const [tab, setTab] = useState<'tippers'|'gifters'|'chatters'>('tippers');
+  const [timeframe, setTimeframe] = useState<'stream'|'month'|'alltime'>('stream');
+  const entries = LB_DATA[tab];
+  const isMoney = tab !== 'chatters';
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:20, animation:'fadeUp .35s ease' }}>
+      <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:'.08em', color:C.gold }}>🏆 LEADERBOARD</div>
+
+      <div style={{ display:'flex', gap:10, flexWrap:'wrap' }}>
+        <div style={{ display:'flex', gap:4, padding:'4px', background:C.bg2, borderRadius:9, border:`1px solid ${C.border}` }}>
+          {(['tippers','gifters','chatters'] as const).map(t => (
+            <button key={t} onClick={() => setTab(t)} style={{ background:tab===t ? C.goldSoft : 'transparent', border:`1px solid ${tab===t ? C.goldDim : 'transparent'}`, color:tab===t ? C.gold : C.ghost, borderRadius:6, padding:'0 14px', fontSize:11, fontFamily:"'IBM Plex Mono'", fontWeight:700, cursor:'pointer', textTransform:'uppercase', letterSpacing:'.06em', minHeight:36 }}>
+              {t==='tippers' ? '💰 TIPPERS' : t==='gifters' ? '🎁 GIFTERS' : '💬 CHAT'}
+            </button>
+          ))}
+        </div>
+        <div style={{ display:'flex', gap:4 }}>
+          {(['stream','month','alltime'] as const).map(tf => (
+            <button key={tf} onClick={() => setTimeframe(tf)} style={{ background:timeframe===tf ? `${C.violet}22` : C.bg3, border:`1px solid ${timeframe===tf ? C.violet : C.border}`, color:timeframe===tf ? C.violet : C.ghost, borderRadius:7, padding:'5px 12px', fontSize:11, cursor:'pointer' }}>
+              {tf==='stream' ? 'This Stream' : tf==='month' ? 'This Month' : 'All Time'}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
+        {entries.map((e, i) => (
+          <div key={e.user} style={{ display:'flex', alignItems:'center', gap:12, padding:'14px 16px', background:i===0 ? `linear-gradient(90deg,${C.gold}0A,${C.bg2})` : C.bg2, border:`1px solid ${i===0 ? C.gold+'44' : i===1 ? C.ghost+'22' : C.border}`, borderRadius:12 }}>
+            <div style={{ width:38, height:38, borderRadius:10, background:i===0 ? C.goldSoft : i===1 ? `${C.ghost}18` : i===2 ? `${C.amber}18` : C.bg3, display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0 }}>
+              {i===0 ? <span style={{ fontSize:20 }}>👑</span> : <span style={{ fontFamily:"'Orbitron'", fontSize:13, fontWeight:700, color:i===1 ? C.ghost : i===2 ? C.amber : C.dim }}>{e.rank}</span>}
+            </div>
+            <div style={{ width:36, height:36, borderRadius:11, background:`${LB_TIER_COL[e.tier] ?? C.ghost}22`, border:`1px solid ${LB_TIER_COL[e.tier] ?? C.ghost}44`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:14, fontWeight:700, color:LB_TIER_COL[e.tier] ?? C.ghost, flexShrink:0 }}>
+              {(e.user[1] ?? '?').toUpperCase()}
+            </div>
+            <div style={{ flex:1, minWidth:0 }}>
+              <div style={{ fontSize:13, fontWeight:700, color:C.snow }}>{e.user}</div>
+              <span style={{ background:`${LB_TIER_COL[e.tier] ?? C.ghost}22`, color:LB_TIER_COL[e.tier] ?? C.ghost, borderRadius:5, padding:'1px 7px', fontSize:9, fontWeight:700 }}>{e.tier.toUpperCase()}</span>
+            </div>
+            <div style={{ textAlign:'right', flexShrink:0 }}>
+              <div style={{ fontFamily:"'Orbitron'", fontSize:15, fontWeight:700, color:i===0 ? C.gold : C.snow }}>
+                {isMoney ? `$${(e.value / 100).toFixed(0)}` : e.value}
+              </div>
+              <div style={{ fontSize:9, fontFamily:"'IBM Plex Mono'", fontWeight:700, color:e.change>0 ? C.emerald : e.change<0 ? C.crimson : C.dim }}>
+                {e.change>0 ? `↑${e.change}` : e.change<0 ? `↓${Math.abs(e.change)}` : '—'}
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div style={{ background:`${C.violet}0A`, border:`1px solid ${C.violet}33`, borderRadius:12, padding:'12px 16px', display:'flex', alignItems:'center', gap:12 }}>
+        <div style={{ width:38, height:38, borderRadius:10, background:`${C.violet}22`, display:'flex', alignItems:'center', justifyContent:'center', fontFamily:"'Orbitron'", fontSize:11, fontWeight:700, color:C.violet }}>--</div>
+        <div style={{ flex:1 }}>
+          <div style={{ fontSize:12, color:C.snow, fontWeight:600 }}>Your viewer position</div>
+          <div style={{ fontSize:10, color:C.dim }}>Tip or gift to appear on the leaderboard</div>
+        </div>
+        <Btn size="sm" variant="violet">💎 Tip Now</Btn>
+      </div>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// NOTIFICATIONS PAGE
+// ═══════════════════════════════════════════════════════════════════════════════
+
+type NotifType = 'tip' | 'sub' | 'follow' | 'raid' | 'pk' | 'milestone';
+interface NotifItem { id:string; type:NotifType; read:boolean; ts:string; user:string; detail:string; amount?:number; }
+
+const NOTIF_META: Record<NotifType, { icon:string; color:string }> = {
+  tip:       { icon:'💰', color:C.gold    },
+  sub:       { icon:'🎁', color:C.violet  },
+  follow:    { icon:'👋', color:C.emerald },
+  raid:      { icon:'⚔️', color:C.crimson },
+  pk:        { icon:'🔴', color:C.amber   },
+  milestone: { icon:'🏆', color:C.sky     },
+};
+
+const DEMO_NOTIFS: NotifItem[] = [
+  { id:'n1', type:'tip',       read:false, ts:'2 min ago',   user:'@crunchtime99',  detail:'tipped $20.00',              amount:2000 },
+  { id:'n2', type:'sub',       read:false, ts:'15 min ago',  user:'@drip_official', detail:'subscribed — Ride or Die',   amount:2000 },
+  { id:'n3', type:'follow',    read:false, ts:'1 hr ago',    user:'@newcomer_live', detail:'started following you' },
+  { id:'n4', type:'raid',      read:true,  ts:'3 hr ago',    user:'@CaliBones_23',  detail:'raided with 150 viewers',    amount:150  },
+  { id:'n5', type:'pk',        read:true,  ts:'Yesterday',   user:'@StreamKing_X',  detail:'challenged you to a PK Battle' },
+  { id:'n6', type:'milestone', read:true,  ts:'Yesterday',   user:'System',         detail:'You reached 500 followers! 🎉' },
+  { id:'n7', type:'tip',       read:true,  ts:'2 days ago',  user:'@west_coast_K',  detail:'tipped $5.00',               amount:500  },
+  { id:'n8', type:'sub',       read:true,  ts:'2 days ago',  user:'@jaybird_live',  detail:'subscribed — Supporter',     amount:1000 },
+];
+
+export function NotificationsPage() {
+  const [notifs, setNotifs] = useState<NotifItem[]>(DEMO_NOTIFS);
+  const [filter, setFilter] = useState<NotifType|'all'>('all');
+
+  const unread = notifs.filter(n => !n.read).length;
+  const markRead = (id: string) => setNotifs(ns => ns.map(n => n.id===id ? {...n, read:true} : n));
+  const markAllRead = () => setNotifs(ns => ns.map(n => ({...n, read:true})));
+
+  const displayed = notifs.filter(n => filter==='all' || n.type===filter);
+
+  const groups: { label:string; items:NotifItem[] }[] = [
+    { label:'Today',     items:displayed.filter(n => n.ts.includes('min') || n.ts.includes('hr') || n.ts==='just now') },
+    { label:'Yesterday', items:displayed.filter(n => n.ts==='Yesterday') },
+    { label:'Earlier',   items:displayed.filter(n => n.ts.includes('days ago') || n.ts.includes('wk')) },
+  ].filter(g => g.items.length > 0);
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:20, animation:'fadeUp .35s ease' }}>
+      <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', flexWrap:'wrap', gap:10 }}>
+        <div style={{ display:'flex', alignItems:'center', gap:10 }}>
+          <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:'.08em', color:C.gold }}>🔔 NOTIFICATIONS</div>
+          {unread > 0 && <div style={{ background:C.crimson, color:'#fff', borderRadius:99, padding:'2px 8px', fontSize:11, fontWeight:800 }}>{unread}</div>}
+        </div>
+        {unread > 0 && <Btn variant="ghost" size="sm" onClick={markAllRead}>✓ Mark all read</Btn>}
+      </div>
+
+      <div style={{ display:'flex', gap:6, flexWrap:'wrap' }}>
+        {(['all','tip','sub','follow','raid','pk','milestone'] as const).map(f => (
+          <button key={f} onClick={() => setFilter(f)} style={{ background:filter===f ? (f==='all'?C.goldSoft:`${NOTIF_META[f as NotifType]?.color??C.gold}22`) : C.bg3, border:`1px solid ${filter===f ? (f==='all'?C.goldDim:`${NOTIF_META[f as NotifType]?.color??C.gold}66`) : C.border}`, color:filter===f ? (f==='all'?C.gold:NOTIF_META[f as NotifType]?.color??C.gold) : C.ghost, borderRadius:7, padding:'4px 12px', fontSize:11, cursor:'pointer', textTransform:'capitalize', fontWeight:filter===f?700:400 }}>
+            {f==='all' ? 'All' : f==='tip' ? '💰 Tips' : f==='sub' ? '🎁 Subs' : f==='follow' ? '👋 Follows' : f==='raid' ? '⚔️ Raids' : f==='pk' ? '🔴 PK' : '🏆 Milestones'}
+          </button>
+        ))}
+      </div>
+
+      {groups.map(g => (
+        <div key={g.label}>
+          <div style={{ fontSize:10, fontFamily:"'IBM Plex Mono'", color:C.dim, fontWeight:700, letterSpacing:'.08em', marginBottom:8 }}>{g.label.toUpperCase()}</div>
+          <div style={{ display:'flex', flexDirection:'column', gap:4 }}>
+            {g.items.map(n => {
+              const meta = NOTIF_META[n.type];
+              return (
+                <div key={n.id} onClick={() => markRead(n.id)} style={{ display:'flex', alignItems:'center', gap:12, padding:'12px 14px', background:n.read ? C.bg2 : `${meta.color}0A`, border:`1px solid ${n.read ? C.border : meta.color+'33'}`, borderRadius:11, cursor:'pointer', transition:'background .2s' }}>
+                  <div style={{ width:40, height:40, borderRadius:12, background:`${meta.color}22`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:20, flexShrink:0 }}>{meta.icon}</div>
+                  <div style={{ flex:1, minWidth:0 }}>
+                    <div style={{ fontSize:13, color:C.snow }}><span style={{ fontWeight:700, color:meta.color }}>{n.user}</span> {n.detail}</div>
+                    <div style={{ fontSize:10, color:C.dim, marginTop:2 }}>{n.ts}</div>
+                  </div>
+                  {!n.read && <div style={{ width:8, height:8, borderRadius:99, background:meta.color, flexShrink:0 }} />}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+
+      {displayed.length === 0 && (
+        <div style={{ textAlign:'center', padding:'40px 0' }}>
+          <div style={{ fontSize:36, marginBottom:12 }}>🔔</div>
+          <div style={{ fontSize:13, color:C.ghost }}>No notifications</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// STREAM SETTINGS PAGE
+// ═══════════════════════════════════════════════════════════════════════════════
+
+const SETTING_CATEGORIES = ['Dominos','IRL / Just Chatting','Gaming','Music','Sports','Talk Show','Other'] as const;
+const SOCIAL_PLATFORMS = [
+  { key:'youtube',   label:'YouTube',    icon:'▶', placeholder:'https://youtube.com/@yourhandle' },
+  { key:'tiktok',    label:'TikTok',     icon:'◈', placeholder:'https://tiktok.com/@yourhandle'  },
+  { key:'instagram', label:'Instagram',  icon:'◎', placeholder:'https://instagram.com/yourhandle' },
+  { key:'twitter',   label:'X / Twitter',icon:'✕', placeholder:'https://x.com/yourhandle'         },
+  { key:'facebook',  label:'Facebook',   icon:'ƒ', placeholder:'https://facebook.com/yourpage'    },
+  { key:'discord',   label:'Discord',    icon:'◉', placeholder:'https://discord.gg/yourinvite'    },
+];
+
+export function SettingsPage() {
+  const [settingsTab, setSettingsTab] = useState<'profile'|'stream'|'socials'|'emails'>('profile');
+  const [displayName, setDisplayName] = useState('T-Smooth');
+  const [bio, setBio] = useState('Domino artist & entertainer. Home of the Washington Classic. Live every Friday.');
+  const [avatarColor, setAvatarColor] = useState(C.gold);
+  const [category, setCategory] = useState<typeof SETTING_CATEGORIES[number]>('Dominos');
+  const [streamTitle, setStreamTitle] = useState('🎲 {date} — {category} with T-Smooth');
+  const [defaultPrivacy, setDefaultPrivacy] = useState<'public'|'members'|'private'>('public');
+  const [socials, setSocials] = useState<Record<string,string>>({});
+  const [emails, setEmails] = useState({ sub:true, tip:true, follow:false, raid:true, pk:true });
+  const [saved, setSaved] = useState(false);
+
+  const token2 = localStorage.getItem('token');
+
+  useEffect(() => {
+    if (!token2) return;
+    fetch('/api/user-settings', { headers: { Authorization: `Bearer ${token2}` } })
+      .then(r => r.json())
+      .then(d => {
+        if (d.success && d.data) {
+          const s = d.data;
+          if (s.stream_title_tpl) setStreamTitle(s.stream_title_tpl);
+          if (s.default_privacy) setDefaultPrivacy(s.default_privacy as 'public'|'members'|'private');
+          setEmails({ sub: s.email_subs, tip: s.email_tips, follow: s.email_follows, raid: s.email_raids, pk: s.email_milestones });
+        }
+      })
+      .catch(() => {});
+  }, [token2]);
+
+  const save = () => {
+    if (token2) {
+      fetch('/api/user-settings', {
+        method: 'PUT',
+        headers: { 'Content-Type':'application/json', Authorization: `Bearer ${token2}` },
+        body: JSON.stringify({ streamTitleTpl: streamTitle, defaultPrivacy, emailTips: emails.tip, emailSubs: emails.sub, emailFollows: emails.follow, emailRaids: emails.raid, emailMilestones: emails.pk }),
+      }).catch(() => {});
+    }
+    setSaved(true); setTimeout(() => setSaved(false), 2500);
+  };
+
+  const AVATAR_COLORS = [C.gold, C.violet, C.emerald, C.crimson, C.sky, C.amber, C.accent];
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:20, animation:'fadeUp .35s ease' }}>
+      <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:'.08em', color:C.gold }}>⚙ SETTINGS</div>
+
+      <div style={{ display:'flex', gap:4, padding:'4px', background:C.bg2, borderRadius:9, border:`1px solid ${C.border}`, alignSelf:'flex-start', flexWrap:'wrap' }}>
+        {(['profile','stream','socials','emails'] as const).map(t => (
+          <button key={t} onClick={() => setSettingsTab(t)} style={{ background:settingsTab===t?C.goldSoft:'transparent', border:`1px solid ${settingsTab===t?C.goldDim:'transparent'}`, color:settingsTab===t?C.gold:C.ghost, borderRadius:6, padding:'0 16px', fontSize:11, fontFamily:"'IBM Plex Mono'", fontWeight:700, cursor:'pointer', textTransform:'uppercase', letterSpacing:'.06em', minHeight:36 }}>{t}</button>
+        ))}
+      </div>
+
+      {settingsTab === 'profile' && (
+        <div style={{ display:'flex', flexDirection:'column', gap:14 }}>
+          <Card>
+            <Lbl>AVATAR COLOR</Lbl>
+            <div style={{ display:'flex', gap:10, alignItems:'center', marginBottom:16 }}>
+              <div style={{ width:64, height:64, borderRadius:18, background:avatarColor, display:'flex', alignItems:'center', justifyContent:'center', fontSize:24, fontWeight:800, color:'#000', flexShrink:0 }}>T</div>
+              <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
+                {AVATAR_COLORS.map(col => (
+                  <button key={col} onClick={() => setAvatarColor(col)} style={{ width:32, height:32, borderRadius:10, background:col, border:`2px solid ${avatarColor===col?'#fff':col+'66'}`, cursor:'pointer' }} />
+                ))}
+              </div>
+            </div>
+            <Lbl>DISPLAY NAME</Lbl>
+            <input value={displayName} onChange={e => setDisplayName(e.target.value)} style={{ width:'100%', background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'9px 13px', fontSize:14, color:C.snow, fontWeight:700, outline:'none', marginBottom:14, boxSizing:'border-box' }} />
+            <Lbl>BIO</Lbl>
+            <textarea value={bio} onChange={e => setBio(e.target.value)} rows={3} style={{ width:'100%', background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'9px 13px', fontSize:12, color:C.snow, outline:'none', resize:'vertical', fontFamily:'inherit', lineHeight:1.5, boxSizing:'border-box' }} />
+          </Card>
+        </div>
+      )}
+
+      {settingsTab === 'stream' && (
+        <div style={{ display:'flex', flexDirection:'column', gap:14 }}>
+          <Card>
+            <Lbl>TITLE TEMPLATE</Lbl>
+            <div style={{ fontSize:10, color:C.dim, marginBottom:8 }}>Use {'{date}'} and {'{category}'} as placeholders</div>
+            <input value={streamTitle} onChange={e => setStreamTitle(e.target.value)} style={{ width:'100%', background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'9px 13px', fontSize:13, color:C.snow, outline:'none', marginBottom:14, boxSizing:'border-box' }} />
+            <Lbl>CATEGORY</Lbl>
+            <select value={category} onChange={e => setCategory(e.target.value as typeof category)} style={{ width:'100%', background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'9px 13px', fontSize:13, color:C.snow, outline:'none', marginBottom:14 }}>
+              {SETTING_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+            </select>
+            <Lbl>DEFAULT VISIBILITY</Lbl>
+            <div style={{ display:'flex', gap:8 }}>
+              {(['public','members','private'] as const).map(p => (
+                <button key={p} onClick={() => setDefaultPrivacy(p)} style={{ flex:1, background:defaultPrivacy===p?`${C.violet}22`:C.bg3, border:`1px solid ${defaultPrivacy===p?C.violet:C.border}`, borderRadius:8, padding:'9px 0', fontSize:11, fontWeight:700, color:defaultPrivacy===p?C.violet:C.ghost, cursor:'pointer', textTransform:'capitalize' }}>{p==='public'?'🌐 Public':p==='members'?'🎁 Members':'🔒 Private'}</button>
+              ))}
+            </div>
+          </Card>
+        </div>
+      )}
+
+      {settingsTab === 'socials' && (
+        <Card>
+          <Lbl>SOCIAL LINKS</Lbl>
+          <div style={{ display:'flex', flexDirection:'column', gap:10 }}>
+            {SOCIAL_PLATFORMS.map(sp => (
+              <div key={sp.key} style={{ display:'flex', alignItems:'center', gap:10 }}>
+                <div style={{ width:36, height:36, borderRadius:10, background:C.bg3, border:`1px solid ${C.border}`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:14, color:C.ghost, flexShrink:0, fontFamily:'monospace' }}>{sp.icon}</div>
+                <div style={{ flex:1 }}>
+                  <div style={{ fontSize:9, color:C.dim, marginBottom:3 }}>{sp.label.toUpperCase()}</div>
+                  <input value={socials[sp.key]??''} onChange={e => setSocials(s => ({...s,[sp.key]:e.target.value}))} placeholder={sp.placeholder} style={{ width:'100%', background:C.bg3, border:`1px solid ${C.border}`, borderRadius:7, padding:'7px 11px', fontSize:11, color:C.snow, outline:'none', boxSizing:'border-box' }} />
+                </div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      {settingsTab === 'emails' && (
+        <Card>
+          <Lbl>EMAIL NOTIFICATIONS</Lbl>
+          <div style={{ display:'flex', flexDirection:'column', gap:0 }}>
+            {([
+              { key:'sub',    label:'New subscriber',       icon:'🎁' },
+              { key:'tip',    label:'Tip received',         icon:'💰' },
+              { key:'follow', label:'New follower',         icon:'👋' },
+              { key:'raid',   label:'Raid incoming',        icon:'⚔️' },
+              { key:'pk',     label:'PK Battle challenge',  icon:'🔴' },
+            ] as const).map((item, i, arr) => (
+              <div key={item.key} style={{ display:'flex', alignItems:'center', gap:12, padding:'11px 0', borderBottom:i<arr.length-1?`1px solid ${C.border}`:'none' }}>
+                <span style={{ fontSize:18, width:28, textAlign:'center' }}>{item.icon}</span>
+                <span style={{ flex:1, fontSize:13, color:C.snow }}>{item.label}</span>
+                <button onClick={() => setEmails(e => ({...e,[item.key]:!e[item.key as keyof typeof e]}))} style={{ background:emails[item.key as keyof typeof emails]?`${C.emerald}22`:C.bg3, border:`1px solid ${emails[item.key as keyof typeof emails]?C.emerald:C.border}`, color:emails[item.key as keyof typeof emails]?C.emerald:C.ghost, borderRadius:7, padding:'4px 14px', fontSize:11, cursor:'pointer', fontWeight:700, minWidth:46 }}>
+                  {emails[item.key as keyof typeof emails] ? 'ON' : 'OFF'}
+                </button>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      <Btn variant="gold" full onClick={save}>{saved ? '✓ SAVED' : 'SAVE CHANGES'}</Btn>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// GIFT SHOP PAGE
+// ═══════════════════════════════════════════════════════════════════════════════
+
+interface Gift { id:string; icon:string; name:string; priceCents:number; active:boolean; }
+
+const DEFAULT_GIFTS: Gift[] = [
+  { id:'g1', icon:'💝', name:'Heart',      priceCents:50,    active:true  },
+  { id:'g2', icon:'🌟', name:'Star',       priceCents:100,   active:true  },
+  { id:'g3', icon:'🔥', name:'Fire',       priceCents:200,   active:true  },
+  { id:'g4', icon:'💎', name:'Diamond',    priceCents:500,   active:true  },
+  { id:'g5', icon:'👑', name:'Crown',      priceCents:1000,  active:true  },
+  { id:'g6', icon:'🚀', name:'Rocket',     priceCents:2000,  active:true  },
+  { id:'g7', icon:'💰', name:'Money Bag',  priceCents:5000,  active:false },
+  { id:'g8', icon:'🏆', name:'Trophy',     priceCents:10000, active:false },
+];
+
+const GIFT_ICONS = ['💝','🌟','🔥','💎','👑','🚀','💰','🏆','🎯','🎲','⚡','🌈','🦁','🐉','🎸','🏅'] as const;
+
+export function GiftShopPage() {
+  const token = localStorage.getItem('token');
+  const [gifts, setGifts] = useState<Gift[]>(DEFAULT_GIFTS);
+  const [editingId, setEditingId] = useState<string|null>(null);
+  const [addOpen, setAddOpen] = useState(false);
+  const [newIcon, setNewIcon] = useState<string>('🎯');
+  const [newName, setNewName] = useState('');
+  const [newPrice, setNewPrice] = useState('300');
+
+  useEffect(() => {
+    if (!token) return;
+    fetch('/api/gift-shop', { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.json())
+      .then(d => {
+        if (d.success && d.data.length > 0) {
+          setGifts(d.data.map((g: { id: number; icon: string; name: string; price_cents: number; active: boolean }) => ({
+            id: String(g.id), icon: g.icon, name: g.name, priceCents: g.price_cents, active: g.active,
+          })));
+        }
+      })
+      .catch(() => {});
+  }, [token]);
+
+  const updateGift = (id: string, patch: Partial<Gift>) => {
+    setGifts(gs => gs.map(g => g.id===id ? {...g,...patch} : g));
+    if (!token) return;
+    const { name, priceCents, active, icon } = patch;
+    fetch(`/api/gift-shop/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type':'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ name, priceCents, active, icon }),
+    }).catch(() => {});
+  };
+
+  const addGift = () => {
+    const price = Math.max(50, parseInt(newPrice, 10) || 50);
+    if (!token) {
+      setGifts(gs => [...gs, { id:`g${Date.now()}`, icon:newIcon, name:newName||'Custom', priceCents:price, active:true }]);
+    } else {
+      fetch('/api/gift-shop', {
+        method: 'POST',
+        headers: { 'Content-Type':'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ icon:newIcon, name:newName||'Custom', priceCents:price }),
+      }).then(r => r.json()).then(d => {
+        if (d.success) setGifts(gs => [...gs, { id:String(d.data.id), icon:d.data.icon, name:d.data.name, priceCents:d.data.price_cents, active:d.data.active }]);
+      }).catch(() => {});
+    }
+    setAddOpen(false); setNewName(''); setNewPrice('300');
+  };
+
+  const creatorTake = (priceCents: number) => priceCents - Math.floor(priceCents * 0.10);
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:20, animation:'fadeUp .35s ease' }}>
+      <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', flexWrap:'wrap', gap:10 }}>
+        <div>
+          <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:'.08em', color:C.gold }}>🎁 GIFT SHOP</div>
+          <div style={{ fontSize:12, color:C.dim }}>Configure virtual gifts viewers can send — you keep 90%</div>
+        </div>
+        <Btn variant="gold" size="sm" onClick={() => setAddOpen(o => !o)}>+ Add Gift</Btn>
+      </div>
+
+      {addOpen && (
+        <Card>
+          <Lbl>NEW GIFT</Lbl>
+          <div style={{ display:'flex', gap:10, flexWrap:'wrap', marginBottom:12 }}>
+            {GIFT_ICONS.map(ic => (
+              <button key={ic} onClick={() => setNewIcon(ic)} style={{ width:38, height:38, borderRadius:10, background:newIcon===ic?C.goldSoft:C.bg3, border:`1px solid ${newIcon===ic?C.goldDim:C.border}`, fontSize:20, cursor:'pointer' }}>{ic}</button>
+            ))}
+          </div>
+          <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:10, marginBottom:12 }}>
+            <div>
+              <Lbl>NAME</Lbl>
+              <input value={newName} onChange={e => setNewName(e.target.value)} placeholder="Gift name" style={{ width:'100%', background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'8px 12px', fontSize:13, color:C.snow, outline:'none', boxSizing:'border-box' }} />
+            </div>
+            <div>
+              <Lbl>PRICE (cents)</Lbl>
+              <input type="number" value={newPrice} onChange={e => setNewPrice(e.target.value)} min={1} style={{ width:'100%', background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'8px 12px', fontSize:13, color:C.snow, outline:'none', boxSizing:'border-box' }} />
+            </div>
+          </div>
+          <div style={{ display:'flex', gap:8 }}>
+            <Btn variant="gold" size="sm" onClick={addGift}>Add Gift</Btn>
+            <Btn variant="ghost" size="sm" onClick={() => setAddOpen(false)}>Cancel</Btn>
+          </div>
+        </Card>
+      )}
+
+      <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fill,minmax(220px,1fr))', gap:12 }}>
+        {gifts.map(g => {
+          const take = creatorTake(g.priceCents);
+          const isEditing = editingId === g.id;
+          return (
+            <div key={g.id} style={{ background:C.bg2, border:`1px solid ${g.active?C.gold+'33':C.border}`, borderRadius:14, overflow:'hidden', opacity:g.active?1:0.55 }}>
+              <div style={{ background:`linear-gradient(135deg,${C.bg3},${C.bg2})`, padding:'20px', display:'flex', flexDirection:'column', alignItems:'center', gap:8 }}>
+                <div style={{ fontSize:40 }}>{g.icon}</div>
+                {isEditing ? (
+                  <input value={g.name} onChange={e => updateGift(g.id, {name:e.target.value})} style={{ background:'transparent', border:`1px solid ${C.gold}`, borderRadius:6, padding:'3px 8px', fontSize:14, fontWeight:700, color:C.snow, textAlign:'center', outline:'none', width:'100%', boxSizing:'border-box' }} />
+                ) : (
+                  <div style={{ fontSize:14, fontWeight:700, color:C.snow }}>{g.name}</div>
+                )}
+              </div>
+              <div style={{ padding:'10px 14px' }}>
+                {isEditing ? (
+                  <div style={{ display:'flex', gap:6, alignItems:'center', marginBottom:8 }}>
+                    <span style={{ fontSize:11, color:C.dim }}>¢</span>
+                    <input type="number" value={g.priceCents} onChange={e => updateGift(g.id, {priceCents:Math.max(1,parseInt(e.target.value,10)||1)})} style={{ flex:1, background:C.bg3, border:`1px solid ${C.border}`, borderRadius:6, padding:'5px 8px', fontSize:13, color:C.snow, outline:'none' }} />
+                  </div>
+                ) : (
+                  <div style={{ display:'flex', justifyContent:'space-between', marginBottom:8 }}>
+                    <span style={{ fontFamily:"'Orbitron'", fontSize:15, fontWeight:700, color:C.gold }}>${(g.priceCents/100).toFixed(2)}</span>
+                    <span style={{ fontSize:10, color:C.emerald }}>You earn ${(take/100).toFixed(2)}</span>
+                  </div>
+                )}
+                <div style={{ display:'flex', gap:6 }}>
+                  <button onClick={() => setEditingId(isEditing?null:g.id)} style={{ flex:1, background:isEditing?`${C.gold}22`:C.bg3, border:`1px solid ${isEditing?C.gold:C.border}`, color:isEditing?C.gold:C.ghost, borderRadius:7, padding:'5px 0', fontSize:10, fontWeight:700, cursor:'pointer' }}>{isEditing?'✓ Save':'✏ Edit'}</button>
+                  <button onClick={() => updateGift(g.id, {active:!g.active})} style={{ flex:1, background:g.active?`${C.emerald}18`:C.bg3, border:`1px solid ${g.active?C.emerald:C.border}`, color:g.active?C.emerald:C.ghost, borderRadius:7, padding:'5px 0', fontSize:10, fontWeight:700, cursor:'pointer' }}>{g.active?'ON':'OFF'}</button>
+                  <button onClick={() => {
+                    setGifts(gs => gs.filter(x => x.id!==g.id));
+                    if (token) fetch(`/api/gift-shop/${g.id}`, { method:'DELETE', headers:{ Authorization:`Bearer ${token}` } }).catch(()=>{});
+                  }} style={{ background:C.bg3, border:`1px solid ${C.border}`, color:C.dim, borderRadius:7, padding:'5px 8px', fontSize:10, cursor:'pointer' }}>🗑</button>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// DASHBOARD PAGE
+// ═══════════════════════════════════════════════════════════════════════════════
+
+const NEXT_STREAM_MS = new Date('2026-12-13T14:00:00').getTime();
+
+export function DashboardPage() {
+  const app = useApp();
+  const totalRevenue = app?.totalRevenue ?? 0;
+  const [countdown, setCountdown] = useState(() => Math.max(0, Math.floor((NEXT_STREAM_MS - Date.now()) / 1000)));
+  useEffect(() => {
+    const id = setInterval(() => setCountdown(Math.max(0, Math.floor((NEXT_STREAM_MS - Date.now()) / 1000))), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  const fmtCD = (s: number) => {
+    const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+    return d > 0 ? `${d}d ${h}h ${m}m` : `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;
+  };
+
+  const DASH_STATS = [
+    { label:"Today's Revenue", value:`$${(totalRevenue/100).toFixed(2)}`, icon:'💰', color:C.gold    },
+    { label:'Live Viewers',    value:'47',                                 icon:'👁',  color:C.emerald },
+    { label:'New Subs',        value:'3',                                  icon:'🎁',  color:C.violet  },
+    { label:'New Followers',   value:'12',                                 icon:'👋',  color:C.sky     },
+  ];
+
+  const QUICK = [
+    { label:'🎬 Go Live',    page:'panel',      variant:'gold'   as const },
+    { label:'📊 Analytics', page:'analytics',  variant:'ghost'  as const },
+    { label:'📅 Schedule',  page:'schedule',   variant:'ghost'  as const },
+    { label:'🏆 Leaderboard',page:'leaderboard',variant:'ghost' as const },
+  ];
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:20, animation:'fadeUp .35s ease' }}>
+      <div>
+        <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:'.08em', color:C.gold }}>🏠 HOME</div>
+        <div style={{ fontSize:12, color:C.dim }}>Welcome back, {app?.username ?? 'Creator'}</div>
+      </div>
+
+      {/* Stream status */}
+      <div style={{ background:`linear-gradient(135deg,${C.bg2},${C.bg3})`, border:`1px solid ${C.border}`, borderRadius:14, padding:'16px 20px', display:'flex', alignItems:'center', justifyContent:'space-between', flexWrap:'wrap', gap:12 }}>
+        <div style={{ display:'flex', alignItems:'center', gap:12 }}>
+          <div style={{ width:12, height:12, borderRadius:99, background:C.dim }} />
+          <div>
+            <div style={{ fontSize:16, fontFamily:"'Bebas Neue'", color:C.ghost, letterSpacing:1 }}>OFFLINE</div>
+            <div style={{ fontSize:10, color:C.dim }}>Head to PANEL to start streaming</div>
+          </div>
+        </div>
+        <Btn variant="gold" size="sm" onClick={() => app?.navigate?.('panel')}>🎬 Go Live</Btn>
+      </div>
+
+      {/* KPI strip */}
+      <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fill,minmax(140px,1fr))', gap:10 }}>
+        {DASH_STATS.map(s => (
+          <div key={s.label} style={{ background:C.bg2, border:`1px solid ${s.color}22`, borderRadius:12, padding:'14px 16px' }}>
+            <div style={{ fontSize:22, marginBottom:6 }}>{s.icon}</div>
+            <div style={{ fontFamily:"'Orbitron'", fontSize:17, fontWeight:700, color:s.color, marginBottom:3 }}>{s.value}</div>
+            <div style={{ fontSize:10, color:C.dim }}>{s.label}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* Quick actions */}
+      <Card>
+        <Lbl>QUICK ACTIONS</Lbl>
+        <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
+          {QUICK.map(q => (
+            <Btn key={q.page} variant={q.variant} size="sm" onClick={() => app?.navigate?.(q.page)}>{q.label}</Btn>
+          ))}
+        </div>
+      </Card>
+
+      {/* Next stream */}
+      <Card>
+        <Lbl>NEXT SCHEDULED STREAM</Lbl>
+        <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', flexWrap:'wrap', gap:10 }}>
+          <div>
+            <div style={{ fontSize:14, fontWeight:700, color:C.snow, marginBottom:3 }}>Washington Classic 2027</div>
+            <div style={{ fontSize:11, color:C.dim }}>📅 Dec 13, 2026 · 2:00 PM</div>
+          </div>
+          <div style={{ textAlign:'right' }}>
+            <div style={{ fontFamily:"'Orbitron'", fontSize:20, fontWeight:700, color:C.gold }}>{fmtCD(countdown)}</div>
+            <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'" }}>TIME REMAINING</div>
+          </div>
+        </div>
+      </Card>
+
+      {/* Recent activity */}
+      <Card>
+        <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:12 }}>
+          <Lbl>RECENT ACTIVITY</Lbl>
+          <Btn variant="ghost" size="sm" onClick={() => app?.navigate?.('notifications')}>See all →</Btn>
+        </div>
+        <div style={{ display:'flex', flexDirection:'column', gap:6 }}>
+          {DEMO_NOTIFS.slice(0,5).map(n => {
+            const meta = NOTIF_META[n.type];
+            return (
+              <div key={n.id} style={{ display:'flex', alignItems:'center', gap:10, padding:'9px 12px', background:n.read?C.bg3:`${meta.color}0A`, border:`1px solid ${n.read?C.border:meta.color+'22'}`, borderRadius:9 }}>
+                <span style={{ fontSize:16 }}>{meta.icon}</span>
+                <div style={{ flex:1, minWidth:0 }}>
+                  <div style={{ fontSize:12, color:C.snow, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}><span style={{ fontWeight:700, color:meta.color }}>{n.user}</span> {n.detail}</div>
+                </div>
+                <div style={{ fontSize:9, color:C.dim, flexShrink:0 }}>{n.ts}</div>
+                {!n.read && <div style={{ width:6, height:6, borderRadius:99, background:meta.color, flexShrink:0 }} />}
+              </div>
+            );
+          })}
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// CHAT MODERATION PAGE
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export function ChatModPage() {
+  const [slowMode, setSlowMode] = useState(false);
+  const [slowDelay, setSlowDelay] = useState(5);
+  const [subOnly, setSubOnly] = useState(false);
+  const [emoteOnly, setEmoteOnly] = useState(false);
+  const [bannedWords, setBannedWords] = useState(['spam', 'bot', 'scam', 'gg ez']);
+  const [wordInput, setWordInput] = useState('');
+  const [bannedUsers, setBannedUsers] = useState(['@troll_123', '@spam_bot']);
+  const [banInput, setBanInput] = useState('');
+  const [mods, setMods] = useState(['@OfficialMod1', '@BibleBoss', '@ChessKing22']);
+  const [modInput, setModInput] = useState('');
+
+  const addWord = () => {
+    const w = wordInput.trim().toLowerCase();
+    if (w && !bannedWords.includes(w)) setBannedWords(ws => [...ws, w]);
+    setWordInput('');
+  };
+  const addBan = () => {
+    const u = banInput.trim();
+    if (u && !bannedUsers.includes(u)) setBannedUsers(us => [...us, u]);
+    setBanInput('');
+  };
+  const addMod = () => {
+    const m = modInput.trim();
+    if (m && !mods.includes(m)) setMods(ms => [...ms, m]);
+    setModInput('');
+  };
+
+  const ToggleRow = ({ label, icon, on, onToggle }: { label:string; icon:string; on:boolean; onToggle:()=>void }) => (
+    <div style={{ display:'flex', alignItems:'center', gap:12, padding:'11px 0', borderBottom:`1px solid ${C.border}` }}>
+      <span style={{ fontSize:18, width:28, textAlign:'center' }}>{icon}</span>
+      <span style={{ flex:1, fontSize:13, color:C.snow }}>{label}</span>
+      <button onClick={onToggle} style={{ background:on?`${C.emerald}22`:C.bg3, border:`1px solid ${on?C.emerald:C.border}`, color:on?C.emerald:C.ghost, borderRadius:7, padding:'4px 14px', fontSize:11, cursor:'pointer', fontWeight:700, minWidth:46 }}>{on?'ON':'OFF'}</button>
+    </div>
+  );
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:20, animation:'fadeUp .35s ease' }}>
+      <div>
+        <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:'.08em', color:C.gold }}>🛡 CHAT MOD</div>
+        <div style={{ fontSize:12, color:C.dim }}>Manage your chat environment and moderation settings</div>
+      </div>
+
+      <Card>
+        <Lbl>STREAM SETTINGS</Lbl>
+        <ToggleRow label="Slow Mode" icon="⏱" on={slowMode} onToggle={() => setSlowMode(v => !v)} />
+        {slowMode && (
+          <div style={{ display:'flex', gap:6, padding:'8px 0 4px', paddingLeft:40 }}>
+            <div style={{ fontSize:10, color:C.dim, alignSelf:'center', marginRight:4 }}>Delay:</div>
+            {[3,5,10,30].map(d => (
+              <button key={d} onClick={() => setSlowDelay(d)} style={{ background:slowDelay===d?`${C.violet}22`:C.bg3, border:`1px solid ${slowDelay===d?C.violet:C.border}`, color:slowDelay===d?C.violet:C.ghost, borderRadius:6, padding:'4px 12px', fontSize:11, fontWeight:700, cursor:'pointer' }}>{d}s</button>
+            ))}
+          </div>
+        )}
+        <ToggleRow label="Subscriber-Only Mode" icon="🎁" on={subOnly} onToggle={() => setSubOnly(v => !v)} />
+        <div style={{ borderBottom:'none' }}>
+          <ToggleRow label="Emote-Only Mode" icon="😀" on={emoteOnly} onToggle={() => setEmoteOnly(v => !v)} />
+        </div>
+      </Card>
+
+      <Card>
+        <Lbl>BANNED WORDS</Lbl>
+        <div style={{ display:'flex', flexWrap:'wrap', gap:6, marginBottom:10 }}>
+          {bannedWords.map(w => (
+            <div key={w} style={{ background:`${C.crimson}18`, border:`1px solid ${C.crimson}44`, borderRadius:7, padding:'3px 10px', display:'flex', alignItems:'center', gap:6 }}>
+              <span style={{ fontSize:11, color:C.crimson, fontFamily:"'IBM Plex Mono'" }}>{w}</span>
+              <button onClick={() => setBannedWords(ws => ws.filter(x => x!==w))} style={{ background:'none', border:'none', color:C.crimson, cursor:'pointer', fontSize:12, padding:0, lineHeight:1 }}>×</button>
+            </div>
+          ))}
+        </div>
+        <div style={{ display:'flex', gap:8 }}>
+          <input value={wordInput} onChange={e => setWordInput(e.target.value)} onKeyDown={e => e.key==='Enter' && addWord()} placeholder="Add word or phrase…" style={{ flex:1, background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'8px 12px', fontSize:12, color:C.snow, outline:'none' }} />
+          <Btn variant="ghost" size="sm" onClick={addWord}>+ Add</Btn>
+        </div>
+      </Card>
+
+      <Card>
+        <Lbl>BANNED USERS</Lbl>
+        <div style={{ display:'flex', flexDirection:'column', gap:6, marginBottom:10 }}>
+          {bannedUsers.map(u => (
+            <div key={u} style={{ display:'flex', alignItems:'center', gap:10, padding:'8px 12px', background:C.bg3, border:`1px solid ${C.border}`, borderRadius:9 }}>
+              <span style={{ flex:1, fontSize:12, color:C.snow, fontFamily:"'IBM Plex Mono'" }}>{u}</span>
+              <Btn variant="ghost" size="sm" style={{ color:C.emerald }} onClick={() => setBannedUsers(us => us.filter(x => x!==u))}>Unban</Btn>
+            </div>
+          ))}
+        </div>
+        <div style={{ display:'flex', gap:8 }}>
+          <input value={banInput} onChange={e => setBanInput(e.target.value)} onKeyDown={e => e.key==='Enter' && addBan()} placeholder="@username to ban…" style={{ flex:1, background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'8px 12px', fontSize:12, color:C.snow, outline:'none' }} />
+          <Btn variant="ghost" size="sm" style={{ color:C.crimson }} onClick={addBan}>Ban</Btn>
+        </div>
+      </Card>
+
+      <Card>
+        <Lbl>MODERATORS</Lbl>
+        <div style={{ display:'flex', flexDirection:'column', gap:6, marginBottom:10 }}>
+          {mods.map(m => (
+            <div key={m} style={{ display:'flex', alignItems:'center', gap:10, padding:'8px 12px', background:C.bg3, border:`1px solid ${C.border}`, borderRadius:9 }}>
+              <div style={{ width:32, height:32, borderRadius:9, background:`${C.violet}22`, border:`1px solid ${C.violet}44`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:13, fontWeight:700, color:C.violet, flexShrink:0 }}>{(m[1]??'?').toUpperCase()}</div>
+              <span style={{ flex:1, fontSize:12, color:C.snow }}>{m}</span>
+              <span style={{ fontSize:9, background:`${C.violet}22`, color:C.violet, borderRadius:5, padding:'2px 7px', fontWeight:700 }}>MOD</span>
+              <Btn variant="ghost" size="sm" style={{ color:C.dim }} onClick={() => setMods(ms => ms.filter(x => x!==m))}>✕</Btn>
+            </div>
+          ))}
+        </div>
+        <div style={{ display:'flex', gap:8 }}>
+          <input value={modInput} onChange={e => setModInput(e.target.value)} onKeyDown={e => e.key==='Enter' && addMod()} placeholder="@username to add as mod…" style={{ flex:1, background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'8px 12px', fontSize:12, color:C.snow, outline:'none' }} />
+          <Btn variant="violet" size="sm" onClick={addMod}>+ Add Mod</Btn>
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// RECORDINGS PAGE
+// ═══════════════════════════════════════════════════════════════════════════════
+
+interface RecordingSession {
+  id: string; title: string; date: string; durationMins: number;
+  status: 'complete' | 'failed' | 'live'; sizeMB: number; retentionDays: number;
+}
+
+const DEMO_RECORDINGS: RecordingSession[] = [
+  { id:'rec1', title:'Washington Classic 2026',  date:'Dec 10, 2026', durationMins:154, status:'complete', sizeMB:4820, retentionDays:29 },
+  { id:'rec2', title:'Members Q&A — Dec 8',       date:'Dec 8, 2026',  durationMins:72,  status:'complete', sizeMB:2240, retentionDays:27 },
+  { id:'rec3', title:'Friday Night Stream',       date:'Dec 5, 2026',  durationMins:210, status:'complete', sizeMB:6400, retentionDays:24 },
+  { id:'rec4', title:'PK Battle Special',         date:'Nov 28, 2026', durationMins:95,  status:'complete', sizeMB:2900, retentionDays:17 },
+  { id:'rec5', title:'Late Night Q&A',            date:'Nov 15, 2026', durationMins:88,  status:'complete', sizeMB:2700, retentionDays:4  },
+];
+
+export function RecordingsPage() {
+  const [recordings, setRecordings] = useState<RecordingSession[]>(DEMO_RECORDINGS);
+  const app = useApp();
+
+  const fmtMins = (m: number) => `${Math.floor(m/60)}h ${m%60}m`;
+  const fmtSize = (mb: number) => mb >= 1024 ? `${(mb/1024).toFixed(1)} GB` : `${mb} MB`;
+  const retColor = (d: number) => d < 1 ? C.crimson : d < 7 ? C.amber : C.emerald;
+  const totalMB = recordings.reduce((s, r) => s + r.sizeMB, 0);
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:20, animation:'fadeUp .35s ease' }}>
+      <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', flexWrap:'wrap', gap:10 }}>
+        <div>
+          <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:'.08em', color:C.gold }}>⏺ RECORDINGS</div>
+          <div style={{ fontSize:12, color:C.dim }}>{recordings.length} sessions · {fmtSize(totalMB)} total · 30-day retention</div>
+        </div>
+        <div style={{ fontSize:10, color:C.amber, background:`${C.amber}18`, border:`1px solid ${C.amber}44`, borderRadius:7, padding:'5px 12px' }}>⚠ Recordings expiring soon: 1</div>
+      </div>
+
+      <div style={{ display:'flex', flexDirection:'column', gap:10 }}>
+        {recordings.map(r => {
+          const rc = retColor(r.retentionDays);
+          return (
+            <div key={r.id} style={{ background:C.bg2, border:`1px solid ${r.retentionDays < 7 ? rc+'44' : C.border}`, borderRadius:14, padding:'16px 18px' }}>
+              <div style={{ display:'flex', alignItems:'flex-start', justifyContent:'space-between', flexWrap:'wrap', gap:10, marginBottom:12 }}>
+                <div>
+                  <div style={{ fontSize:14, fontWeight:700, color:C.snow, marginBottom:3 }}>{r.title}</div>
+                  <div style={{ display:'flex', gap:10, alignItems:'center', flexWrap:'wrap' }}>
+                    <span style={{ fontSize:10, color:C.dim }}>📅 {r.date}</span>
+                    <span style={{ fontSize:10, color:C.dim }}>⏱ {fmtMins(r.durationMins)}</span>
+                    <span style={{ fontSize:10, color:C.dim }}>💾 {fmtSize(r.sizeMB)}</span>
+                    <span style={{ background:`${rc}22`, color:rc, borderRadius:5, padding:'1px 8px', fontSize:9, fontWeight:800 }}>
+                      {r.retentionDays < 1 ? '⚠ EXPIRING TODAY' : r.retentionDays < 7 ? `⚠ ${r.retentionDays}d left` : `✓ ${r.retentionDays}d left`}
+                    </span>
+                  </div>
+                </div>
+                <span style={{ background:r.status==='complete'?`${C.emerald}22`:`${C.amber}22`, color:r.status==='complete'?C.emerald:C.amber, borderRadius:6, padding:'2px 10px', fontSize:9, fontWeight:800, flexShrink:0 }}>
+                  {r.status.toUpperCase()}
+                </span>
+              </div>
+              <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
+                <Btn variant="ghost" size="sm" onClick={() => window.open(`https://seewhylive.online/api/recordings/${r.id}/download`)}>⬇ Download</Btn>
+                <Btn variant="ghost" size="sm" onClick={() => app?.navigate?.('clips')}>✂ Create Clip</Btn>
+                <Btn variant="ghost" size="sm" style={{ color:C.crimson }} onClick={() => setRecordings(rs => rs.filter(x => x.id!==r.id))}>🗑 Delete</Btn>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {recordings.length === 0 && (
+        <div style={{ textAlign:'center', padding:'40px 0' }}>
+          <div style={{ fontSize:36, marginBottom:12 }}>⏺</div>
+          <div style={{ fontSize:13, color:C.ghost }}>No recordings yet</div>
+          <div style={{ fontSize:11, color:C.dim, marginTop:4 }}>Recordings appear here automatically when you go live</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// STREAM KEY PAGE
+// ═══════════════════════════════════════════════════════════════════════════════
+
+const SW_SOFTWARE_GUIDES = {
+  obs: [
+    { label:'Service',    value:'Custom RTMP'                      },
+    { label:'Server',     value:'rtmp://seewhylive.online/live'    },
+    { label:'Stream Key', value:'<your stream key>'                },
+  ],
+  streamlabs: [
+    { label:'Stream Type', value:'Custom RTMP'                     },
+    { label:'URL',         value:'rtmp://seewhylive.online/live'   },
+    { label:'Stream Key',  value:'<your stream key>'               },
+  ],
+  larix: [
+    { label:'URL (with key)', value:'rtmp://seewhylive.online/live/<key>' },
+    { label:'Transport',      value:'TCP'                           },
+    { label:'Video codec',    value:'H.264'                        },
+  ],
+} as const;
+
+export function StreamKeyPage() {
+  const token = localStorage.getItem('token');
+  const [streamKey, setStreamKey] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [revealed, setRevealed] = useState(false);
+  const [rotating, setRotating] = useState(false);
+  const [rotated, setRotated] = useState(false);
+  const [copied, setCopied] = useState<string|null>(null);
+
+  useEffect(() => {
+    if (!token) { setLoading(false); return; }
+    fetch('/api/stream-key', { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.json())
+      .then(d => { if (d.success) setStreamKey(d.data.key); })
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  }, [token]);
+  const [softTab, setSoftTab] = useState<'obs'|'streamlabs'|'larix'>('obs');
+
+  const rtmpServer = 'rtmp://seewhylive.online/live';
+  const rtmpFull   = `${rtmpServer}/${streamKey}`;
+  const whipUrl    = `https://seewhylive.online/api/whip/${streamKey}`;
+
+  const copy = (text: string, label: string) => {
+    navigator.clipboard.writeText(text);
+    setCopied(label);
+    setTimeout(() => setCopied(null), 2000);
+  };
+
+  const CopyBtn = ({ text, label }: { text: string; label: string }) => (
+    <button onClick={() => copy(text, label)} style={{ background:copied===label?`${C.emerald}22`:C.bg3, border:`1px solid ${copied===label?C.emerald:C.border}`, color:copied===label?C.emerald:C.ghost, borderRadius:7, padding:'4px 12px', fontSize:10, cursor:'pointer', fontWeight:700, flexShrink:0 }}>
+      {copied===label ? '✓' : '📋'}
+    </button>
+  );
+
+  const guides = SW_SOFTWARE_GUIDES[softTab];
+
+  if (loading) return <div style={{ color:C.dim, padding:32, textAlign:'center' }}>Loading…</div>;
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:20, animation:'fadeUp .35s ease' }}>
+      <div>
+        <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:'.08em', color:C.gold }}>🔑 STREAM KEY</div>
+        <div style={{ fontSize:12, color:C.dim }}>Your RTMP credentials — keep these private</div>
+      </div>
+
+      <Card>
+        <Lbl>STREAM KEY</Lbl>
+        <div style={{ display:'flex', gap:8, marginBottom:12 }}>
+          <div style={{ flex:1, background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'9px 13px', fontFamily:"'IBM Plex Mono'", fontSize:11, color:C.sky, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>
+            {streamKey ? (revealed ? streamKey : '●'.repeat(Math.min(streamKey.length, 28))) : '—'}
+          </div>
+          <button onClick={() => setRevealed(v => !v)} style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'0 12px', cursor:'pointer', fontSize:14 }}>{revealed ? '🙈' : '👁'}</button>
+          <CopyBtn text={streamKey} label="key" />
+        </div>
+        {!rotating ? (
+          <Btn variant="ghost" size="sm" style={{ color:C.amber }} onClick={() => setRotating(true)}>🔄 Rotate Key</Btn>
+        ) : (
+          <div style={{ background:`${C.crimson}0A`, border:`1px solid ${C.crimson}33`, borderRadius:9, padding:'12px 14px' }}>
+            <div style={{ fontSize:12, color:C.snow, marginBottom:10 }}>⚠️ Rotating your key will disconnect any active stream software. Update OBS/Streamlabs after rotating.</div>
+            <div style={{ display:'flex', gap:8 }}>
+              <Btn variant="ghost" size="sm" style={{ color:C.crimson }} onClick={() => {
+            if (!token) return;
+            fetch('/api/stream-key/rotate', { method:'POST', headers:{ Authorization:`Bearer ${token}` } })
+              .then(r => r.json()).then(d => { if (d.success) setStreamKey(d.data.key); })
+              .catch(() => {});
+            setRotated(true); setRotating(false); setRevealed(false);
+          }}>Confirm Rotate</Btn>
+              <Btn variant="ghost" size="sm" onClick={() => setRotating(false)}>Cancel</Btn>
+            </div>
+          </div>
+        )}
+        {rotated && <div style={{ fontSize:11, color:C.emerald, marginTop:8 }}>✓ Key rotated — update your streaming software</div>}
+      </Card>
+
+      <Card>
+        <Lbl>INGEST ENDPOINTS</Lbl>
+        {[
+          { label:'RTMP Server', value:rtmpServer, id:'server' },
+          { label:'Full RTMP URL', value:rtmpFull, id:'full'   },
+          { label:'WHIP (Browser)', value:whipUrl, id:'whip'   },
+        ].map(row => (
+          <div key={row.id} style={{ marginBottom:10 }}>
+            <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'", marginBottom:4 }}>{row.label}</div>
+            <div style={{ display:'flex', gap:8 }}>
+              <div style={{ flex:1, background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'8px 12px', fontFamily:"'IBM Plex Mono'", fontSize:10, color:C.sky, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{row.value}</div>
+              <CopyBtn text={row.value} label={row.id} />
+            </div>
+          </div>
+        ))}
+      </Card>
+
+      <Card>
+        <Lbl>SOFTWARE SETUP</Lbl>
+        <div style={{ display:'flex', gap:4, marginBottom:14, padding:'4px', background:C.bg3, borderRadius:8, alignSelf:'flex-start' }}>
+          {(['obs','streamlabs','larix'] as const).map(t => (
+            <button key={t} onClick={() => setSoftTab(t)} style={{ background:softTab===t?C.goldSoft:'transparent', border:`1px solid ${softTab===t?C.goldDim:'transparent'}`, color:softTab===t?C.gold:C.ghost, borderRadius:6, padding:'4px 14px', fontSize:11, fontFamily:"'IBM Plex Mono'", fontWeight:700, cursor:'pointer' }}>
+              {t==='obs'?'OBS':t==='streamlabs'?'Streamlabs':'Larix'}
+            </button>
+          ))}
+        </div>
+        <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
+          {guides.map((row, i) => (
+            <div key={i} style={{ display:'grid', gridTemplateColumns:'130px 1fr', gap:10, alignItems:'center', padding:'8px 0', borderBottom:i<guides.length-1?`1px solid ${C.border}`:'none' }}>
+              <div style={{ fontSize:10, color:C.dim, fontFamily:"'IBM Plex Mono'" }}>{row.label.toUpperCase()}</div>
+              <div style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:7, padding:'6px 10px', fontFamily:"'IBM Plex Mono'", fontSize:11, color:C.sky }}>{row.value.includes('<key>') ? row.value.replace('<key>', streamKey) : row.value}</div>
+            </div>
+          ))}
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// PAYWALL PAGE
+// ═══════════════════════════════════════════════════════════════════════════════
+
+type PwTier = 'free' | 'fan' | 'supporter' | 'rideordie';
+const PW_TIERS: { key: PwTier; label: string; price: string; color: string }[] = [
+  { key:'free',      label:'Free',         price:'$0',    color:C.ghost  },
+  { key:'fan',       label:'Fan',          price:'$5/mo', color:C.sky    },
+  { key:'supporter', label:'Supporter',    price:'$10/mo',color:C.amber  },
+  { key:'rideordie', label:'Ride or Die',  price:'$20/mo',color:C.accent },
+];
+const PW_CONTENT = [
+  { key:'live',    label:'Live Streams',      icon:'🔴' },
+  { key:'vods',    label:'Recorded VODs',     icon:'📹' },
+  { key:'posts',   label:'Video Posts',       icon:'🎞' },
+  { key:'audio',   label:'Audio Rooms',       icon:'🎙' },
+  { key:'clips',   label:'Exclusive Clips',   icon:'✂' },
+] as const;
+
+export function PaywallPage() {
+  const [rules, setRules] = useState<Record<string, PwTier>>({ live:'free', vods:'fan', posts:'fan', audio:'supporter', clips:'rideordie' });
+  const [preview, setPreview] = useState<number>(30);
+  const [saved, setSaved] = useState(false);
+
+  const setRule = (key: string, tier: PwTier) => setRules(r => ({ ...r, [key]: tier }));
+  const save = () => { setSaved(true); setTimeout(() => setSaved(false), 2500); };
+
+  const tierIndex = (t: PwTier) => PW_TIERS.findIndex(x => x.key===t);
+  const tierFor = (key: string) => PW_TIERS.find(t => t.key===rules[key]);
+
+  const gatedCount = Object.values(rules).filter(v => v !== 'free').length;
+  const potentialMRR = 500 * 5 + 200 * 10 + 50 * 20;
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:20, animation:'fadeUp .35s ease' }}>
+      <div>
+        <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:'.08em', color:C.gold }}>🔒 PAYWALL</div>
+        <div style={{ fontSize:12, color:C.dim }}>Gate content by subscriber tier — configure access for each content type</div>
+      </div>
+
+      <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fill,minmax(140px,1fr))', gap:10 }}>
+        {[
+          { label:'Gated content types', value:`${gatedCount} / ${PW_CONTENT.length}`, color:C.violet },
+          { label:'Potential MRR',        value:`$${(potentialMRR/100).toFixed(0)}`,    color:C.gold   },
+          { label:'Creator keep',         value:'90%',                                  color:C.emerald},
+        ].map(s => (
+          <div key={s.label} style={{ background:C.bg2, border:`1px solid ${s.color}22`, borderRadius:12, padding:'14px 16px' }}>
+            <div style={{ fontFamily:"'Orbitron'", fontSize:17, fontWeight:700, color:s.color, marginBottom:4 }}>{s.value}</div>
+            <div style={{ fontSize:10, color:C.dim }}>{s.label}</div>
+          </div>
+        ))}
+      </div>
+
+      <Card>
+        <Lbl>PREVIEW WINDOW</Lbl>
+        <div style={{ fontSize:11, color:C.ghost, marginBottom:10 }}>How long free viewers can watch before the paywall appears</div>
+        <div style={{ display:'flex', gap:8 }}>
+          {[0, 30, 60, 300].map(s => (
+            <button key={s} onClick={() => setPreview(s)} style={{ flex:1, background:preview===s?`${C.violet}22`:C.bg3, border:`1px solid ${preview===s?C.violet:C.border}`, borderRadius:8, padding:'9px 0', fontSize:12, fontWeight:700, color:preview===s?C.violet:C.ghost, cursor:'pointer' }}>
+              {s===0?'None':s<60?`${s}s`:s===60?'1 min':'5 min'}
+            </button>
+          ))}
+        </div>
+      </Card>
+
+      <Card>
+        <Lbl>ACCESS RULES</Lbl>
+        <div style={{ display:'flex', flexDirection:'column', gap:0 }}>
+          {PW_CONTENT.map((c, ci) => {
+            const tf = tierFor(c.key);
+            const isGated = rules[c.key] !== 'free';
+            return (
+              <div key={c.key} style={{ padding:'12px 0', borderBottom:ci<PW_CONTENT.length-1?`1px solid ${C.border}`:'none' }}>
+                <div style={{ display:'flex', alignItems:'center', gap:10, marginBottom:10 }}>
+                  <span style={{ fontSize:18 }}>{c.icon}</span>
+                  <span style={{ flex:1, fontSize:13, color:C.snow, fontWeight:600 }}>{c.label}</span>
+                  <span style={{ background:isGated?`${tf?.color??C.ghost}22`:C.bg3, color:isGated?tf?.color??C.ghost:C.dim, borderRadius:6, padding:'2px 10px', fontSize:9, fontWeight:800 }}>
+                    {isGated ? `🔒 ${tf?.label?.toUpperCase()}+` : '🌐 PUBLIC'}
+                  </span>
+                </div>
+                <div style={{ display:'flex', gap:6, paddingLeft:28 }}>
+                  {PW_TIERS.map((t, ti) => (
+                    <button key={t.key} onClick={() => setRule(c.key, t.key)} style={{ flex:1, background:rules[c.key]===t.key?`${t.color}22`:C.bg3, border:`1px solid ${rules[c.key]===t.key?t.color:C.border}`, borderRadius:7, padding:'5px 0', fontSize:9, fontWeight:700, color:rules[c.key]===t.key?t.color:C.ghost, cursor:'pointer', opacity:tierIndex(rules[c.key] as PwTier)<ti?0.4:1 }}>{t.label}</button>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </Card>
+
+      <Btn variant="gold" full onClick={save}>{saved ? '✓ SAVED' : 'SAVE PAYWALL RULES'}</Btn>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// PUBLIC PROFILE PAGE
+// ═══════════════════════════════════════════════════════════════════════════════
+
+const PROFILE_AVATAR_COLORS = ['#D4AF37','#A78BFA','#34D399','#FF1564','#38BDF8','#F59E0B','#F87171'] as const;
+
+export function ProfilePage() {
+  const app = useApp();
+  const token = localStorage.getItem('token');
+  const [displayName, setDisplayName] = useState(app?.username ?? 'T-Smooth');
+  const [handle, setHandle] = useState('tsmooth');
+  const [bio, setBio] = useState('Domino artist & entertainer. Home of the Washington Classic. Live every Friday 🎲');
+  const [avatarColor, setAvatarColor] = useState<string>(PROFILE_AVATAR_COLORS[0]);
+  const [bannerColor, setBannerColor] = useState<string>('#1a1030');
+  const [tipEnabled, setTipEnabled] = useState(true);
+  const [subEnabled, setSubEnabled] = useState(true);
+  const [copied, setCopied] = useState(false);
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    if (!token) return;
+    fetch('/api/profile', { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.json())
+      .then(d => {
+        if (d.success && d.data) {
+          const p = d.data;
+          if (p.handle) setHandle(p.handle);
+          if (p.display_name) setDisplayName(p.display_name);
+          if (p.bio) setBio(p.bio);
+          if (p.avatar_color) setAvatarColor(p.avatar_color);
+          if (p.banner_color) setBannerColor(p.banner_color);
+          setTipEnabled(p.show_tip_btn ?? true);
+          setSubEnabled(p.show_sub_btn ?? true);
+        }
+      })
+      .catch(() => {});
+  }, [token]);
+
+  const profileUrl = `https://seewhylive.online/@${handle}`;
+
+  const copyLink = () => { navigator.clipboard.writeText(profileUrl); setCopied(true); setTimeout(() => setCopied(false), 2000); };
+
+  const saveProfile = () => {
+    if (token) {
+      fetch('/api/profile', {
+        method: 'PUT',
+        headers: { 'Content-Type':'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ handle, displayName, bio, avatarColor, bannerColor, showTipBtn: tipEnabled, showSubBtn: subEnabled }),
+      }).catch(() => {});
+    }
+    setSaved(true); setTimeout(() => setSaved(false), 2500);
+  };
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:20, animation:'fadeUp .35s ease' }}>
+      <div>
+        <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:'.08em', color:C.gold }}>👤 PUBLIC PROFILE</div>
+        <div style={{ fontSize:12, color:C.dim }}>Your creator page — what fans see when they visit your profile</div>
+      </div>
+
+      {/* Profile URL card */}
+      <Card>
+        <Lbl>YOUR PROFILE LINK</Lbl>
+        <div style={{ display:'flex', gap:8 }}>
+          <div style={{ flex:1, background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'9px 13px', fontFamily:"'IBM Plex Mono'", fontSize:11, color:C.sky }}>{profileUrl}</div>
+          <Btn variant={copied?'emerald':'ghost'} size="sm" onClick={copyLink}>{copied?'✓ Copied':'📋 Copy'}</Btn>
+        </div>
+      </Card>
+
+      <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:16 }}>
+        {/* Edit panel */}
+        <div style={{ display:'flex', flexDirection:'column', gap:14 }}>
+          <Card>
+            <Lbl>AVATAR COLOR</Lbl>
+            <div style={{ display:'flex', gap:8, flexWrap:'wrap', marginBottom:14 }}>
+              {PROFILE_AVATAR_COLORS.map(col => (
+                <button key={col} onClick={() => setAvatarColor(col)} style={{ width:32, height:32, borderRadius:10, background:col, border:`2px solid ${avatarColor===col?'#fff':col+'66'}`, cursor:'pointer' }} />
+              ))}
+            </div>
+            <Lbl>HANDLE</Lbl>
+            <div style={{ display:'flex', alignItems:'center', background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, overflow:'hidden', marginBottom:12 }}>
+              <span style={{ padding:'0 10px', fontSize:12, color:C.dim }}>@</span>
+              <input value={handle} onChange={e => setHandle(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g,''))} style={{ flex:1, background:'transparent', border:'none', padding:'9px 0', fontSize:12, color:C.snow, outline:'none', fontFamily:"'IBM Plex Mono'" }} />
+            </div>
+            <Lbl>DISPLAY NAME</Lbl>
+            <input value={displayName} onChange={e => setDisplayName(e.target.value)} style={{ width:'100%', background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'9px 13px', fontSize:13, color:C.snow, outline:'none', fontWeight:700, marginBottom:12, boxSizing:'border-box' }} />
+            <Lbl>BIO</Lbl>
+            <textarea value={bio} onChange={e => setBio(e.target.value)} rows={3} maxLength={160} style={{ width:'100%', background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'9px 13px', fontSize:12, color:C.snow, outline:'none', resize:'vertical', fontFamily:'inherit', lineHeight:1.5, boxSizing:'border-box' }} />
+            <div style={{ fontSize:9, color:C.dim, textAlign:'right', marginTop:3 }}>{bio.length}/160</div>
+          </Card>
+          <Card>
+            <Lbl>PROFILE FEATURES</Lbl>
+            {[
+              { label:'Tip button visible',         state:tipEnabled, set:setTipEnabled },
+              { label:'Subscribe button visible',   state:subEnabled, set:setSubEnabled },
+            ].map(f => (
+              <div key={f.label} style={{ display:'flex', alignItems:'center', justifyContent:'space-between', padding:'8px 0', borderBottom:`1px solid ${C.border}` }}>
+                <span style={{ fontSize:12, color:C.snow }}>{f.label}</span>
+                <button onClick={() => f.set(v => !v)} style={{ background:f.state?`${C.emerald}22`:C.bg3, border:`1px solid ${f.state?C.emerald:C.border}`, color:f.state?C.emerald:C.ghost, borderRadius:7, padding:'4px 14px', fontSize:11, cursor:'pointer', fontWeight:700 }}>{f.state?'ON':'OFF'}</button>
+              </div>
+            ))}
+          </Card>
+        </div>
+
+        {/* Live preview */}
+        <div>
+          <div style={{ fontSize:10, color:C.dim, fontFamily:"'IBM Plex Mono'", fontWeight:700, letterSpacing:'.08em', marginBottom:10 }}>PREVIEW</div>
+          <div style={{ background:C.bg1, border:`1px solid ${C.border}`, borderRadius:16, overflow:'hidden' }}>
+            <div style={{ height:80, background:bannerColor, display:'flex', alignItems:'flex-end', padding:'0 16px 0 16px' }}>
+              <div style={{ display:'flex', gap:8 }}>
+                {(['#1a1030','#0D1F2D','#1a2a0d','#2d0a0a','#1a1a2e'] as const).map(col => (
+                  <button key={col} onClick={() => setBannerColor(col)} style={{ width:20, height:20, borderRadius:5, background:col, border:`2px solid ${bannerColor===col?'#fff':col+'88'}`, cursor:'pointer', marginBottom:6 }} />
+                ))}
+              </div>
+            </div>
+            <div style={{ padding:'16px', marginTop:-24 }}>
+              <div style={{ width:56, height:56, borderRadius:16, background:avatarColor, display:'flex', alignItems:'center', justifyContent:'center', fontSize:24, fontWeight:800, color:'#000', border:`3px solid ${C.bg1}`, marginBottom:10 }}>
+                {displayName[0]?.toUpperCase()}
+              </div>
+              <div style={{ fontSize:16, fontWeight:800, color:C.snow }}>{displayName}</div>
+              <div style={{ fontSize:11, color:C.dim, marginBottom:8 }}>@{handle}</div>
+              <div style={{ fontSize:12, color:C.ghost, lineHeight:1.5, marginBottom:12 }}>{bio}</div>
+              <div style={{ display:'flex', gap:6 }}>
+                {tipEnabled && <div style={{ background:`${C.gold}22`, border:`1px solid ${C.gold}44`, color:C.gold, borderRadius:8, padding:'6px 14px', fontSize:11, fontWeight:700 }}>💰 Tip</div>}
+                {subEnabled && <div style={{ background:`${C.violet}22`, border:`1px solid ${C.violet}44`, color:C.violet, borderRadius:8, padding:'6px 14px', fontSize:11, fontWeight:700 }}>🎁 Subscribe</div>}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <Btn variant="gold" full onClick={saveProfile}>{saved ? '✓ SAVED' : '✓ Save Profile'}</Btn>
     </div>
   );
 }

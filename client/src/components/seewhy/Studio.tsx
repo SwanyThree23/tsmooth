@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import type React from 'react';
 import { C } from './design';
 import { Card, Btn, Badge, Lbl, Divider } from './primitives';
-import { RecordingList } from './Recording';
+import { RecordingList, useChunkRecorder } from './Recording';
 
 // ── Audio level meter ─────────────────────────────────────────────────────────
 function AudioMeter({ level }: { level: number }) {
@@ -85,26 +85,41 @@ function playTone(type: 'applause' | 'buzzer' | 'chime') {
   }
 }
 
+// ── Voice changer presets ─────────────────────────────────────────────────────
+const VOICE_EFFECTS = [
+  { key: 'off',        label: 'Off',        icon: '🎙', color: '#888' },
+  { key: 'ghost',      label: 'Ghost',      icon: '👻', color: '#93C5FD' },
+  { key: 'robot',      label: 'Robot',      icon: '🤖', color: '#A78BFA' },
+  { key: 'monster',    label: 'Monster',    icon: '👹', color: '#F87171' },
+  { key: 'chipmunk',   label: 'Chipmunk',   icon: '🐿', color: '#FCD34D' },
+  { key: 'cave',       label: 'Cave',       icon: '🗿', color: '#34D399' },
+  { key: 'underwater', label: 'Underwater', icon: '🌊', color: '#38BDF8' },
+] as const;
+type VoiceEffect = typeof VOICE_EFFECTS[number]['key'];
+
 // ── Live poll ─────────────────────────────────────────────────────────────────
 interface Poll { q: string; opts: string[]; votes: number[]; open: boolean; }
 
-function PollCard({ poll, onVote }: { poll: Poll; onVote: (i: number) => void }) {
+function PollCard({ poll, onVote, winner }: { poll: Poll; onVote: (i: number) => void; winner?: string | null }) {
   const total = poll.votes.reduce((a, b) => a + b, 0) || 1;
   return (
     <Card style={{ marginTop: 10 }}>
       <div style={{ fontSize: 12, fontWeight: 700, color: C.snow, marginBottom: 10 }}>{poll.q}</div>
-      {poll.opts.map((opt, i) => (
-        <div key={i} style={{ marginBottom: 7 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: C.ghost, marginBottom: 3 }}>
-            <span>{opt}</span><span>{Math.round(poll.votes[i] / total * 100)}%</span>
+      {poll.opts.map((opt, i) => {
+        const isWinner = winner === opt;
+        return (
+          <div key={i} style={{ marginBottom: 7, border: isWinner ? `2px solid ${C.gold}` : '2px solid transparent', borderRadius: 7, padding: isWinner ? '2px' : 0, transition: 'border .3s' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: isWinner ? C.gold : C.ghost, marginBottom: 3, padding: '0 2px' }}>
+              <span>{isWinner ? '✓ ' : ''}{opt}</span><span>{Math.round(poll.votes[i] / total * 100)}%</span>
+            </div>
+            <div style={{ position: 'relative', height: 22, background: isWinner ? C.gold + '22' : C.bg3, borderRadius: 5, overflow: 'hidden', cursor: poll.open ? 'pointer' : 'default' }}
+              onClick={() => poll.open && onVote(i)}>
+              <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${poll.votes[i] / total * 100}%`, background: isWinner ? C.gold + '88' : C.gold + '55', transition: 'width .4s' }} />
+              <span style={{ position: 'relative', fontSize: 10, paddingLeft: 8, lineHeight: '22px', color: C.snow }}>{poll.votes[i]} votes</span>
+            </div>
           </div>
-          <div style={{ position: 'relative', height: 22, background: C.bg3, borderRadius: 5, overflow: 'hidden', cursor: poll.open ? 'pointer' : 'default' }}
-            onClick={() => poll.open && onVote(i)}>
-            <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${poll.votes[i] / total * 100}%`, background: C.gold + '55', transition: 'width .4s' }} />
-            <span style={{ position: 'relative', fontSize: 10, paddingLeft: 8, lineHeight: '22px', color: C.snow }}>{poll.votes[i]} votes</span>
-          </div>
-        </div>
-      ))}
+        );
+      })}
     </Card>
   );
 }
@@ -145,11 +160,16 @@ export function StudioPage() {
   const [ingress, setIngress] = useState<'idle' | 'connecting' | 'live'>('idle');
   const [isLive, setIsLive] = useState(false);
   const [goLiveError, setGoLiveError] = useState<string | null>(null);
+  const [recSessionId, setRecSessionId] = useState<string | null>(null);
+  const { recording: hostRecording, start: startHostRec, stop: stopHostRec } = useChunkRecorder(recSessionId, streamKey);
   const [checklist, setChecklist] = useState({ audio: false, scene: false, encoder: false, test: false });
   const [poll, setPoll] = useState<Poll | null>(null);
   const [pollQ, setPollQ] = useState('');
   const [pollOpts, setPollOpts] = useState('Yes,No,Maybe');
   const [showConfetti, setShowConfetti] = useState(false);
+  const [pollClosing, setPollClosing] = useState<number | null>(null);
+  const [pollWinner, setPollWinner] = useState<string | null>(null);
+  const [winnerBanner, setWinnerBanner] = useState<string | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // Camera pipeline
@@ -168,6 +188,7 @@ export function StudioPage() {
   const [eqBassBoost, setEqBassBoost] = useState(false);
   const [eqPresence, setEqPresence] = useState(false);
   const [eqLowCut, setEqLowCut] = useState(false);
+  const [voiceEffect, setVoiceEffect] = useState<VoiceEffect>('off');
 
   // Persist stream key to localStorage so PanelPage RTMP pill can read it
   useEffect(() => {
@@ -205,6 +226,115 @@ export function StudioPage() {
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 256;
 
+      const wireVoice = (input: AudioNode) => {
+        if (voiceEffect === 'ghost') {
+          const delay = ctx.createDelay(0.03);
+          delay.delayTime.value = 0.015;
+          const lfo = ctx.createOscillator();
+          lfo.frequency.value = 1.5;
+          const lfoG = ctx.createGain();
+          lfoG.gain.value = 0.01;
+          lfo.connect(lfoG);
+          lfoG.connect(delay.delayTime);
+          lfo.start();
+          const fb = ctx.createGain();
+          fb.gain.value = 0.6;
+          input.connect(analyser);
+          input.connect(delay);
+          delay.connect(fb);
+          fb.connect(delay);
+          delay.connect(analyser);
+        } else if (voiceEffect === 'robot') {
+          const shaper = ctx.createWaveShaper();
+          const curve = new Float32Array(256);
+          for (let i = 0; i < 256; i++) {
+            const x = (i * 2) / 256 - 1;
+            curve[i] = Math.round(x * 8) / 8;
+          }
+          shaper.curve = curve;
+          const osc = ctx.createOscillator();
+          osc.frequency.value = 80;
+          const ring = ctx.createGain();
+          ring.gain.value = 0;
+          osc.connect(ring.gain);
+          osc.start();
+          input.connect(shaper);
+          shaper.connect(ring);
+          ring.connect(analyser);
+        } else if (voiceEffect === 'monster') {
+          const vlp = ctx.createBiquadFilter();
+          vlp.type = 'lowpass';
+          vlp.frequency.value = 1200;
+          vlp.Q.value = 2;
+          const vshaper = ctx.createWaveShaper();
+          const vcurve = new Float32Array(256);
+          for (let i = 0; i < 256; i++) {
+            const x = (i * 2) / 256 - 1;
+            vcurve[i] = Math.tanh(x * 3);
+          }
+          vshaper.curve = vcurve;
+          const vbass = ctx.createBiquadFilter();
+          vbass.type = 'lowshelf';
+          vbass.frequency.value = 300;
+          vbass.gain.value = 8;
+          input.connect(vlp);
+          vlp.connect(vshaper);
+          vshaper.connect(vbass);
+          vbass.connect(analyser);
+        } else if (voiceEffect === 'chipmunk') {
+          const hs = ctx.createBiquadFilter();
+          hs.type = 'highshelf';
+          hs.frequency.value = 2000;
+          hs.gain.value = 10;
+          const vg = ctx.createGain();
+          vg.gain.value = 1.3;
+          input.connect(hs);
+          hs.connect(vg);
+          vg.connect(analyser);
+        } else if (voiceEffect === 'cave') {
+          const d1 = ctx.createDelay(0.5);
+          d1.delayTime.value = 0.22;
+          const f1 = ctx.createGain();
+          f1.gain.value = 0.5;
+          const d2 = ctx.createDelay(0.5);
+          d2.delayTime.value = 0.38;
+          const f2 = ctx.createGain();
+          f2.gain.value = 0.4;
+          const vlp2 = ctx.createBiquadFilter();
+          vlp2.type = 'lowpass';
+          vlp2.frequency.value = 3000;
+          input.connect(analyser);
+          input.connect(d1);
+          d1.connect(f1);
+          f1.connect(d1);
+          d1.connect(vlp2);
+          vlp2.connect(analyser);
+          input.connect(d2);
+          d2.connect(f2);
+          f2.connect(d2);
+          d2.connect(analyser);
+        } else if (voiceEffect === 'underwater') {
+          const ulp = ctx.createBiquadFilter();
+          ulp.type = 'lowpass';
+          ulp.frequency.value = 600;
+          ulp.Q.value = 5;
+          const trem = ctx.createGain();
+          trem.gain.value = 0.8;
+          const lfo = ctx.createOscillator();
+          lfo.frequency.value = 5;
+          const lfoG = ctx.createGain();
+          lfoG.gain.value = 0.2;
+          lfo.connect(lfoG);
+          lfoG.connect(trem.gain);
+          lfo.start();
+          input.connect(ulp);
+          ulp.connect(trem);
+          trem.connect(analyser);
+        } else {
+          input.connect(analyser);
+        }
+      };
+
       // Audio Pro: wire basic EQ nodes if enabled
       if (audioPro) {
         const lp = ctx.createBiquadFilter();
@@ -218,9 +348,12 @@ export function StudioPage() {
         presence.type = 'highshelf';
         presence.frequency.value = 5000;
         presence.gain.value = eqPresence ? 3 : 0;
-        src.connect(lp).connect(bass).connect(presence).connect(analyser);
+        src.connect(lp);
+        lp.connect(bass);
+        bass.connect(presence);
+        wireVoice(presence);
       } else {
-        src.connect(analyser);
+        wireVoice(src);
       }
       analyserRef.current = analyser;
 
@@ -237,7 +370,7 @@ export function StudioPage() {
     } catch (e: unknown) {
       setCameraError(e instanceof Error ? e.message : 'Camera access denied');
     }
-  }, [audioPro, eqBassBoost, eqPresence, eqLowCut, noiseGate]);
+  }, [audioPro, eqBassBoost, eqPresence, eqLowCut, noiseGate, voiceEffect]);
 
   useEffect(() => {
     return () => {
@@ -283,17 +416,32 @@ export function StudioPage() {
     if (!canGoLive) return;
     setGoLiveError(null);
     try {
+      const token = localStorage.getItem('token');
       const res = await fetch('/api/streaming/start', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('token')}` },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ platforms: { rtmp: true }, streamKey }),
       });
       if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.error || 'Failed to start stream'); }
       setIsLive(true);
+
+      // Start host recording session
+      if (previewStream && token) {
+        const recRes = await fetch('/api/recordings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ streamKey, participant: 'Host', role: 'HOST' }),
+        });
+        if (recRes.ok) {
+          const { data } = await recRes.json();
+          setRecSessionId(data.id);
+          await startHostRec(previewStream);
+        }
+      }
     } catch (err: unknown) {
       setGoLiveError(err instanceof Error ? err.message : 'Failed to go live');
     }
-  }, [canGoLive, streamKey]);
+  }, [canGoLive, streamKey, previewStream, startHostRec]);
 
   const createPoll = () => {
     const opts = pollOpts.split(',').map(s => s.trim()).filter(Boolean);
@@ -302,8 +450,27 @@ export function StudioPage() {
   const vote = (i: number) => setPoll(p => p ? { ...p, votes: p.votes.map((v, j) => j === i ? v + 1 : v) } : p);
 
   const closePoll = () => {
-    setShowConfetti(true);
-    setPoll(p => p ? { ...p, open: false } : p);
+    if (pollClosing !== null) return;
+    setPollClosing(2);
+    const tick = (n: number) => {
+      if (n <= 0) {
+        setPollClosing(null);
+        setPoll(p => {
+          if (!p) return p;
+          const maxVotes = Math.max(...p.votes);
+          const winIdx = p.votes.findIndex(v => v === maxVotes);
+          const winOpt = p.opts[winIdx] ?? p.opts[0];
+          setPollWinner(winOpt);
+          setWinnerBanner(winOpt);
+          setShowConfetti(true);
+          setTimeout(() => setWinnerBanner(null), 3000);
+          return { ...p, open: false };
+        });
+      } else {
+        setTimeout(() => { setPollClosing(n - 1); tick(n - 1); }, 1000);
+      }
+    };
+    tick(2);
   };
 
   return (
@@ -411,6 +578,23 @@ export function StudioPage() {
         )}
       </Card>
 
+      {/* Voice Changer */}
+      <Card style={{ marginBottom: 16 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+          <div style={{ fontSize: 11, color: C.dim, fontFamily: "'IBM Plex Mono'", letterSpacing: '.1em', textTransform: 'uppercase' }}>Voice Changer</div>
+          {voiceEffect !== 'off' && <div style={{ fontSize: 10, color: C.amber, fontFamily: "'IBM Plex Mono'" }}>Restart camera to apply</div>}
+        </div>
+        <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
+          {VOICE_EFFECTS.map(fx => (
+            <button key={fx.key} onClick={() => setVoiceEffect(fx.key)} aria-pressed={voiceEffect === fx.key}
+              style={{ background: voiceEffect === fx.key ? `${fx.color}22` : C.bg3, border: `1px solid ${voiceEffect === fx.key ? fx.color : C.border}`, borderRadius: 8, padding: '6px 12px', fontSize: 12, color: voiceEffect === fx.key ? fx.color : C.ghost, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 5, transition: 'all .15s' }}>
+              <span style={{ fontSize: 14 }}>{fx.icon}</span>
+              <span style={{ fontWeight: voiceEffect === fx.key ? 700 : 400 }}>{fx.label}</span>
+            </button>
+          ))}
+        </div>
+      </Card>
+
       {/* Pre-flight checklist */}
       <Card style={{ marginBottom: 16 }}>
         <Lbl>Go Live Pre-Flight</Lbl>
@@ -432,7 +616,7 @@ export function StudioPage() {
             <div style={{ background: `${C.crimson}18`, border: `1px solid ${C.crimson}44`, borderRadius: 7, padding: '7px 12px', fontSize: 11, color: '#fca5a5', marginBottom: 8 }}>{goLiveError}</div>
           )}
           {isLive ? (
-            <Btn variant="burgundy" size="lg" full onClick={() => setIsLive(false)}>⏹ END STREAM</Btn>
+            <Btn variant="burgundy" size="lg" full onClick={() => { setIsLive(false); stopHostRec(); setRecSessionId(null); }}>⏹ END STREAM{hostRecording ? ' ● REC' : ''}</Btn>
           ) : (
             <Btn variant={canGoLive ? 'emerald' : 'ghost'} size="lg" full disabled={!canGoLive} onClick={goLive}>
               {allChecked && !previewStream ? '🎥 Camera required' : allChecked ? '🔴 GO LIVE' : `Complete checklist (${Object.values(checklist).filter(Boolean).length}/4)`}
@@ -462,10 +646,19 @@ export function StudioPage() {
           </div>
         ) : (
           <div>
-            <PollCard poll={poll} onVote={vote} />
-            <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-              <Btn variant="ghost" size="sm" onClick={closePoll}>Close Poll</Btn>
-              <Btn variant="crimson" size="sm" onClick={() => setPoll(null)}>Reset</Btn>
+            {winnerBanner && (
+              <div style={{ background: `${C.gold}22`, border: `1px solid ${C.gold}66`, borderRadius: 10, padding: '10px 16px', marginBottom: 10, textAlign: 'center', fontSize: 14, fontWeight: 700, color: C.gold, animation: 'sw-fadein .3s ease' }}>
+                🏆 {winnerBanner} WINS!
+              </div>
+            )}
+            <PollCard poll={poll} onVote={vote} winner={pollWinner} />
+            <div style={{ display: 'flex', gap: 8, marginTop: 10, alignItems: 'center' }}>
+              {pollClosing !== null ? (
+                <span style={{ fontSize: 12, color: C.amber, fontWeight: 700 }}>Closing in {pollClosing}…</span>
+              ) : (
+                <Btn variant="ghost" size="sm" onClick={closePoll} disabled={!poll.open}>Close Poll</Btn>
+              )}
+              <Btn variant="crimson" size="sm" onClick={() => { setPoll(null); setPollWinner(null); setWinnerBanner(null); setPollClosing(null); }}>Reset</Btn>
             </div>
           </div>
         )}

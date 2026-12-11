@@ -3,10 +3,10 @@ import { useNavigate, useLocation, Navigate } from 'react-router-dom';
 import { C, GLOBAL_CSS } from './seewhy/design';
 import { AppCtx } from './seewhy/context';
 import { setViewers, emitChat } from './seewhy/state';
-import { TopNav, WatchPartyPage, PanelPage, PKBattlePage, EmbedPlayerPage, MonetizePage, DestinationsPage, AnalyticsPage } from './seewhy/pages';
+import { TopNav, WatchPartyPage, PanelPage, PKBattlePage, EmbedPlayerPage, MonetizePage, DestinationsPage, AnalyticsPage, GoldenWallPage, AuraPage, VideoPostsPage, CharacterBiblePage, SchedulePage, SubscribersPage, AudioRoomPage, ClipsPage, OBSAlertsPage, LeaderboardPage, NotificationsPage, SettingsPage, GiftShopPage, DashboardPage, ChatModPage, RecordingsPage, StreamKeyPage, PaywallPage, ProfilePage } from './seewhy/pages';
 import { StudioPage } from './seewhy/Studio';
 
-const VALID_PAGES = ['watchparty','panel','studio','pkbattle','embed','monetize','destinations','analytics'];
+const VALID_PAGES = ['dashboard','watchparty','panel','studio','pkbattle','embed','monetize','destinations','analytics','goldenwall','aura','videoposts','charbible','schedule','subscribers','audioroom','clips','obsalerts','leaderboard','notifications','settings','giftshop','chatmod','recordings','streamkey','paywall','profile'];
 
 export default function SeeWhyLive() {
   const navigate = useNavigate();
@@ -14,7 +14,7 @@ export default function SeeWhyLive() {
 
   // Derive active page from URL: /seewhy/panel → 'panel'
   const pathSegment = location.pathname.split('/').filter(Boolean).pop() ?? '';
-  const page = VALID_PAGES.includes(pathSegment) ? pathSegment : 'watchparty';
+  const page = VALID_PAGES.includes(pathSegment) ? pathSegment : 'dashboard';
 
   const setPage = useCallback((p: string) => navigate(`/seewhy/${p}`), [navigate]);
 
@@ -44,11 +44,11 @@ export default function SeeWhyLive() {
     setTipTotal(t => t + cents);
   }, []);
 
-  const ctx = useMemo(() => ({ username, addTip, addRevenue, totalRevenue, tipTotal }), [username, addTip, addRevenue, totalRevenue, tipTotal]);
+  const ctx = useMemo(() => ({ username, addTip, addRevenue, totalRevenue, tipTotal, navigate: setPage }), [username, addTip, addRevenue, totalRevenue, tipTotal, setPage]);
 
   // Redirect unknown sub-paths to watchparty
   if (pathSegment && !VALID_PAGES.includes(pathSegment)) {
-    return <Navigate to="/seewhy/watchparty" replace />;
+    return <Navigate to="/seewhy/dashboard" replace />;
   }
 
   const renderPage = () => {
@@ -60,8 +60,27 @@ export default function SeeWhyLive() {
       case 'monetize':     return <MonetizePage totalRevenue={totalRevenue} tipTotal={tipTotal} />;
       case 'destinations': return <DestinationsPage />;
       case 'analytics':    return <AnalyticsPage tipTotal={tipTotal} />;
-      case 'studio':       return <StudioPage />;
-      default:             return <WatchPartyPage />;
+      case 'goldenwall':   return <GoldenWallPage />;
+      case 'aura':         return <AuraPage />;
+      case 'videoposts':   return <VideoPostsPage />;
+      case 'charbible':    return <CharacterBiblePage />;
+      case 'schedule':     return <SchedulePage />;
+      case 'subscribers':  return <SubscribersPage />;
+      case 'audioroom':    return <AudioRoomPage />;
+      case 'clips':         return <ClipsPage />;
+      case 'obsalerts':     return <OBSAlertsPage />;
+      case 'leaderboard':   return <LeaderboardPage />;
+      case 'notifications': return <NotificationsPage />;
+      case 'settings':      return <SettingsPage />;
+      case 'giftshop':      return <GiftShopPage />;
+      case 'dashboard':     return <DashboardPage />;
+      case 'chatmod':       return <ChatModPage />;
+      case 'recordings':    return <RecordingsPage />;
+      case 'streamkey':     return <StreamKeyPage />;
+      case 'paywall':       return <PaywallPage />;
+      case 'profile':       return <ProfilePage />;
+      case 'studio':        return <StudioPage />;
+      default:              return <DashboardPage />;
     }
   };
 

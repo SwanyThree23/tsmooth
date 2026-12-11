@@ -1,6 +1,7 @@
 export const C = {
   bg0:"#08070A", bg1:"#0F0D14", bg2:"#17151F", bg3:"#211E2E",
   border:"#2E2940", borderHi:"#4A4468",
+  accent:"#FF1564",
   gold:"#D4AF37", goldDim:"#9A7E28", goldGlow:"rgba(212,175,55,0.18)", goldSoft:"rgba(212,175,55,0.08)",
   burgundy:"#800020", burgundyLo:"rgba(128,0,32,0.25)",
   emerald:"#0ECF7C", crimson:"#F03E3E", sky:"#38C4F5",
@@ -22,6 +23,10 @@ export const GLOBAL_CSS = `
 @keyframes speak{0%,100%{box-shadow:0 0 0 2px #0ECF7C}50%{box-shadow:0 0 0 6px #0ECF7C,0 0 16px #0ECF7C}}
 @keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
 @keyframes slideLeft{from{opacity:0;transform:translateX(20px)}to{opacity:1;transform:translateX(0)}}
+@keyframes goldWall{0%{opacity:0;transform:scale(.92) translateY(10px)}100%{opacity:1;transform:scale(1) translateY(0)}}
+@keyframes auraPulse{0%,100%{box-shadow:0 0 0 0 rgba(139,92,246,.4)}60%{box-shadow:0 0 0 8px rgba(139,92,246,0)}}
+@keyframes floatUp{0%{transform:translateY(0);opacity:1}100%{transform:translateY(-80px);opacity:0}}
+@keyframes speakRing{0%,100%{box-shadow:0 0 0 2px #0ECF7C,0 0 0 4px transparent}50%{box-shadow:0 0 0 2px #0ECF7C,0 0 12px 6px rgba(14,207,124,.25)}}
 .sw-nav:hover{color:#D4AF37!important;background:rgba(212,175,55,0.08)!important}
 .sw-nav{min-height:44px;display:inline-flex;align-items:center;}
 .sw-chat-msg:hover{background:#211E2E!important}
@@ -61,14 +66,33 @@ export const LANGUAGES = [
 ];
 
 export const PAGES = [
+  { id:"dashboard",    icon:"🏠", label:"HOME" },
   { id:"watchparty",   icon:"🎞", label:"WATCH PARTY" },
   { id:"panel",        icon:"📡", label:"LIVE PANEL" },
   { id:"studio",       icon:"🎙", label:"STUDIO" },
   { id:"pkbattle",     icon:"⚔️", label:"PK BATTLE" },
+  { id:"goldenwall",   icon:"💛", label:"GOLDEN WALL" },
+  { id:"aura",         icon:"🤖", label:"AURA AI" },
   { id:"embed",        icon:"▶",  label:"EMBED + PAYWALL" },
   { id:"monetize",     icon:"💎", label:"MONETIZE" },
   { id:"destinations", icon:"🔀", label:"DESTINATIONS" },
   { id:"analytics",    icon:"📊", label:"ANALYTICS" },
+  { id:"videoposts",   icon:"🎬", label:"VIDEO POSTS" },
+  { id:"charbible",   icon:"🎭", label:"CHARACTER BIBLE" },
+  { id:"schedule",    icon:"📅", label:"SCHEDULE" },
+  { id:"subscribers", icon:"👥", label:"SUBSCRIBERS" },
+  { id:"audioroom",   icon:"🎙", label:"AUDIO ROOM" },
+  { id:"clips",         icon:"✂",  label:"CLIPS" },
+  { id:"obsalerts",     icon:"📺", label:"OBS ALERTS" },
+  { id:"leaderboard",   icon:"🏆", label:"LEADERBOARD" },
+  { id:"notifications", icon:"🔔", label:"NOTIFICATIONS" },
+  { id:"settings",      icon:"⚙",  label:"SETTINGS" },
+  { id:"giftshop",      icon:"🎁", label:"GIFT SHOP" },
+  { id:"chatmod",       icon:"🛡", label:"CHAT MOD" },
+  { id:"recordings",    icon:"⏺", label:"RECORDINGS" },
+  { id:"streamkey",     icon:"🔑", label:"STREAM KEY" },
+  { id:"paywall",       icon:"🔒", label:"PAYWALL" },
+  { id:"profile",       icon:"👤", label:"PROFILE" },
 ];
 
 export const TICKER = "🔴 Washington Classic 2026 · Jamar's Sports Bar · $1,000 Prize Pool | ⚡ 90/10 Creator Split | 🎲 Cali Bones × VibeN'Bones LIVE | 🛡 Guardian AI moderation ACTIVE | 🌍 Multilingual chat — 12 languages | ⚔️ PK BATTLE: SwanyThree vs CaliBones_23 | 💰 $2,340 tipped tonight";

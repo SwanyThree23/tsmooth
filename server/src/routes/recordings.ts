@@ -1,9 +1,19 @@
 import { Router, Response, NextFunction } from 'express';
 import { Pool } from 'pg';
+import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { authenticate, AuthRequest } from '../middleware/auth';
+import { createError } from '../middleware/errorHandler';
 
 const router = Router();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+
+function getS3() {
+  if (!process.env.AWS_ACCESS_KEY_ID || !process.env.AWS_SECRET_ACCESS_KEY || !process.env.AWS_S3_BUCKET) {
+    throw createError('S3 not configured', 503);
+  }
+  return new S3Client({ region: process.env.AWS_REGION || 'us-east-1' });
+}
 
 router.use(authenticate);
 
@@ -89,6 +99,26 @@ router.post('/chunks/:chunkId/trim', async (req: AuthRequest, res: Response, nex
     );
     if (!result.rows.length) { res.status(404).json({ error: 'Chunk not found' }); return; }
     res.json({ success: true, data: result.rows[0] });
+  } catch (error) { next(error); }
+});
+
+// Generate presigned S3 PUT URL for a recording chunk
+router.get('/presign', async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const { sessionId, chunkIndex, contentType } = req.query as {
+      sessionId?: string; chunkIndex?: string; contentType?: string;
+    };
+    if (!sessionId || !chunkIndex) { res.status(400).json({ error: 'sessionId and chunkIndex required' }); return; }
+    const bucket = process.env.AWS_S3_BUCKET;
+    if (!bucket) throw createError('S3 not configured', 503);
+    const key = `recordings/${req.user!.id}/${sessionId}/chunk-${chunkIndex}.webm`;
+    const s3 = getS3();
+    const cmd = new PutObjectCommand({
+      Bucket: bucket, Key: key,
+      ContentType: contentType || 'video/webm',
+    });
+    const url = await getSignedUrl(s3, cmd, { expiresIn: 300 });
+    res.json({ success: true, data: { url, s3Key: key } });
   } catch (error) { next(error); }
 });
 

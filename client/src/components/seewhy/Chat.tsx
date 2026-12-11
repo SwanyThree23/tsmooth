@@ -4,6 +4,7 @@ import { Btn, Inp, Sel } from './primitives';
 import { useChatBus, emitChat, startAutoChat, CHAT_INIT, translate } from './state';
 import { useApp } from './context';
 import { ReportModal } from './SafetyPanel';
+import { socketService } from '../../services/socket';
 
 export default function UniversalChat({ height=400, pkSide=null as string|null, compact=false }) {
   const messages = useChatBus();
@@ -21,10 +22,36 @@ export default function UniversalChat({ height=400, pkSide=null as string|null, 
   useEffect(() => { if (messages.length === 0) CHAT_INIT.forEach(m => emitChat(m)); }, []);
   useEffect(() => startAutoChat(pkSide), [pkSide]);
 
+  // Receive chat messages from other viewers via socket
+  useEffect(() => {
+    const streamKey = localStorage.getItem('sw-stream-key') || '';
+    if (!streamKey) return;
+    const socket = socketService.connect();
+    socket.emit('room:join', `stream:${streamKey}`);
+    const onMsg = (data: { username?: string; user?: string; text?: string; content?: string; lang?: string; ts?: number; source?: string }) => {
+      if (data.source && data.source !== 'sw') return;
+      emitChat({
+        id: Date.now() + Math.random(),
+        user: data.username || data.user || 'Viewer',
+        lang: data.lang || 'en',
+        content: data.text || data.content || '',
+        ts: data.ts ? new Date(data.ts).toLocaleTimeString().slice(0,5) : new Date().toLocaleTimeString().slice(0,5),
+        role: 'viewer', color: C.ghost,
+      });
+    };
+    socketService.on('chat:message', onMsg);
+    return () => { socketService.off('chat:message', onMsg); };
+  }, []);
+
   const send = () => {
     if (!input.trim()) return;
-    emitChat({ id:Date.now(), user:app?.username||'You', lang:myLang, content:input,
-      ts:new Date().toLocaleTimeString().slice(0,5), role:'viewer', color:C.gold, pkSide, isSelf:true });
+    const streamKey = localStorage.getItem('sw-stream-key') || '';
+    const msg = { id:Date.now(), user:app?.username||'You', lang:myLang, content:input,
+      ts:new Date().toLocaleTimeString().slice(0,5), role:'viewer' as const, color:C.gold, pkSide, isSelf:true };
+    emitChat(msg);
+    if (streamKey) {
+      socketService.emit('chat:message', { roomId:`stream:${streamKey}`, username:msg.user, text:input, lang:myLang, ts:Date.now(), source:'sw' });
+    }
     setInput('');
   };
 

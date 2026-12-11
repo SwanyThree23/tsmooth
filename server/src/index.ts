@@ -31,6 +31,20 @@ import stageRoutes from './routes/stage';
 import destinationsRoutes from './routes/destinations';
 import whipRoutes from './routes/whip';
 import alertsRoutes from './routes/alerts';
+import auraRoutes from './routes/aura';
+import goldenWallRoutes from './routes/goldenwall';
+import subscriptionsRoutes from './routes/subscriptions';
+import paywallRoutes from './routes/paywall';
+import analyticsRoutes from './routes/analytics';
+import videoPostsRoutes from './routes/videoposts';
+import tiersRoutes from './routes/tiers';
+import characterBibleRoutes from './routes/characterbible';
+import scheduleRoutes from './routes/schedule';
+import giftshopRoutes from './routes/giftshop';
+import clipsRoutes from './routes/clips';
+import streamKeyRoutes from './routes/streamkey';
+import profileRoutes from './routes/profile';
+import userSettingsRoutes from './routes/usersettings';
 
 import { errorHandler } from './middleware/errorHandler';
 
@@ -91,6 +105,41 @@ io.on('connection', (socket) => {
   socket.on('chat:typing', (data) => {
     socket.to(data.roomId).emit('chat:typing', { userId: data.userId, name: data.name });
   });
+  socket.on('chat:message', (data: { roomId?: string; source?: string; username?: string; text?: string; ts?: number }) => {
+    if (data.roomId) socket.to(data.roomId).emit('chat:message', data);
+  });
+  socket.on('party:reaction', (data: { roomId?: string; emoji?: string }) => {
+    if (data.roomId) socket.to(data.roomId).emit('party:reaction', { emoji: data.emoji });
+  });
+  // Viewer requests stage time — broadcast to host's room
+  socket.on('stage:request', (data: { roomId?: string; name?: string; topic?: string; requestId?: string }) => {
+    if (data.roomId) socket.to(data.roomId).emit('stage:request', { name: data.name, topic: data.topic, requestId: data.requestId || socket.id });
+  });
+  // Drama twist voting
+  socket.on('twist:launch', (data: { roomId?: string; poll?: unknown }) => {
+    if (data.roomId) socket.to(data.roomId).emit('twist:launch', { poll: data.poll });
+  });
+  socket.on('twist:vote', (data: { roomId?: string; optionIndex?: number }) => {
+    if (data.roomId) socket.to(data.roomId).emit('twist:vote', { optionIndex: data.optionIndex });
+  });
+  // Watch party synchronized scrubbing
+  socket.on('party:seek', (data: { roomId?: string; time?: number }) => {
+    if (data.roomId) socket.to(data.roomId).emit('party:seek', { time: data.time });
+  });
+
+  // Audio room relay events
+  socket.on('audio:promote', (data: { roomId?: string; name?: string }) => {
+    if (data.roomId) socket.to(`audioroom:${data.roomId}`).emit('audio:promote', data);
+  });
+  socket.on('audio:mute', (data: { roomId?: string; speakerId?: number }) => {
+    if (data.roomId) socket.to(`audioroom:${data.roomId}`).emit('audio:mute', data);
+  });
+  socket.on('audio:react', (data: { roomId?: string; emoji?: string }) => {
+    if (data.roomId) socket.to(`audioroom:${data.roomId}`).emit('audio:react', { emoji: data.emoji });
+  });
+  socket.on('audio:end', (data: { roomId?: string }) => {
+    if (data.roomId) socket.to(`audioroom:${data.roomId}`).emit('audio:end', {});
+  });
 
   // Streaming events
   socket.on('stream:status', (data) => { io.emit('stream:status', data); });
@@ -131,6 +180,20 @@ app.use('/api/stage', stageRoutes);
 app.use('/api/destinations', destinationsRoutes);
 app.use('/api/whip', whipRoutes);
 app.use('/api/alerts', alertsRoutes);
+app.use('/api/aura', auraRoutes);
+app.use('/api/golden-wall', goldenWallRoutes);
+app.use('/api/subscriptions', subscriptionsRoutes);
+app.use('/api/paywall', paywallRoutes);
+app.use('/api/analytics', analyticsRoutes);
+app.use('/api/video-posts', videoPostsRoutes);
+app.use('/api/tiers', tiersRoutes);
+app.use('/api/character-bible', characterBibleRoutes);
+app.use('/api/schedule', scheduleRoutes);
+app.use('/api/gift-shop', giftshopRoutes);
+app.use('/api/clips', clipsRoutes);
+app.use('/api/stream-key', streamKeyRoutes);
+app.use('/api/profile', profileRoutes);
+app.use('/api/user-settings', userSettingsRoutes);
 
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString(), version: '2.0.0' });

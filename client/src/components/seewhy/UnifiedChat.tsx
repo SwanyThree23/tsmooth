@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { C } from './design';
+import { socketService } from '../../services/socket';
 
 type ChatSource = 'sw' | 'youtube' | 'twitch' | 'tiktok' | 'kick';
 
@@ -55,9 +56,36 @@ export default function UnifiedChat({ streamKey, swMessages = [] }: Props) {
     });
   }, [swMessages]);
 
-  // Socket.io listener for external chat pushed by /api/alerts/chat
+  // Socket.io: SeeWhy native chat + external platform relay
   useEffect(() => {
-    // Wire up when socket is available on window
+    const socket = socketService.connect();
+    socket.emit('room:join', `stream:${streamKey}`);
+
+    const onMsg = (data: { id?: number; user?: string; username?: string; content?: string; text?: string; ts?: number; source?: string }) => {
+      setMessages(prev => [...prev.slice(-199), {
+        id: idRef.current++,
+        source: (data.source as ChatSource) || 'sw',
+        username: data.user || data.username || 'Viewer',
+        text: data.content || data.text || '',
+        ts: data.ts || Date.now(),
+      }]);
+    };
+    const onExternal = (data: { source?: string; username?: string; text?: string; ts?: number }) => {
+      if (data.source && data.source !== 'sw') {
+        setMessages(prev => [...prev.slice(-199), {
+          id: idRef.current++,
+          source: data.source as ChatSource,
+          username: data.username || 'Viewer',
+          text: data.text || '',
+          ts: data.ts || Date.now(),
+        }]);
+      }
+    };
+
+    socketService.on('chat:message', onMsg);
+    socketService.on('chat:external', onExternal);
+
+    // Legacy custom-event fallback for direct window dispatches
     const handler = (ev: Event) => {
       const { detail } = ev as CustomEvent<Omit<UnifiedMessage, 'id'>>;
       if (detail.source !== 'sw') {
@@ -65,7 +93,12 @@ export default function UnifiedChat({ streamKey, swMessages = [] }: Props) {
       }
     };
     window.addEventListener(`sw:external-chat:${streamKey}`, handler);
-    return () => window.removeEventListener(`sw:external-chat:${streamKey}`, handler);
+
+    return () => {
+      socketService.off('chat:message', onMsg);
+      socketService.off('chat:external', onExternal);
+      window.removeEventListener(`sw:external-chat:${streamKey}`, handler);
+    };
   }, [streamKey]);
 
   useEffect(() => {
@@ -74,7 +107,9 @@ export default function UnifiedChat({ streamKey, swMessages = [] }: Props) {
 
   const send = () => {
     if (!input.trim()) return;
-    setMessages(prev => [...prev, { id: idRef.current++, source: 'sw', username: 'HOST', text: input, ts: Date.now() }]);
+    const msg = { id: idRef.current++, source: 'sw' as ChatSource, username: 'HOST', text: input, ts: Date.now() };
+    setMessages(prev => [...prev, msg]);
+    socketService.emit('chat:message', { roomId: `stream:${streamKey}`, ...msg });
     setInput('');
   };
 

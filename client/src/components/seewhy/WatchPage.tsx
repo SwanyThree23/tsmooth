@@ -1,0 +1,139 @@
+import { useState, useEffect, useRef } from 'react';
+import { useParams } from 'react-router-dom';
+import { C } from './design';
+
+interface ChatMsg { id: string; user: string; content: string; ts: string; }
+
+export default function WatchPage() {
+  const { streamKey } = useParams<{ streamKey: string }>();
+  const [live, setLive] = useState(false);
+  const [viewers, setViewers] = useState(0);
+  const [chat, setChat] = useState<ChatMsg[]>([]);
+  const [msg, setMsg] = useState('');
+  const [name, setName] = useState(() => { try { return localStorage.getItem('sw-watch-name') || ''; } catch { return ''; } });
+  const [nameSet, setNameSet] = useState(false);
+  const chatRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!streamKey) return;
+    const es = new EventSource(`/api/ingest/watch/${encodeURIComponent(streamKey)}`);
+    es.onmessage = (e) => {
+      try {
+        const d = JSON.parse(e.data as string) as { live?: boolean; viewers?: number };
+        if (d.live !== undefined) setLive(d.live);
+        if (d.viewers !== undefined) setViewers(d.viewers);
+      } catch { /* ignore */ }
+    };
+    return () => es.close();
+  }, [streamKey]);
+
+  useEffect(() => {
+    if (chatRef.current) chatRef.current.scrollTop = chatRef.current.scrollHeight;
+  }, [chat]);
+
+  const send = () => {
+    if (!msg.trim() || !nameSet) return;
+    const entry: ChatMsg = { id: Date.now().toString(), user: name, content: msg.trim(), ts: new Date().toLocaleTimeString().slice(0, 5) };
+    setChat(c => [...c.slice(-199), entry]);
+    setMsg('');
+  };
+
+  const setDisplayName = () => {
+    if (!name.trim()) return;
+    try { localStorage.setItem('sw-watch-name', name.trim()); } catch { /* blocked */ }
+    setNameSet(true);
+  };
+
+  return (
+    <div style={{ minHeight: '100vh', background: C.bg0, color: C.snow, fontFamily: "'DM Sans',sans-serif", display: 'flex', flexDirection: 'column' }}>
+      {/* Header */}
+      <div style={{ background: C.bg1, borderBottom: `1px solid ${C.border}`, padding: '12px 20px', display: 'flex', alignItems: 'center', gap: 12 }}>
+        <div style={{ fontSize: 16, fontWeight: 800, color: C.gold }}>SeeWhy LIVE</div>
+        {live
+          ? <span style={{ background: C.crimson, borderRadius: 6, padding: '2px 8px', fontSize: 11, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}><span style={{ width: 6, height: 6, borderRadius: '50%', background: '#fff', display: 'inline-block' }} />LIVE</span>
+          : <span style={{ background: C.bg3, borderRadius: 6, padding: '2px 8px', fontSize: 11, color: C.ghost }}>OFFLINE</span>
+        }
+        <span style={{ fontSize: 12, color: C.ghost, marginLeft: 'auto' }}>👁 {viewers.toLocaleString()}</span>
+      </div>
+
+      <div style={{ flex: 1, display: 'flex', gap: 0, minHeight: 0 }}>
+        {/* Player */}
+        <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
+          <div style={{ aspectRatio: '16/9', background: C.bg2, position: 'relative', overflow: 'hidden' }}>
+            {live && streamKey ? (
+              <iframe
+                src={`/embed/${streamKey}`}
+                style={{ width: '100%', height: '100%', border: 'none' }}
+                allow="autoplay; fullscreen"
+                title="Live stream"
+              />
+            ) : (
+              <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 10 }}>
+                <div style={{ fontSize: 48 }}>📺</div>
+                <div style={{ fontSize: 14, color: C.ghost }}>Stream is offline</div>
+              </div>
+            )}
+          </div>
+          <div style={{ padding: '14px 18px' }}>
+            <div style={{ fontSize: 15, fontWeight: 700, color: C.snow }}>{streamKey}</div>
+            <div style={{ fontSize: 11, color: C.ghost, marginTop: 4 }}>SeeWhy LIVE · seewhylive.online</div>
+          </div>
+        </div>
+
+        {/* Chat sidebar */}
+        <div style={{ width: 300, background: C.bg1, borderLeft: `1px solid ${C.border}`, display: 'flex', flexDirection: 'column', flexShrink: 0 }}>
+          <div style={{ padding: '10px 14px', borderBottom: `1px solid ${C.border}`, fontSize: 11, fontWeight: 700, color: C.ghost, letterSpacing: '.1em' }}>LIVE CHAT</div>
+
+          {!nameSet ? (
+            <div style={{ padding: 14 }}>
+              <div style={{ fontSize: 12, color: C.ghost, marginBottom: 8 }}>Set a display name to chat</div>
+              <input
+                value={name}
+                onChange={e => setName(e.target.value)}
+                onKeyDown={e => e.key === 'Enter' && setDisplayName()}
+                placeholder="Your name…"
+                style={{ background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 7, padding: '8px 12px', color: C.snow, fontSize: 12, width: '100%', outline: 'none', marginBottom: 8 }}
+              />
+              <button
+                onClick={setDisplayName}
+                disabled={!name.trim()}
+                style={{ background: C.emerald, border: 'none', borderRadius: 7, padding: '8px 14px', color: C.bg0, fontSize: 12, fontWeight: 700, cursor: 'pointer', width: '100%' }}
+              >
+                Join Chat
+              </button>
+            </div>
+          ) : (
+            <>
+              <div ref={chatRef} style={{ flex: 1, overflowY: 'auto', padding: '8px 14px', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                {chat.length === 0 && <div style={{ fontSize: 11, color: C.dim, textAlign: 'center', marginTop: 20 }}>No messages yet</div>}
+                {chat.map(m => (
+                  <div key={m.id}>
+                    <span style={{ fontSize: 10, fontWeight: 700, color: C.amber }}>{m.user}</span>
+                    <span style={{ fontSize: 10, color: C.dim }}> {m.ts} </span>
+                    <span style={{ fontSize: 11, color: C.snow }}>{m.content}</span>
+                  </div>
+                ))}
+              </div>
+              <div style={{ padding: 10, borderTop: `1px solid ${C.border}`, display: 'flex', gap: 6 }}>
+                <input
+                  value={msg}
+                  onChange={e => setMsg(e.target.value)}
+                  onKeyDown={e => e.key === 'Enter' && send()}
+                  placeholder="Message…"
+                  style={{ flex: 1, background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 7, padding: '7px 10px', color: C.snow, fontSize: 12, outline: 'none' }}
+                />
+                <button
+                  onClick={send}
+                  disabled={!msg.trim()}
+                  style={{ background: C.gold, border: 'none', borderRadius: 7, padding: '7px 12px', color: C.bg0, fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
+                >
+                  →
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
