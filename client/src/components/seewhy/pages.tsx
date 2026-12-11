@@ -61,6 +61,14 @@ const YT_VIDEOS = [
 interface TwistOption { label: string; votes: number; }
 interface TwistPoll { question: string; options: TwistOption[]; open: boolean; winner: string | null; }
 
+type YTPlayer = {
+  seekTo(seconds: number, allowSeekAhead: boolean): void;
+  getCurrentTime(): number;
+  getDuration(): number;
+  loadVideoById(videoId: string): void;
+  destroy(): void;
+};
+
 export function WatchPartyPage() {
   const [activeVideo, setActiveVideo] = useState(YT_VIDEOS[0]);
   const [synced, setSynced] = useState(true);
@@ -70,8 +78,56 @@ export function WatchPartyPage() {
   const [twistQ, setTwistQ] = useState('');
   const [twistOpts, setTwistOpts] = useState('The hero forgives the villain,The hero exposes the villain,Plot twist: they were family');
   const [twistBurst, setTwistBurst] = useState(false);
+  const [scrubTime, setScrubTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const ytPlayerRef = useRef<YTPlayer | null>(null);
+  const scrubIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const viewers = useViewers();
   const partyRoom = `watchparty:${activeVideo.id}`;
+  const fmtVideoTime = (s: number) => `${String(Math.floor(s/60)).padStart(2,'0')}:${String(Math.floor(s%60)).padStart(2,'0')}`;
+
+  useEffect(() => {
+    setScrubTime(0);
+    setDuration(0);
+    if (scrubIntervalRef.current) clearInterval(scrubIntervalRef.current);
+    if (ytPlayerRef.current) { ytPlayerRef.current.destroy(); ytPlayerRef.current = null; }
+
+    const W = window as unknown as Record<string, unknown>;
+    const initPlayer = () => {
+      const YT = W['YT'] as { Player: new(id: string, opts: unknown) => YTPlayer };
+      const player = new YT.Player('yt-player-watchparty', {
+        videoId: activeVideo.id,
+        playerVars: { rel: 0, modestbranding: 1, enablejsapi: 1, autoplay: 0 },
+        events: {
+          onReady: () => {
+            ytPlayerRef.current = player;
+            scrubIntervalRef.current = setInterval(() => {
+              if (ytPlayerRef.current) {
+                setScrubTime(ytPlayerRef.current.getCurrentTime());
+                setDuration(ytPlayerRef.current.getDuration());
+              }
+            }, 500);
+          },
+        },
+      });
+    };
+
+    if (W['YT'] && (W['YT'] as Record<string, unknown | undefined>)['Player']) {
+      initPlayer();
+    } else {
+      if (!document.querySelector('script[src*="youtube.com/iframe_api"]')) {
+        const tag = document.createElement('script');
+        tag.src = 'https://www.youtube.com/iframe_api';
+        document.head.appendChild(tag);
+      }
+      W['onYouTubeIframeAPIReady'] = initPlayer;
+    }
+
+    return () => {
+      if (scrubIntervalRef.current) { clearInterval(scrubIntervalRef.current); scrubIntervalRef.current = null; }
+      if (ytPlayerRef.current) { ytPlayerRef.current.destroy(); ytPlayerRef.current = null; }
+    };
+  }, [activeVideo.id]);
 
   useEffect(() => {
     const socket = socketService.connect();
@@ -91,15 +147,20 @@ export function WatchPartyPage() {
     const onTwistLaunch = (data: { poll: TwistPoll }) => {
       setTwistPoll({ ...data.poll, open: true, winner: null });
     };
+    const onSeek = (data: { time: number }) => {
+      if (synced && ytPlayerRef.current) ytPlayerRef.current.seekTo(data.time, true);
+    };
     socketService.on('party:reaction', onReaction);
     socketService.on('party:sync', onSync);
     socketService.on('twist:vote', onTwistVote);
     socketService.on('twist:launch', onTwistLaunch);
+    socketService.on('party:seek', onSeek);
     return () => {
       socketService.off('party:reaction', onReaction);
       socketService.off('party:sync', onSync);
       socketService.off('twist:vote', onTwistVote);
       socketService.off('twist:launch', onTwistLaunch);
+      socketService.off('party:seek', onSeek);
     };
   }, [partyRoom, synced]);
 
@@ -133,15 +194,19 @@ export function WatchPartyPage() {
     setTwistBurst(true);
     setTimeout(() => setTwistBurst(false), 2600);
   };
+
+  const handleScrub = (time: number) => {
+    setScrubTime(time);
+    if (ytPlayerRef.current) ytPlayerRef.current.seekTo(time, true);
+    if (synced) socketService.emit('party:seek', { roomId: partyRoom, time });
+  };
+
   return (
     <div style={{ display:'grid', gridTemplateColumns:'1fr 340px', gap:16, animation:'fadeUp .35s ease' }}>
       <div>
         <Card style={{ padding:0, overflow:'hidden', marginBottom:14 }}>
           <div style={{ position:'relative', aspectRatio:'16/9' }}>
-            <iframe src={`https://www.youtube.com/embed/${activeVideo.id}?rel=0&modestbranding=1`}
-              style={{ width:'100%', height:'100%', border:'none', position:'absolute', top:0, left:0 }}
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-              allowFullScreen title={activeVideo.title} />
+            <div id="yt-player-watchparty" style={{ width:'100%', height:'100%', position:'absolute', top:0, left:0, background:C.bg3 }} />
             {reactions.map(r => <div key={r.id} style={{ position:'absolute', bottom:'15%', left:`${r.x}%`, fontSize:28, animation:'coin 1.8s ease-out forwards', pointerEvents:'none', zIndex:10 }}>{r.emoji}</div>)}
             {activeVideo.live && <div style={{ position:'absolute', top:12, left:12, background:C.crimson, borderRadius:6, padding:'3px 10px', fontSize:11, fontWeight:700, display:'flex', alignItems:'center', gap:4 }}><LiveDot size={6}/>LIVE</div>}
           </div>
@@ -152,6 +217,14 @@ export function WatchPartyPage() {
             </div>
             <button onClick={() => setSynced(s => !s)} style={{ background:synced?`${C.emerald}22`:'transparent', border:`1px solid ${synced?C.emerald:C.border}`, color:synced?C.emerald:C.ghost, borderRadius:7, padding:'5px 12px', fontSize:10, cursor:'pointer', fontWeight:700 }}>🔗 {synced?'SYNCED':'SYNC'}</button>
             {["🔥","👑","😂","❤️","🎲","⚡"].map(e => <button key={e} onClick={() => fireReaction(e)} style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:6, padding:'4px 7px', cursor:'pointer', fontSize:15 }}>{e}</button>)}
+          </div>
+          <div style={{ padding:'8px 16px 10px', background:C.bg2, borderTop:`1px solid ${C.border}`, display:'flex', alignItems:'center', gap:10 }}>
+            <span style={{ fontSize:10, color:C.ghost, fontFamily:"'IBM Plex Mono'", minWidth:36 }}>{fmtVideoTime(scrubTime)}</span>
+            <input type="range" min={0} max={Math.max(duration, 1)} step={0.5} value={scrubTime}
+              onChange={e => handleScrub(Number(e.target.value))}
+              style={{ flex:1, accentColor:C.gold, cursor:'pointer', height:4 }} />
+            <span style={{ fontSize:10, color:C.ghost, fontFamily:"'IBM Plex Mono'", minWidth:36, textAlign:'right' }}>{fmtVideoTime(duration)}</span>
+            {synced && <span title="All synced viewers scrub together" style={{ fontSize:9, color:C.emerald, fontFamily:"'IBM Plex Mono'", whiteSpace:'nowrap' }}>↔ SYNC</span>}
           </div>
         </Card>
         {/* Drama twist voting */}
@@ -1925,6 +1998,203 @@ export function VideoPostsPage() {
           </Card>
         ))
       )}
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// CHARACTER BIBLE
+// ═══════════════════════════════════════════════════════════════════════════════
+type Character = {
+  id: string;
+  name: string;
+  archetype: string;
+  description: string;
+  s3_key: string | null;
+  photo_url: string | null;
+  created_at: string;
+};
+
+const ARCHETYPES = ['Host/Creator','Villain','Hero','Comic Relief','Sidekick','Mentor','Wild Card','Mystery','Rival'];
+const ARCHETYPE_COLORS: Record<string,string> = {
+  'Host/Creator':C.gold, 'Villain':C.crimson, 'Hero':C.emerald, 'Comic Relief':C.amber,
+  'Sidekick':C.sky, 'Mentor':C.violet, 'Wild Card':C.rose, 'Mystery':C.ghost, 'Rival':C.burgundy,
+};
+const DEMO_CHARS: Character[] = [
+  { id:'c1', name:'SwanyThree', archetype:'Host/Creator', description:'Founder & CEO of DOMINO Entertainment — charismatic, competitive, always has a plan.', s3_key:null, photo_url:null, created_at:'' },
+  { id:'c2', name:'CaliBones_23', archetype:'Rival', description:'West Coast challenger. Bone roller extraordinaire. Never backs down from a PK battle.', s3_key:null, photo_url:null, created_at:'' },
+  { id:'c3', name:'DominoKing', archetype:'Mentor', description:'Elder statesman of the dice game. Quiet, calculated, always three moves ahead.', s3_key:null, photo_url:null, created_at:'' },
+];
+
+export function CharacterBiblePage() {
+  const [characters, setCharacters] = useState<Character[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [showAdd, setShowAdd] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [newArchetype, setNewArchetype] = useState('Host/Creator');
+  const [newDesc, setNewDesc] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [uploadingId, setUploadingId] = useState<string | null>(null);
+  const [uploadPct, setUploadPct] = useState(0);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const uploadTargetRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    if (!token) { setCharacters(DEMO_CHARS); setLoading(false); return; }
+    fetch('/api/character-bible', { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.json())
+      .then(d => { if (d.success) setCharacters(d.data as Character[]); else setCharacters(DEMO_CHARS); })
+      .catch(() => setCharacters(DEMO_CHARS))
+      .finally(() => setLoading(false));
+  }, []);
+
+  const createCharacter = async () => {
+    if (!newName.trim() || creating) return;
+    const token = localStorage.getItem('token');
+    if (!token) {
+      setCharacters(cs => [...cs, { id:String(Date.now()), name:newName.trim(), archetype:newArchetype, description:newDesc.trim(), s3_key:null, photo_url:null, created_at:new Date().toISOString() }]);
+      setNewName(''); setNewDesc(''); setShowAdd(false);
+      return;
+    }
+    setCreating(true);
+    try {
+      const r = await fetch('/api/character-bible', {
+        method:'POST',
+        headers:{ 'Content-Type':'application/json', Authorization:`Bearer ${token}` },
+        body: JSON.stringify({ name:newName.trim(), archetype:newArchetype, description:newDesc.trim() }),
+      });
+      const d = await r.json();
+      if (d.success) { setCharacters(cs => [...cs, d.data as Character]); setNewName(''); setNewDesc(''); setShowAdd(false); }
+    } catch {}
+    setCreating(false);
+  };
+
+  const deleteCharacter = async (id: string) => {
+    setCharacters(cs => cs.filter(c => c.id !== id));
+    const token = localStorage.getItem('token');
+    if (!token) return;
+    fetch(`/api/character-bible/${id}`, { method:'DELETE', headers:{ Authorization:`Bearer ${token}` } }).catch(() => {});
+  };
+
+  const triggerPhotoUpload = (id: string) => {
+    uploadTargetRef.current = id;
+    fileInputRef.current?.click();
+  };
+
+  const onFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    const id = uploadTargetRef.current;
+    if (!file || !id) return;
+    e.target.value = '';
+    const token = localStorage.getItem('token');
+    if (!token) return;
+    setUploadingId(id);
+    setUploadPct(0);
+    try {
+      const r = await fetch(`/api/character-bible/${id}/photo-url`, {
+        method:'POST',
+        headers:{ 'Content-Type':'application/json', Authorization:`Bearer ${token}` },
+        body: JSON.stringify({ contentType: file.type }),
+      });
+      const d = await r.json() as { success: boolean; data: { uploadUrl: string; s3Key: string; photoUrl: string } };
+      if (!d.success) return;
+      await new Promise<void>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.upload.onprogress = ev => { if (ev.lengthComputable) setUploadPct(Math.round(ev.loaded/ev.total*100)); };
+        xhr.onload = () => xhr.status < 300 ? resolve() : reject(new Error('upload failed'));
+        xhr.onerror = () => reject(new Error('network'));
+        xhr.open('PUT', d.data.uploadUrl);
+        xhr.setRequestHeader('Content-Type', file.type);
+        xhr.send(file);
+      });
+      const pr = await fetch(`/api/character-bible/${id}`, {
+        method:'PATCH',
+        headers:{ 'Content-Type':'application/json', Authorization:`Bearer ${token}` },
+        body: JSON.stringify({ photoReady: true, s3Key: d.data.s3Key }),
+      });
+      const pd = await pr.json() as { success: boolean; data: Character };
+      if (pd.success) setCharacters(cs => cs.map(c => c.id === id ? { ...c, s3_key: d.data.s3Key, photo_url: d.data.photoUrl } : c));
+    } catch {}
+    setUploadingId(null);
+  };
+
+  const archetypeColor = (a: string) => ARCHETYPE_COLORS[a] || C.ghost;
+
+  if (loading) return <div style={{ color:C.ghost, textAlign:'center', marginTop:60 }}>Loading character bible…</div>;
+
+  return (
+    <div style={{ animation:'fadeUp .35s ease', maxWidth:900, margin:'0 auto' }}>
+      <input ref={fileInputRef} type="file" accept="image/*" style={{ display:'none' }} onChange={onFileSelected} />
+      <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:20 }}>
+        <div>
+          <div style={{ fontSize:22, fontFamily:"'Bebas Neue'", letterSpacing:'.1em', color:C.gold }}>CHARACTER BIBLE</div>
+          <div style={{ fontSize:12, color:C.ghost, marginTop:2 }}>Define your recurring cast — AURA references these in real-time commentary</div>
+        </div>
+        <Btn variant="gold" onClick={() => setShowAdd(s => !s)}>{showAdd ? '✕ Cancel' : '+ New Character'}</Btn>
+      </div>
+
+      {showAdd && (
+        <Card style={{ padding:16, marginBottom:20, border:`1px solid ${C.gold}44` }}>
+          <div style={{ fontSize:11, fontWeight:700, color:C.dim, letterSpacing:'.1em', textTransform:'uppercase', fontFamily:"'IBM Plex Mono'", marginBottom:10 }}>NEW CHARACTER</div>
+          <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:10, marginBottom:10 }}>
+            <Inp value={newName} onChange={e => setNewName(e.target.value)} placeholder="Character name" />
+            <select value={newArchetype} onChange={e => setNewArchetype(e.target.value)}
+              style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:7, padding:'8px 12px', color:C.snow, fontSize:12, outline:'none', cursor:'pointer' }}>
+              {ARCHETYPES.map(a => <option key={a} value={a}>{a}</option>)}
+            </select>
+          </div>
+          <Inp value={newDesc} onChange={e => setNewDesc(e.target.value)} rows={3} placeholder="Character description — personality, backstory, recurring role…" style={{ marginBottom:10 }} />
+          <Btn variant="gold" disabled={!newName.trim() || creating} onClick={createCharacter}>{creating ? 'Creating…' : '+ Add to Bible'}</Btn>
+        </Card>
+      )}
+
+      {characters.length === 0 ? (
+        <div style={{ color:C.dim, textAlign:'center', padding:48, border:`1px dashed ${C.border}`, borderRadius:12 }}>
+          No characters yet — add your first cast member above.
+        </div>
+      ) : (
+        <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fill, minmax(260px, 1fr))', gap:14 }}>
+          {characters.map(c => (
+            <Card key={c.id} style={{ padding:0, overflow:'hidden' }}>
+              <div style={{ position:'relative', height:140, background:C.bg3, display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer' }}
+                onClick={() => triggerPhotoUpload(c.id)}>
+                {c.photo_url ? (
+                  <img src={c.photo_url} alt={c.name} style={{ width:'100%', height:'100%', objectFit:'cover' }} />
+                ) : (
+                  <div style={{ textAlign:'center' }}>
+                    <div style={{ fontSize:40, marginBottom:4 }}>🎭</div>
+                    <div style={{ fontSize:10, color:C.dim }}>Tap to add reference photo</div>
+                  </div>
+                )}
+                {uploadingId === c.id && (
+                  <div style={{ position:'absolute', inset:0, background:'rgba(0,0,0,.7)', display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', gap:8 }}>
+                    <div style={{ fontSize:12, color:C.snow }}>{uploadPct}%</div>
+                    <div style={{ width:'70%', height:4, background:C.bg2, borderRadius:2 }}>
+                      <div style={{ width:`${uploadPct}%`, height:'100%', background:C.gold, borderRadius:2, transition:'width .2s' }}/>
+                    </div>
+                  </div>
+                )}
+                <div style={{ position:'absolute', top:8, right:8 }}>
+                  <span style={{ background:archetypeColor(c.archetype)+'33', border:`1px solid ${archetypeColor(c.archetype)}66`, color:archetypeColor(c.archetype), borderRadius:6, padding:'2px 8px', fontSize:10, fontWeight:700, fontFamily:"'IBM Plex Mono'" }}>{c.archetype.toUpperCase()}</span>
+                </div>
+              </div>
+              <div style={{ padding:'12px 14px' }}>
+                <div style={{ fontSize:15, fontWeight:700, color:C.snow, marginBottom:4 }}>{c.name}</div>
+                {c.description && <div style={{ fontSize:11, color:C.ghost, lineHeight:1.5, marginBottom:10 }}>{c.description}</div>}
+                <div style={{ display:'flex', gap:6 }}>
+                  <Btn size="sm" variant="ghost" style={{ flex:1, fontSize:10 }} onClick={() => triggerPhotoUpload(c.id)}>📷 Photo</Btn>
+                  <Btn size="sm" variant="ghost" style={{ color:C.crimson }} onClick={() => deleteCharacter(c.id)}>✕</Btn>
+                </div>
+              </div>
+            </Card>
+          ))}
+        </div>
+      )}
+      <div style={{ marginTop:16, padding:'10px 14px', background:C.goldSoft, border:`1px solid ${C.goldDim}`, borderRadius:9 }}>
+        <div style={{ fontSize:11, color:C.gold, fontWeight:700, marginBottom:3 }}>💡 AURA INTEGRATION</div>
+        <div style={{ fontSize:11, color:C.ghost }}>AURA AI references your character bible during streams. Add photos to help anchor cast recognition across episodes.</div>
+      </div>
     </div>
   );
 }

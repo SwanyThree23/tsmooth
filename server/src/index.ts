@@ -38,6 +38,7 @@ import paywallRoutes from './routes/paywall';
 import analyticsRoutes from './routes/analytics';
 import videoPostsRoutes from './routes/videoposts';
 import tiersRoutes from './routes/tiers';
+import characterBibleRoutes from './routes/characterbible';
 
 import { errorHandler } from './middleware/errorHandler';
 
@@ -115,6 +116,10 @@ io.on('connection', (socket) => {
   socket.on('twist:vote', (data: { roomId?: string; optionIndex?: number }) => {
     if (data.roomId) socket.to(data.roomId).emit('twist:vote', { optionIndex: data.optionIndex });
   });
+  // Watch party synchronized scrubbing
+  socket.on('party:seek', (data: { roomId?: string; time?: number }) => {
+    if (data.roomId) socket.to(data.roomId).emit('party:seek', { time: data.time });
+  });
 
   // Streaming events
   socket.on('stream:status', (data) => { io.emit('stream:status', data); });
@@ -162,6 +167,7 @@ app.use('/api/paywall', paywallRoutes);
 app.use('/api/analytics', analyticsRoutes);
 app.use('/api/video-posts', videoPostsRoutes);
 app.use('/api/tiers', tiersRoutes);
+app.use('/api/character-bible', characterBibleRoutes);
 
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString(), version: '2.0.0' });

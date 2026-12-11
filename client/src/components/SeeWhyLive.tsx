@@ -3,10 +3,10 @@ import { useNavigate, useLocation, Navigate } from 'react-router-dom';
 import { C, GLOBAL_CSS } from './seewhy/design';
 import { AppCtx } from './seewhy/context';
 import { setViewers, emitChat } from './seewhy/state';
-import { TopNav, WatchPartyPage, PanelPage, PKBattlePage, EmbedPlayerPage, MonetizePage, DestinationsPage, AnalyticsPage, GoldenWallPage, AuraPage, VideoPostsPage } from './seewhy/pages';
+import { TopNav, WatchPartyPage, PanelPage, PKBattlePage, EmbedPlayerPage, MonetizePage, DestinationsPage, AnalyticsPage, GoldenWallPage, AuraPage, VideoPostsPage, CharacterBiblePage } from './seewhy/pages';
 import { StudioPage } from './seewhy/Studio';
 
-const VALID_PAGES = ['watchparty','panel','studio','pkbattle','embed','monetize','destinations','analytics','goldenwall','aura','videoposts'];
+const VALID_PAGES = ['watchparty','panel','studio','pkbattle','embed','monetize','destinations','analytics','goldenwall','aura','videoposts','charbible'];
 
 export default function SeeWhyLive() {
   const navigate = useNavigate();
@@ -63,6 +63,7 @@ export default function SeeWhyLive() {
       case 'goldenwall':   return <GoldenWallPage />;
       case 'aura':         return <AuraPage />;
       case 'videoposts':   return <VideoPostsPage />;
+      case 'charbible':   return <CharacterBiblePage />;
       case 'studio':       return <StudioPage />;
       default:             return <WatchPartyPage />;
     }
