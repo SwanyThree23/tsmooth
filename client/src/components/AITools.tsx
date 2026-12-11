@@ -5,7 +5,8 @@ import {
 } from 'lucide-react';
 import { api } from '../services/api';
 
-type Tab = 'chat' | 'heygen' | 'elevenlabs' | 'wisprflow' | 'llmlingua' | 'storybible';
+type Tab = 'chat' | 'heygen' | 'elevenlabs' | 'wisprflow' | 'llmlingua' | 'storybible' | 'launchpack';
+type AgentStatus = 'idle' | 'running' | 'done' | 'error';
 
 interface Message {
   role: 'user' | 'assistant';
@@ -44,6 +45,12 @@ export default function AITools() {
   // Story Bible state
   const [logline, setLogline] = useState('');
   const [storyBible, setStoryBible] = useState<Record<string, string> | null>(null);
+
+  // Launch Pack state
+  const [lpInput, setLpInput] = useState({ name: '', tagline: '', audience: '', tone: 'energetic', niche: '' });
+  const [lpStatus, setLpStatus] = useState<Record<string, AgentStatus>>({ strategy:'idle', landing:'idle', social:'idle', email:'idle', blog:'idle' });
+  const [lpOutputs, setLpOutputs] = useState<Record<string, string>>({});
+  const [lpRunning, setLpRunning] = useState(false);
 
   const showSuccess = (message: string) => {
     setSuccess(message);
@@ -172,6 +179,33 @@ Each key should be a string of 2-4 sentences. For "episode_arcs", describe 3 epi
     }
   };
 
+  const generateLaunchPack = async () => {
+    if (!lpInput.name) return;
+    setLpRunning(true);
+    setLpOutputs({});
+    setLpStatus({ strategy:'running', landing:'idle', social:'idle', email:'idle', blog:'idle' });
+    try {
+      const strategyResp = await api.chat(`You are a brand strategist. Create a concise brand strategy for: Show: ${lpInput.name}. Tagline: ${lpInput.tagline}. Audience: ${lpInput.audience}. Tone: ${lpInput.tone}. Niche: ${lpInput.niche}. Return: brand voice (2 sentences), color palette suggestion (3 hex codes + names), 3 key brand pillars, 1-sentence positioning statement.`);
+      const strategy: string = strategyResp?.message ?? String(strategyResp);
+      setLpOutputs(o => ({...o, strategy}));
+      setLpStatus(s => ({...s, strategy:'done', landing:'running', social:'running', email:'running', blog:'running'}));
+      const context = `Brand: ${lpInput.name}. ${strategy.slice(0, 400)}`;
+      const [landingResp, socialResp, emailResp, blogResp] = await Promise.all([
+        api.chat(`Write a landing page hero section for a live streaming show. ${context}. Return: headline (max 8 words), sub-headline (max 20 words), 3 bullet benefits, CTA button text.`),
+        api.chat(`Write social media captions for a live show launch. ${context}. Return 3 sections labeled: INSTAGRAM REEL (caption + 10 hashtags), TIKTOK (hook + caption), TWITTER/X (thread of 3 tweets).`),
+        api.chat(`Write a 3-email welcome drip sequence for new subscribers to a live show. ${context}. Format: EMAIL 1 (Subject + Body 100 words), EMAIL 2 (Subject + Body 100 words), EMAIL 3 (Subject + Body 100 words).`),
+        api.chat(`Write a blog post for the launch of a live streaming show. ${context}. Return: Title, 2-paragraph intro, 4-section outline with 1-sentence description each, closing CTA paragraph.`),
+      ]);
+      const getText = (r: unknown) => typeof r === 'string' ? r : (r as { message?: string })?.message ?? '';
+      setLpOutputs(o => ({...o, landing:getText(landingResp), social:getText(socialResp), email:getText(emailResp), blog:getText(blogResp)}));
+      setLpStatus({ strategy:'done', landing:'done', social:'done', email:'done', blog:'done' });
+    } catch {
+      setLpStatus(s => Object.fromEntries(Object.entries(s).map(([k,v]) => [k, v==='running'?'error':v])));
+    } finally {
+      setLpRunning(false);
+    }
+  };
+
   const tabs = [
     { id: 'chat', label: 'OpenRouter Chat', icon: MessageSquare },
     { id: 'heygen', label: 'HeyGen Video', icon: Video },
@@ -179,6 +213,7 @@ Each key should be a string of 2-4 sentences. For "episode_arcs", describe 3 epi
     { id: 'wisprflow', label: 'WisprFlow Transcribe', icon: FileText },
     { id: 'llmlingua', label: 'LLMLingua Compress', icon: Zap },
     { id: 'storybible', label: 'Story Bible', icon: FileText },
+    { id: 'launchpack', label: '🚀 Launch Pack', icon: Zap },
   ];
 
   return (
@@ -638,6 +673,62 @@ Each key should be a string of 2-4 sentences. For "episode_arcs", describe 3 epi
           </div>
         )}
       </div>
+
+      {/* Launch Pack */}
+      {activeTab === 'launchpack' && (
+        <div className="space-y-6">
+          <div className="bg-gray-800/60 border border-gray-700 rounded-xl p-6 space-y-4">
+            <h2 className="text-lg font-bold text-white flex items-center gap-2">🚀 Creator Launch Pack</h2>
+            <p className="text-gray-400 text-sm">Enter your show details. Phase 1 builds your brand strategy, then Phase 2 generates four deliverables in parallel.</p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {([['Show Name', 'name', 'SeeWhy Live'], ['Tagline', 'tagline', 'The future of live panels'], ['Target Audience', 'audience', 'Creators, 18-35'], ['Niche', 'niche', 'Live streaming & gaming']] as const).map(([lbl, key, ph]) => (
+                <div key={key}>
+                  <label className="text-xs text-gray-400 mb-1 block">{lbl}</label>
+                  <input value={lpInput[key]} onChange={e => setLpInput(p => ({...p, [key]: e.target.value}))} placeholder={ph} className="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-purple-500" />
+                </div>
+              ))}
+              <div>
+                <label className="text-xs text-gray-400 mb-1 block">Tone</label>
+                <select value={lpInput.tone} onChange={e => setLpInput(p => ({...p, tone: e.target.value}))} className="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-purple-500">
+                  {['energetic','professional','playful','bold','inspirational','casual'].map(t => <option key={t} value={t}>{t}</option>)}
+                </select>
+              </div>
+            </div>
+            <button onClick={generateLaunchPack} disabled={lpRunning || !lpInput.name} className="bg-gradient-to-r from-indigo-600 to-purple-600 text-white px-6 py-2.5 rounded-lg font-semibold text-sm disabled:opacity-40 disabled:cursor-not-allowed hover:from-indigo-500 hover:to-purple-500 transition-all">
+              {lpRunning ? '⏳ Generating…' : '🚀 Generate Launch Pack'}
+            </button>
+          </div>
+
+          {/* Agent progress cards */}
+          {(['strategy','landing','social','email','blog'] as const).map((key, i) => {
+            const labels: Record<string, string> = { strategy:'Phase 1: Brand Strategy', landing:'Landing Page Hero', social:'Social Captions', email:'Email Drip (3 emails)', blog:'Blog Post' };
+            const st = lpStatus[key];
+            const dot = st==='done' ? <span style={{color:'#10b981'}}>●</span> : st==='running' ? <span style={{color:'#f59e0b',display:'inline-block',animation:'spin 1s linear infinite'}}>◌</span> : st==='error' ? <span style={{color:'#ef4444'}}>✕</span> : <span style={{color:'#4b5563'}}>○</span>;
+            const isPhase2 = i > 0;
+            return (
+              <div key={key} className={`bg-gray-800/40 border rounded-xl p-4 transition-all ${st==='done'?'border-green-500/30':st==='running'?'border-amber-500/40':'border-gray-700'}`}>
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    {isPhase2 && <span className="text-xs text-gray-500 ml-2">Phase 2</span>}
+                    <span className="text-sm font-semibold text-gray-200">{labels[key]}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {dot}
+                    <span className="text-xs text-gray-500 capitalize">{st}</span>
+                  </div>
+                </div>
+                {st==='done' && lpOutputs[key] && (
+                  <div className="mt-3">
+                    <div className="bg-gray-900/60 rounded-lg p-3 text-gray-300 text-xs whitespace-pre-wrap max-h-40 overflow-y-auto leading-relaxed">{lpOutputs[key]}</div>
+                    <button onClick={() => navigator.clipboard.writeText(lpOutputs[key])} className="mt-2 text-xs text-indigo-400 hover:text-indigo-300 border border-indigo-500/30 rounded px-2 py-1">📋 Copy</button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          <style>{`@keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}`}</style>
+        </div>
+      )}
     </div>
   );
 }

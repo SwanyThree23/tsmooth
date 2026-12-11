@@ -26,6 +26,11 @@ import tipsRoutes from './routes/tips';
 import watchPartyRoutes from './routes/watchparty';
 import chatRoutes from './routes/chat';
 import ingestRoutes from './routes/ingest';
+import recordingsRoutes from './routes/recordings';
+import stageRoutes from './routes/stage';
+import destinationsRoutes from './routes/destinations';
+import whipRoutes from './routes/whip';
+import alertsRoutes from './routes/alerts';
 
 import { errorHandler } from './middleware/errorHandler';
 
@@ -51,8 +56,10 @@ const limiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 500 });
 app.use(helmet({ contentSecurityPolicy: false }));
 app.use(cors({ origin: allowedOrigins, credentials: true }));
 app.use(limiter);
-// Raw body for Stripe webhooks
+// Raw body for Stripe webhooks and WHIP/WHEP
 app.use('/api/tips/webhook', express.raw({ type: 'application/json' }));
+app.use('/api/whip', express.raw({ type: 'application/sdp' }));
+app.use('/api/whep', express.raw({ type: 'application/sdp' }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
@@ -119,6 +126,11 @@ app.use('/api/tips', tipsRoutes);
 app.use('/api/watchparty', watchPartyRoutes);
 app.use('/api/chat', chatRoutes);
 app.use('/api/ingest', ingestRoutes);
+app.use('/api/recordings', recordingsRoutes);
+app.use('/api/stage', stageRoutes);
+app.use('/api/destinations', destinationsRoutes);
+app.use('/api/whip', whipRoutes);
+app.use('/api/alerts', alertsRoutes);
 
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString(), version: '2.0.0' });

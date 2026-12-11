@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import type React from 'react';
 import { C } from './design';
 import { Card, Btn, Badge, Lbl, Divider } from './primitives';
+import { RecordingList } from './Recording';
 
 // ── Audio level meter ─────────────────────────────────────────────────────────
 function AudioMeter({ level }: { level: number }) {
@@ -141,6 +143,8 @@ function ConfettiBurst({ onDone }: { onDone: () => void }) {
 export function StudioPage() {
   const [streamKey, setStreamKey] = useState(genKey);
   const [ingress, setIngress] = useState<'idle' | 'connecting' | 'live'>('idle');
+  const [isLive, setIsLive] = useState(false);
+  const [goLiveError, setGoLiveError] = useState<string | null>(null);
   const [checklist, setChecklist] = useState({ audio: false, scene: false, encoder: false, test: false });
   const [poll, setPoll] = useState<Poll | null>(null);
   const [pollQ, setPollQ] = useState('');
@@ -152,38 +156,93 @@ export function StudioPage() {
   const [previewStream, setPreviewStream] = useState<MediaStream | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [audioLevel, setAudioLevel] = useState(0);
+  const [reconnectAttempt, setReconnectAttempt] = useState(0);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const rafRef = useRef<number | null>(null);
+  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const startCamera = useCallback(async () => {
+  // Audio Pro mode
+  const [audioPro, setAudioPro] = useState(false);
+  const [noiseGate, setNoiseGate] = useState(20);
+  const [eqBassBoost, setEqBassBoost] = useState(false);
+  const [eqPresence, setEqPresence] = useState(false);
+  const [eqLowCut, setEqLowCut] = useState(false);
+
+  // Persist stream key to localStorage so PanelPage RTMP pill can read it
+  useEffect(() => {
+    try { localStorage.setItem('sw-stream-key', streamKey); } catch { /* storage blocked */ }
+  }, [streamKey]);
+
+  const startCamera = useCallback(async (isRetry = false) => {
+    if (!isRetry) setReconnectAttempt(0);
     setCameraError(null);
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      const audioConstraints: MediaTrackConstraints = audioPro
+        ? { sampleRate: 48000, channelCount: 2, echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+        : { echoCancellation: true, noiseSuppression: true };
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: audioConstraints });
+
+      // Auto-reconnect: when any track ends unexpectedly, retry after 3s
+      stream.getTracks().forEach(track => {
+        track.addEventListener('ended', () => {
+          if (reconnectTimerRef.current) return;
+          setReconnectAttempt(a => a + 1);
+          setPreviewStream(null);
+          setAudioLevel(0);
+          reconnectTimerRef.current = setTimeout(() => {
+            reconnectTimerRef.current = null;
+            startCamera(true);
+          }, 3000);
+        });
+      });
+
       setPreviewStream(stream);
       if (videoRef.current) { videoRef.current.srcObject = stream; videoRef.current.play(); }
+
       const ctx = new AudioContext();
       const src = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 256;
-      src.connect(analyser);
+
+      // Audio Pro: wire basic EQ nodes if enabled
+      if (audioPro) {
+        const lp = ctx.createBiquadFilter();
+        lp.type = eqLowCut ? 'highpass' : 'allpass';
+        lp.frequency.value = 80;
+        const bass = ctx.createBiquadFilter();
+        bass.type = 'lowshelf';
+        bass.frequency.value = 200;
+        bass.gain.value = eqBassBoost ? 4 : 0;
+        const presence = ctx.createBiquadFilter();
+        presence.type = 'highshelf';
+        presence.frequency.value = 5000;
+        presence.gain.value = eqPresence ? 3 : 0;
+        src.connect(lp).connect(bass).connect(presence).connect(analyser);
+      } else {
+        src.connect(analyser);
+      }
       analyserRef.current = analyser;
+
       const data = new Uint8Array(analyser.frequencyBinCount);
       const tick = () => {
         analyser.getByteFrequencyData(data);
-        const avg = data.reduce((a, b) => a + b, 0) / data.length / 255;
-        setAudioLevel(avg);
+        const raw = data.reduce((a, b) => a + b, 0) / data.length / 255;
+        // Noise gate: attenuate below threshold
+        const gated = audioPro && raw < noiseGate / 100 ? 0 : raw;
+        setAudioLevel(gated);
         rafRef.current = requestAnimationFrame(tick);
       };
       tick();
-    } catch (e: any) {
-      setCameraError(e.message || 'Camera access denied');
+    } catch (e: unknown) {
+      setCameraError(e instanceof Error ? e.message : 'Camera access denied');
     }
-  }, []);
+  }, [audioPro, eqBassBoost, eqPresence, eqLowCut, noiseGate]);
 
   useEffect(() => {
     return () => {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
       if (previewStream) previewStream.getTracks().forEach(t => t.stop());
     };
   }, [previewStream]);
@@ -217,7 +276,24 @@ export function StudioPage() {
   }, [streamKey]);
 
   const allChecked = Object.values(checklist).every(Boolean);
+  const canGoLive = allChecked && previewStream !== null;
   const checkItem = (k: keyof typeof checklist) => setChecklist(p => ({ ...p, [k]: !p[k] }));
+
+  const goLive = useCallback(async () => {
+    if (!canGoLive) return;
+    setGoLiveError(null);
+    try {
+      const res = await fetch('/api/streaming/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('token')}` },
+        body: JSON.stringify({ platforms: { rtmp: true }, streamKey }),
+      });
+      if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.error || 'Failed to start stream'); }
+      setIsLive(true);
+    } catch (err: unknown) {
+      setGoLiveError(err instanceof Error ? err.message : 'Failed to go live');
+    }
+  }, [canGoLive, streamKey]);
 
   const createPoll = () => {
     const opts = pollOpts.split(',').map(s => s.trim()).filter(Boolean);
@@ -234,11 +310,12 @@ export function StudioPage() {
     <div style={{ padding: 20, maxWidth: 700, margin: '0 auto' }}>
       {showConfetti && <ConfettiBurst onDone={() => setShowConfetti(false)} />}
       {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 20 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 20, flexWrap: 'wrap' }}>
         <div style={{ fontSize: 18, fontWeight: 800, color: C.snow, fontFamily: "'DM Sans'" }}>STUDIO</div>
-        <Badge color={ingress === 'live' ? C.emerald : ingress === 'connecting' ? C.amber : C.ghost}>
-          {ingress === 'live' ? '● INGRESS CONNECTED' : ingress === 'connecting' ? '◌ CONNECTING…' : '○ INGRESS IDLE'}
+        <Badge color={ingress === 'live' ? C.emerald : C.ghost}>
+          {ingress === 'live' ? '● INGRESS CONNECTED' : '○ INGRESS IDLE'}
         </Badge>
+        {isLive && <Badge color={C.crimson}>🔴 LIVE</Badge>}
         {ingress === 'idle' && <span style={{ fontSize: 11, color: C.dim }}>Point OBS at the RTMP URL below to connect</span>}
       </div>
 
@@ -275,22 +352,63 @@ export function StudioPage() {
           </div>
           <div style={{ flex: 1 }}>
             {!previewStream && (
-              <Btn variant="sky" onClick={startCamera} style={{ marginBottom: 10 }}>Start Camera &amp; Mic</Btn>
+              <Btn variant="sky" onClick={() => startCamera(false)} style={{ marginBottom: 10 }}>Start Camera &amp; Mic</Btn>
+            )}
+            {reconnectAttempt > 0 && !previewStream && (
+              <div style={{ fontSize: 11, color: C.amber, marginBottom: 8 }}>
+                ◌ Reconnecting… (attempt {reconnectAttempt})
+              </div>
             )}
             {previewStream && (
               <div style={{ marginBottom: 10 }}>
                 <div style={{ fontSize: 11, color: C.ghost, marginBottom: 6, fontFamily: "'IBM Plex Mono'" }}>MIC LEVEL</div>
                 <AudioMeter level={audioLevel} />
+                {audioPro && <div style={{ fontSize: 10, color: C.emerald, marginTop: 4, fontFamily: "'IBM Plex Mono'" }}>PRO · 48kHz · Stereo · {noiseGate}% gate{eqBassBoost?' · Bass+':''}
+                  {eqPresence?' · Presence+':''}{eqLowCut?' · LoCut':''}</div>}
               </div>
             )}
             {cameraError && (
               <div style={{ background: `${C.crimson}18`, border: `1px solid ${C.crimson}44`, borderRadius: 7, padding: '8px 12px', fontSize: 11, color: '#fca5a5' }}>{cameraError}</div>
             )}
             {previewStream && (
-              <Btn variant="ghost" size="sm" onClick={() => { previewStream.getTracks().forEach(t => t.stop()); setPreviewStream(null); setAudioLevel(0); }} style={{ marginTop: 8 }}>Stop Preview</Btn>
+              <Btn variant="ghost" size="sm" onClick={() => {
+                if (reconnectTimerRef.current) { clearTimeout(reconnectTimerRef.current); reconnectTimerRef.current = null; }
+                previewStream.getTracks().forEach(t => t.stop());
+                setPreviewStream(null); setAudioLevel(0); setReconnectAttempt(0);
+              }} style={{ marginTop: 8 }}>Stop Preview</Btn>
             )}
           </div>
         </div>
+      </Card>
+
+      {/* Audio Pro mode */}
+      <Card style={{ marginBottom: 16 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: audioPro ? 14 : 0 }}>
+          <div style={{ fontSize: 11, color: C.dim, fontFamily: "'IBM Plex Mono'", letterSpacing: '.1em', textTransform: 'uppercase' }}>Audio Pro Mode</div>
+          <button onClick={() => setAudioPro(p => !p)} aria-pressed={audioPro} style={{ background: audioPro ? C.emerald : C.bg3, border: `1px solid ${audioPro ? C.emerald : C.border}`, borderRadius: 12, padding: '3px 10px', fontSize: 11, fontWeight: 700, color: audioPro ? C.bg0 : C.ghost, cursor: 'pointer', transition: 'all .15s' }}>{audioPro ? 'ON' : 'OFF'}</button>
+        </div>
+        {audioPro && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ fontSize: 11, color: C.ghost }}>48 kHz · Stereo · Raw capture — no browser DSP. Restart camera to apply.</div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {([
+                [eqLowCut,   setEqLowCut,   '80Hz Low Cut'    ],
+                [eqBassBoost, setEqBassBoost, 'Bass Boost +4dB'],
+                [eqPresence,  setEqPresence,  'Presence +3dB'  ],
+              ] as [boolean, React.Dispatch<React.SetStateAction<boolean>>, string][]).map(([val, setter, label]) => (
+                <button key={label} onClick={() => setter(v => !v)} aria-pressed={val}
+                  style={{ background: val ? `${C.violet}33` : C.bg3, border: `1px solid ${val ? C.violet : C.border}`, borderRadius: 7, padding: '4px 10px', fontSize: 11, color: val ? C.violet : C.ghost, cursor: 'pointer' }}>{label}</button>
+              ))}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <span style={{ fontSize: 11, color: C.ghost, whiteSpace: 'nowrap' }}>Noise gate</span>
+              <input type="range" min={0} max={60} value={noiseGate} onChange={e => setNoiseGate(Number(e.target.value))}
+                style={{ flex: 1, accentColor: C.violet }} />
+              <span style={{ fontSize: 11, color: C.snow, fontFamily: "'IBM Plex Mono'", minWidth: 32 }}>{noiseGate}%</span>
+            </div>
+            <div style={{ fontSize: 10, color: C.dim, fontFamily: "'IBM Plex Mono'" }}>TARGET BITRATE · 320 kbps AAC</div>
+          </div>
+        )}
       </Card>
 
       {/* Pre-flight checklist */}
@@ -305,9 +423,21 @@ export function StudioPage() {
           </div>
         ))}
         <div style={{ marginTop: 14 }}>
-          <Btn variant={allChecked ? 'emerald' : 'ghost'} size="lg" full disabled={!allChecked}>
-            {allChecked ? '🔴 GO LIVE' : `Complete checklist (${Object.values(checklist).filter(Boolean).length}/4)`}
-          </Btn>
+          {!previewStream && allChecked && (
+            <div style={{ background: `${C.amber}12`, border: `1px solid ${C.amber}44`, borderRadius: 7, padding: '7px 12px', fontSize: 11, color: C.amber, marginBottom: 8 }}>
+              ⚠️ Start Camera &amp; Mic above before going live.
+            </div>
+          )}
+          {goLiveError && (
+            <div style={{ background: `${C.crimson}18`, border: `1px solid ${C.crimson}44`, borderRadius: 7, padding: '7px 12px', fontSize: 11, color: '#fca5a5', marginBottom: 8 }}>{goLiveError}</div>
+          )}
+          {isLive ? (
+            <Btn variant="burgundy" size="lg" full onClick={() => setIsLive(false)}>⏹ END STREAM</Btn>
+          ) : (
+            <Btn variant={canGoLive ? 'emerald' : 'ghost'} size="lg" full disabled={!canGoLive} onClick={goLive}>
+              {allChecked && !previewStream ? '🎥 Camera required' : allChecked ? '🔴 GO LIVE' : `Complete checklist (${Object.values(checklist).filter(Boolean).length}/4)`}
+            </Btn>
+          )}
         </div>
       </Card>
 
@@ -322,7 +452,7 @@ export function StudioPage() {
       </Card>
 
       {/* Live Poll */}
-      <Card>
+      <Card style={{ marginBottom: 16 }}>
         <Lbl>Live Audience Poll</Lbl>
         {!poll ? (
           <div>
@@ -339,6 +469,13 @@ export function StudioPage() {
             </div>
           </div>
         )}
+      </Card>
+
+      {/* Recordings */}
+      <Card>
+        <Lbl>Recordings</Lbl>
+        <div style={{ fontSize: 11, color: C.ghost, marginBottom: 10 }}>Per-participant chunks · 30-day retention · one-tap trim.</div>
+        <RecordingList streamKey={streamKey} />
       </Card>
     </div>
   );

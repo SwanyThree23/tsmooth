@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { BarChart, Bar, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts';
 import { C, REV_DATA, PAGES, TICKER } from './design';
 import { Btn, Card, Badge, LiveDot, Lbl, MV, Inp, Divider } from './primitives';
@@ -112,14 +112,18 @@ export function WatchPartyPage() {
 // 20-PERSON PANEL
 // ═══════════════════════════════════════════════════════════════════════════════
 const GUEST_COLORS_P = [C.gold,C.emerald,C.sky,C.violet,C.rose,C.amber,C.cyan,C.lime,C.crimson,C.ghost];
-const INIT_GUESTS = [
-  { id:1, name:'SwanyThree',   role:'HOST',  muted:false, cam:true,  speaking:true,  bitrate:850, latency:42 },
-  { id:2, name:'CaliBones_23', role:'GUEST', muted:false, cam:true,  speaking:true,  bitrate:620, latency:68 },
-  { id:3, name:'DominoKing',   role:'GUEST', muted:true,  cam:true,  speaking:false, bitrate:410, latency:112 },
-  { id:4, name:'WestCoast_K',  role:'GUEST', muted:false, cam:true,  speaking:false, bitrate:540, latency:89 },
-  { id:5, name:'VibeCheck_T',  role:'GUEST', muted:false, cam:false, speaking:false, bitrate:0,   latency:0 },
-  { id:6, name:'SixSuit_J',    role:'GUEST', muted:true,  cam:true,  speaking:false, bitrate:380, latency:145 },
+type Guest = { id:number; name:string; role:string; muted:boolean; cam:boolean; speaking:boolean; bitrate:number; latency:number; audioLevel:number; status:'on_stage'|'backstage'; volume:number; };
+
+const INIT_GUESTS: Guest[] = [
+  { id:1, name:'SwanyThree',   role:'HOST',  muted:false, cam:true,  speaking:true,  bitrate:850, latency:42,  audioLevel:0, status:'on_stage', volume:100 },
+  { id:2, name:'CaliBones_23', role:'GUEST', muted:false, cam:true,  speaking:true,  bitrate:620, latency:68,  audioLevel:0, status:'on_stage', volume:100 },
+  { id:3, name:'DominoKing',   role:'GUEST', muted:true,  cam:true,  speaking:false, bitrate:410, latency:112, audioLevel:0, status:'on_stage', volume:80  },
+  { id:4, name:'WestCoast_K',  role:'GUEST', muted:false, cam:true,  speaking:false, bitrate:540, latency:89,  audioLevel:0, status:'on_stage', volume:100 },
+  { id:5, name:'VibeCheck_T',  role:'GUEST', muted:false, cam:false, speaking:false, bitrate:0,   latency:0,   audioLevel:0, status:'on_stage', volume:100 },
+  { id:6, name:'SixSuit_J',    role:'GUEST', muted:true,  cam:true,  speaking:false, bitrate:380, latency:145, audioLevel:0, status:'backstage', volume:70  },
 ];
+
+type GreenGuest = { id:number|string; name:string; waiting:boolean; joinedAt:number; latency:number; hasRaised:boolean; };
 
 type LayoutMode = 'grid'|'spotlight'|'cinema'|'pip';
 type SceneMode = 'solo'|'interview'|'panel'|'cinema';
@@ -138,23 +142,96 @@ function SignalBars({ bitrate }: { bitrate: number }) {
 
 function fmt(s: number) { const m=Math.floor(s/60); return `${String(m).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`; }
 
+function MiniAudioMeter({ level }: { level: number }) {
+  const bars = 8;
+  return (
+    <div style={{ display:'flex', gap:1.5, alignItems:'flex-end', height:14 }}>
+      {Array.from({ length: bars }, (_, i) => {
+        const threshold = (i + 1) / bars;
+        const active = level > threshold;
+        const color = i < 4 ? C.emerald : i < 7 ? C.amber : C.crimson;
+        return <div key={i} style={{ width:4, height:3+i*1.3, background:active?color:`${C.ghost}33`, borderRadius:1, transition:'background .08s' }} />;
+      })}
+    </div>
+  );
+}
+
 export function PanelPage({ isLive }: { isLive:boolean }) {
   const [hostVerified, setHostVerified] = useState(false);
   const [hostDenied, setHostDenied] = useState(false);
-  const [guests, setGuests] = useState(INIT_GUESTS);
+  const [guests, setGuests] = useState<Guest[]>(INIT_GUESTS);
   const [layout, setLayout] = useState<LayoutMode>('grid');
   const [scene, setScene] = useState<SceneMode>('panel');
   const [spotlight, setSpotlight] = useState(1);
   const [guestName, setGuestName] = useState('');
   const [onAirSecs, setOnAirSecs] = useState(0);
-  const [greenRoom, setGreenRoom] = useState([{ id:99, name:'NewGuest_X', waiting:true }]);
+  const [greenRoom, setGreenRoom] = useState<GreenGuest[]>([
+    { id:99, name:'NewGuest_X', waiting:true, joinedAt:Date.now()-45000, latency:62, hasRaised:true },
+    { id:100, name:'BoneYard_D', waiting:true, joinedAt:Date.now()-120000, latency:134, hasRaised:false },
+  ]);
   const [bitrateSim, setBitrateSim] = useState(5200);
+  const [rtmpLive, setRtmpLive] = useState(false);
+  const [tick, setTick] = useState(0);
+  const [copyLabel, setCopyLabel] = useState('📋 Copy Link');
   const viewers = useViewers();
+
+  // Poll RTMP ingest status from stream key stored by Studio
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    const key = localStorage.getItem('sw-stream-key');
+    if (!token || !key) return;
+    const check = async () => {
+      try {
+        const res = await fetch(`/api/ingest/status?key=${encodeURIComponent(key)}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.ok) { const { data } = await res.json(); setRtmpLive(data.live ?? false); }
+      } catch { /* ignore */ }
+    };
+    check();
+    const iv = setInterval(check, 3000);
+    return () => clearInterval(iv);
+  }, []);
+
+  // Load roster from API on mount and when going live
+  const loadRoster = useCallback(async () => {
+    const token = localStorage.getItem('token');
+    const key = localStorage.getItem('sw-stream-key');
+    if (!token || !key) return;
+    try {
+      const res = await fetch(`/api/stage/roster?streamKey=${encodeURIComponent(key)}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return;
+      const { data } = await res.json();
+      if (data.onStage?.length) {
+        setGuests(data.onStage.map((p: { id: string; name: string; role: string }) => ({
+          id: p.id.slice(0, 8).split('').reduce((a: number, c: string) => a + c.charCodeAt(0), 0),
+          name: p.name, role: p.role, muted: false, cam: true, speaking: false, bitrate: 480, latency: 70, audioLevel: 0,
+        })));
+      }
+      if (data.waiting?.length) {
+        setGreenRoom(data.waiting.map((p: { id: string; name: string }) => ({ id: p.id, name: p.name, waiting: true })));
+      }
+    } catch { /* fall back to local state */ }
+  }, []);
+
+  useEffect(() => { loadRoster(); }, [loadRoster]);
+  useEffect(() => { if (isLive) loadRoster(); }, [isLive, loadRoster]);
+
+  // Tick every 2s to refresh green room join-time display
+  useEffect(() => { const iv = setInterval(() => setTick(t => t + 1), 2000); return () => clearInterval(iv); }, []);
 
   useEffect(() => {
     const iv = setInterval(() => {
-      setGuests(gs => gs.map(g => ({ ...g, speaking:g.cam&&!g.muted&&Math.random()>0.75, bitrate:g.cam?Math.floor(350+Math.random()*550):0, latency:g.cam?Math.floor(30+Math.random()*140):0 })));
-      setBitrateSim(b => Math.max(3800, Math.min(6500, b + Math.floor(Math.random()*400-200))));
+      setGuests(gs => gs.map(g => ({
+        ...g,
+        speaking: g.cam && !g.muted && Math.random() > 0.75,
+        bitrate: g.cam ? Math.floor(350 + Math.random() * 550) : 0,
+        latency: g.cam ? Math.floor(30 + Math.random() * 140) : 0,
+        audioLevel: g.cam && !g.muted ? Math.random() * 0.7 + 0.05 : 0,
+      })));
+      setBitrateSim(b => Math.max(3800, Math.min(6500, b + Math.floor(Math.random() * 400 - 200))));
     }, 2500);
     return () => clearInterval(iv);
   }, []);
@@ -166,9 +243,22 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
   }, [isLive]);
 
   const toggle = (id: number, field: 'muted'|'cam') => setGuests(gs => gs.map(g => g.id===id?{...g,[field]:!g[field]}:g));
-  const kick = (id: number) => setGuests(gs => gs.filter(g => g.id!==id));
-  const addGuest = () => { if (!guestName.trim()||guests.length>=20) return; setGuests(gs => [...gs,{id:Date.now(),name:guestName,role:'GUEST',muted:false,cam:true,speaking:false,bitrate:450,latency:80}]); setGuestName(''); };
-  const promoteFromGreen = (id: number) => { const gr = greenRoom.find(g=>g.id===id); if (!gr) return; setGuests(gs => [...gs,{id:gr.id,name:gr.name,role:'GUEST',muted:false,cam:true,speaking:false,bitrate:480,latency:70}]); setGreenRoom(r=>r.filter(g=>g.id!==id)); };
+  const kick = (id: number) => {
+    setGuests(gs => gs.filter(g => g.id!==id));
+    const token = localStorage.getItem('token');
+    if (token) fetch(`/api/stage/dismiss/${id}`, { method:'POST', headers:{ Authorization:`Bearer ${token}` } }).catch(()=>{});
+  };
+  const toggleBackstage = (id: number) => setGuests(gs => gs.map(g => g.id===id?{...g,status:g.status==='backstage'?'on_stage' as const:'backstage' as const}:g));
+  const setVolume = (id: number, vol: number) => setGuests(gs => gs.map(g => g.id===id?{...g,volume:vol}:g));
+  const addGuest = () => { if (!guestName.trim()||guests.length>=20) return; setGuests(gs => [...gs,{id:Date.now(),name:guestName,role:'GUEST',muted:false,cam:true,speaking:false,bitrate:450,latency:80,audioLevel:0,status:'on_stage' as const,volume:100}]); setGuestName(''); };
+  const promoteFromGreen = (id: number | string) => {
+    const gr = greenRoom.find(g => String(g.id) === String(id));
+    if (!gr) return;
+    setGuests(gs => [...gs,{id: typeof id==='number'?id:Date.now(),name:gr.name,role:'GUEST',muted:false,cam:true,speaking:false,bitrate:480,latency:70,audioLevel:0}]);
+    setGreenRoom(r=>r.filter(g=>String(g.id)!==String(id)));
+    const token = localStorage.getItem('token');
+    if (token) fetch(`/api/stage/promote/${id}`, { method:'POST', headers:{ Authorization:`Bearer ${token}` } }).catch(()=>{});
+  };
 
   const stageGuests = scene==='solo'?guests.slice(0,1):scene==='interview'?guests.slice(0,2):guests;
   const cols = layout==='cinema'?'1fr':layout==='pip'?'1fr':'repeat(auto-fill,minmax(220px,1fr))';
@@ -197,9 +287,13 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
             </div>
           ))}
           {isLive && <div style={{ display:'flex', alignItems:'center', gap:6, padding:'4px 10px', background:`${C.crimson}22`, border:`1px solid ${C.crimson}44`, borderRadius:7 }}><LiveDot size={8}/><span style={{ fontSize:11, fontWeight:700, color:C.crimson }}>ON AIR</span></div>}
+          <div style={{ display:'flex', alignItems:'center', gap:5, padding:'4px 10px', background:rtmpLive?`${C.emerald}18`:`${C.ghost}12`, border:`1px solid ${rtmpLive?C.emerald:C.border}`, borderRadius:7 }}>
+            {rtmpLive ? <><LiveDot color={C.emerald} size={6}/><span style={{ fontSize:11, color:C.emerald, fontWeight:700 }}>RTMP LIVE</span></> : <span style={{ fontSize:11, color:C.dim }}>○ RTMP IDLE</span>}
+          </div>
           <div style={{ display:'flex', alignItems:'center', gap:5, padding:'4px 10px', background:`${C.violet}18`, border:`1px solid ${C.violet}33`, borderRadius:7 }}>
             <LiveDot color={C.violet} size={6}/><span style={{ fontSize:11, color:C.violet, fontWeight:700 }}>CO-STREAM</span><span style={{ fontSize:12, color:C.snow }}>👥 {viewers.toLocaleString()}</span>
           </div>
+          <Btn variant="ghost" size="sm" onClick={() => { navigator.clipboard.writeText(window.location.href); setCopyLabel('✓ Copied'); setTimeout(()=>setCopyLabel('📋 Copy Link'), 1500); }}>{copyLabel}</Btn>
         </div>
 
         {/* Layout + Scene tabs */}
@@ -222,7 +316,7 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
             const col = GUEST_COLORS_P[g.id % GUEST_COLORS_P.length];
             const isBig = layout==='pip' && idx===0;
             return (
-              <div key={g.id} className="sw-guest-tile" onClick={() => setSpotlight(g.id)} style={{ position:'relative', background:g.cam?`${col}12`:C.bg2, border:`2px solid ${g.speaking?C.emerald:spotlight===g.id?C.gold:C.border}`, borderRadius:layout==='cinema'?0:10, overflow:'hidden', aspectRatio:'16/9', animation:g.speaking?'speak 1.5s ease infinite':undefined, cursor:'pointer', zIndex:isBig?2:1, gridColumn:isBig?'1/-1':undefined }}>
+              <div key={g.id} className="sw-guest-tile" onClick={() => setSpotlight(g.id)} style={{ position:'relative', background:g.cam?`${col}12`:C.bg2, border:`2px solid ${g.speaking?C.emerald:spotlight===g.id?C.gold:C.border}`, borderRadius:layout==='cinema'?0:10, overflow:'hidden', aspectRatio:'16/9', animation:g.speaking?'speak 1.5s ease infinite':undefined, cursor:'pointer', zIndex:isBig?2:1, gridColumn:isBig?'1/-1':undefined, opacity:g.status==='backstage'?0.4:1 }}>
                 <div style={{ width:'100%', height:'100%', display:'flex', alignItems:'center', justifyContent:'center' }}>
                   {g.cam ? <div style={{ width:isBig?80:44, height:isBig?80:44, borderRadius:'50%', background:col, display:'flex', alignItems:'center', justifyContent:'center', fontSize:isBig?28:18, fontWeight:700, color:C.bg0 }}>{g.name[0]}</div>
                     : <div style={{ textAlign:'center' }}><div style={{ fontSize:20, opacity:0.3 }}>📷</div></div>}
@@ -234,10 +328,20 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
                     <SignalBars bitrate={g.bitrate} />
                   </div>
                   {g.cam && <div style={{ fontFamily:"'IBM Plex Mono'", fontSize:11, color:C.dim }}>{g.bitrate}kb/s · {g.latency}ms</div>}
+                  {g.cam && !g.muted && <div style={{ marginTop:3 }}><MiniAudioMeter level={g.audioLevel} /></div>}
                 </div>
-                <div className="sw-guest-actions" style={{ position:'absolute', inset:0, background:'rgba(0,0,0,.65)', display:'flex', alignItems:'center', justifyContent:'center', gap:5, opacity:0, transition:'opacity .18s' }}>
-                  <button onClick={e => { e.stopPropagation(); toggle(g.id,'muted'); }} aria-label={g.muted?`Unmute ${g.name}`:`Mute ${g.name}`} style={{ background:g.muted?`${C.crimson}33`:C.bg3, border:`1px solid ${g.muted?C.crimson:C.border}`, color:g.muted?C.crimson:C.ghost, borderRadius:6, padding:'0 12px', cursor:'pointer', fontSize:14, minHeight:44, minWidth:44 }}>{g.muted?'🔇':'🎙'}</button>
-                  <button onClick={e => { e.stopPropagation(); kick(g.id); }} aria-label={`Remove ${g.name}`} style={{ background:`${C.crimson}22`, border:`1px solid ${C.crimson}44`, color:C.crimson, borderRadius:6, padding:'0 12px', cursor:'pointer', fontSize:14, minHeight:44, minWidth:44 }}>✕</button>
+                {g.status==='backstage' && <div style={{ position:'absolute', top:6, left:6, background:'rgba(0,0,0,.7)', borderRadius:5, padding:'2px 7px', fontSize:9, fontWeight:700, color:'#a78bfa', letterSpacing:'.08em' }}>BACKSTAGE</div>}
+                <div className="sw-guest-actions" style={{ position:'absolute', inset:0, background:'rgba(0,0,0,.72)', display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', gap:6, opacity:0, transition:'opacity .18s' }}>
+                  <div style={{ display:'flex', gap:5 }}>
+                    <button onClick={e => { e.stopPropagation(); toggle(g.id,'muted'); }} aria-label={g.muted?`Unmute ${g.name}`:`Mute ${g.name}`} style={{ background:g.muted?`${C.crimson}33`:C.bg3, border:`1px solid ${g.muted?C.crimson:C.border}`, color:g.muted?C.crimson:C.ghost, borderRadius:6, padding:'0 10px', cursor:'pointer', fontSize:13, minHeight:44, minWidth:44 }}>{g.muted?'🔇':'🎙'}</button>
+                    <button onClick={e => { e.stopPropagation(); toggleBackstage(g.id); }} aria-label={`${g.status==='backstage'?'Bring on stage':'Send backstage'} ${g.name}`} style={{ background:`${C.violet}22`, border:`1px solid ${C.violet}44`, color:C.violet, borderRadius:6, padding:'0 8px', cursor:'pointer', fontSize:13, minHeight:44, minWidth:44 }}>🎭</button>
+                    <button onClick={e => { e.stopPropagation(); kick(g.id); }} aria-label={`Remove ${g.name}`} style={{ background:`${C.crimson}22`, border:`1px solid ${C.crimson}44`, color:C.crimson, borderRadius:6, padding:'0 10px', cursor:'pointer', fontSize:13, minHeight:44, minWidth:44 }}>✕</button>
+                  </div>
+                  <div onClick={e => e.stopPropagation()} style={{ display:'flex', alignItems:'center', gap:6, width:'80%' }}>
+                    <span style={{ fontSize:10, color:C.dim, whiteSpace:'nowrap' }}>Vol</span>
+                    <input type="range" min="0" max="100" value={g.volume} onChange={e => setVolume(g.id, Number(e.target.value))} style={{ flex:1, accentColor:C.gold }} />
+                    <span style={{ fontSize:10, color:C.ghost, minWidth:24, textAlign:'right' }}>{g.volume}</span>
+                  </div>
                 </div>
               </div>
             );
@@ -261,13 +365,24 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
               <Lbl>GREEN ROOM</Lbl>
               <Badge color={C.emerald}>{greenRoom.length} waiting</Badge>
             </div>
-            {greenRoom.map(g => (
-              <div key={g.id} style={{ display:'flex', alignItems:'center', gap:8, padding:'7px 0', borderBottom:`1px solid ${C.border}` }}>
-                <div style={{ width:28, height:28, borderRadius:'50%', background:C.emerald, display:'flex', alignItems:'center', justifyContent:'center', fontSize:11, fontWeight:700, color:C.bg0 }}>{g.name[0]}</div>
-                <span style={{ flex:1, fontSize:12, color:C.snow }}>{g.name}</span>
-                <Btn size="sm" variant="emerald" onClick={() => promoteFromGreen(g.id)}>Bring On Stage</Btn>
-              </div>
-            ))}
+            {greenRoom.map(g => {
+              const latColor = g.latency < 80 ? C.emerald : g.latency < 160 ? C.amber : C.crimson;
+              const joinSecs = Math.floor((Date.now() - g.joinedAt) / 1000);
+              void tick; // force re-render via tick dependency
+              return (
+                <div key={String(g.id)} style={{ display:'flex', alignItems:'center', gap:8, padding:'8px 0', borderBottom:`1px solid ${C.border}` }}>
+                  <div style={{ position:'relative', width:28, height:28, borderRadius:'50%', background:C.emerald, display:'flex', alignItems:'center', justifyContent:'center', fontSize:11, fontWeight:700, color:C.bg0, flexShrink:0 }}>
+                    {g.name[0]}
+                    {g.hasRaised && <div style={{ position:'absolute', top:-3, right:-3, width:10, height:10, borderRadius:'50%', background:C.amber, animation:'speak 1.5s ease infinite' }} />}
+                  </div>
+                  <div style={{ flex:1, minWidth:0 }}>
+                    <div style={{ fontSize:12, color:C.snow, fontWeight:600 }}>{g.hasRaised ? '✋ ' : ''}{g.name}</div>
+                    <div style={{ fontSize:10, color:C.dim }}>{joinSecs < 60 ? `${joinSecs}s ago` : `${Math.floor(joinSecs/60)}m ago`} · <span style={{ color:latColor }}>{g.latency}ms</span></div>
+                  </div>
+                  <Btn size="sm" variant={g.hasRaised?'gold':'emerald'} onClick={() => promoteFromGreen(String(g.id))}>{g.hasRaised?'✋ Bring on Stage':'Bring on Stage'}</Btn>
+                </div>
+              );
+            })}
           </Card>
         )}
 
