@@ -3915,3 +3915,321 @@ export function RecordingsPage() {
     </div>
   );
 }
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// STREAM KEY PAGE
+// ═══════════════════════════════════════════════════════════════════════════════
+
+const SW_SOFTWARE_GUIDES = {
+  obs: [
+    { label:'Service',    value:'Custom RTMP'                      },
+    { label:'Server',     value:'rtmp://seewhylive.online/live'    },
+    { label:'Stream Key', value:'<your stream key>'                },
+  ],
+  streamlabs: [
+    { label:'Stream Type', value:'Custom RTMP'                     },
+    { label:'URL',         value:'rtmp://seewhylive.online/live'   },
+    { label:'Stream Key',  value:'<your stream key>'               },
+  ],
+  larix: [
+    { label:'URL (with key)', value:'rtmp://seewhylive.online/live/<key>' },
+    { label:'Transport',      value:'TCP'                           },
+    { label:'Video codec',    value:'H.264'                        },
+  ],
+} as const;
+
+export function StreamKeyPage() {
+  const rawKey = localStorage.getItem('sw-stream-key') ?? 'sw_live_a3f9b2c8d1e4f7g8';
+  const [revealed, setRevealed] = useState(false);
+  const [rotating, setRotating] = useState(false);
+  const [rotated, setRotated] = useState(false);
+  const [copied, setCopied] = useState<string|null>(null);
+  const [softTab, setSoftTab] = useState<'obs'|'streamlabs'|'larix'>('obs');
+
+  const streamKey = rotated ? 'sw_live_x9y8z7w6v5u4' : rawKey;
+  const rtmpServer = 'rtmp://seewhylive.online/live';
+  const rtmpFull   = `${rtmpServer}/${streamKey}`;
+  const whipUrl    = `https://seewhylive.online/api/whip/${streamKey}`;
+
+  const copy = (text: string, label: string) => {
+    navigator.clipboard.writeText(text);
+    setCopied(label);
+    setTimeout(() => setCopied(null), 2000);
+  };
+
+  const CopyBtn = ({ text, label }: { text: string; label: string }) => (
+    <button onClick={() => copy(text, label)} style={{ background:copied===label?`${C.emerald}22`:C.bg3, border:`1px solid ${copied===label?C.emerald:C.border}`, color:copied===label?C.emerald:C.ghost, borderRadius:7, padding:'4px 12px', fontSize:10, cursor:'pointer', fontWeight:700, flexShrink:0 }}>
+      {copied===label ? '✓' : '📋'}
+    </button>
+  );
+
+  const guides = SW_SOFTWARE_GUIDES[softTab];
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:20, animation:'fadeUp .35s ease' }}>
+      <div>
+        <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:'.08em', color:C.gold }}>🔑 STREAM KEY</div>
+        <div style={{ fontSize:12, color:C.dim }}>Your RTMP credentials — keep these private</div>
+      </div>
+
+      <Card>
+        <Lbl>STREAM KEY</Lbl>
+        <div style={{ display:'flex', gap:8, marginBottom:12 }}>
+          <div style={{ flex:1, background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'9px 13px', fontFamily:"'IBM Plex Mono'", fontSize:11, color:C.sky, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>
+            {revealed ? streamKey : '●'.repeat(Math.min(streamKey.length, 28))}
+          </div>
+          <button onClick={() => setRevealed(v => !v)} style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'0 12px', cursor:'pointer', fontSize:14 }}>{revealed ? '🙈' : '👁'}</button>
+          <CopyBtn text={streamKey} label="key" />
+        </div>
+        {!rotating ? (
+          <Btn variant="ghost" size="sm" style={{ color:C.amber }} onClick={() => setRotating(true)}>🔄 Rotate Key</Btn>
+        ) : (
+          <div style={{ background:`${C.crimson}0A`, border:`1px solid ${C.crimson}33`, borderRadius:9, padding:'12px 14px' }}>
+            <div style={{ fontSize:12, color:C.snow, marginBottom:10 }}>⚠️ Rotating your key will disconnect any active stream software. Update OBS/Streamlabs after rotating.</div>
+            <div style={{ display:'flex', gap:8 }}>
+              <Btn variant="ghost" size="sm" style={{ color:C.crimson }} onClick={() => { setRotated(true); setRotating(false); setRevealed(false); }}>Confirm Rotate</Btn>
+              <Btn variant="ghost" size="sm" onClick={() => setRotating(false)}>Cancel</Btn>
+            </div>
+          </div>
+        )}
+        {rotated && <div style={{ fontSize:11, color:C.emerald, marginTop:8 }}>✓ Key rotated — update your streaming software</div>}
+      </Card>
+
+      <Card>
+        <Lbl>INGEST ENDPOINTS</Lbl>
+        {[
+          { label:'RTMP Server', value:rtmpServer, id:'server' },
+          { label:'Full RTMP URL', value:rtmpFull, id:'full'   },
+          { label:'WHIP (Browser)', value:whipUrl, id:'whip'   },
+        ].map(row => (
+          <div key={row.id} style={{ marginBottom:10 }}>
+            <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'", marginBottom:4 }}>{row.label}</div>
+            <div style={{ display:'flex', gap:8 }}>
+              <div style={{ flex:1, background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'8px 12px', fontFamily:"'IBM Plex Mono'", fontSize:10, color:C.sky, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{row.value}</div>
+              <CopyBtn text={row.value} label={row.id} />
+            </div>
+          </div>
+        ))}
+      </Card>
+
+      <Card>
+        <Lbl>SOFTWARE SETUP</Lbl>
+        <div style={{ display:'flex', gap:4, marginBottom:14, padding:'4px', background:C.bg3, borderRadius:8, alignSelf:'flex-start' }}>
+          {(['obs','streamlabs','larix'] as const).map(t => (
+            <button key={t} onClick={() => setSoftTab(t)} style={{ background:softTab===t?C.goldSoft:'transparent', border:`1px solid ${softTab===t?C.goldDim:'transparent'}`, color:softTab===t?C.gold:C.ghost, borderRadius:6, padding:'4px 14px', fontSize:11, fontFamily:"'IBM Plex Mono'", fontWeight:700, cursor:'pointer' }}>
+              {t==='obs'?'OBS':t==='streamlabs'?'Streamlabs':'Larix'}
+            </button>
+          ))}
+        </div>
+        <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
+          {guides.map((row, i) => (
+            <div key={i} style={{ display:'grid', gridTemplateColumns:'130px 1fr', gap:10, alignItems:'center', padding:'8px 0', borderBottom:i<guides.length-1?`1px solid ${C.border}`:'none' }}>
+              <div style={{ fontSize:10, color:C.dim, fontFamily:"'IBM Plex Mono'" }}>{row.label.toUpperCase()}</div>
+              <div style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:7, padding:'6px 10px', fontFamily:"'IBM Plex Mono'", fontSize:11, color:C.sky }}>{row.value.includes('<key>') ? row.value.replace('<key>', streamKey) : row.value}</div>
+            </div>
+          ))}
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// PAYWALL PAGE
+// ═══════════════════════════════════════════════════════════════════════════════
+
+type PwTier = 'free' | 'fan' | 'supporter' | 'rideordie';
+const PW_TIERS: { key: PwTier; label: string; price: string; color: string }[] = [
+  { key:'free',      label:'Free',         price:'$0',    color:C.ghost  },
+  { key:'fan',       label:'Fan',          price:'$5/mo', color:C.sky    },
+  { key:'supporter', label:'Supporter',    price:'$10/mo',color:C.amber  },
+  { key:'rideordie', label:'Ride or Die',  price:'$20/mo',color:C.accent },
+];
+const PW_CONTENT = [
+  { key:'live',    label:'Live Streams',      icon:'🔴' },
+  { key:'vods',    label:'Recorded VODs',     icon:'📹' },
+  { key:'posts',   label:'Video Posts',       icon:'🎞' },
+  { key:'audio',   label:'Audio Rooms',       icon:'🎙' },
+  { key:'clips',   label:'Exclusive Clips',   icon:'✂' },
+] as const;
+
+export function PaywallPage() {
+  const [rules, setRules] = useState<Record<string, PwTier>>({ live:'free', vods:'fan', posts:'fan', audio:'supporter', clips:'rideordie' });
+  const [preview, setPreview] = useState<number>(30);
+  const [saved, setSaved] = useState(false);
+
+  const setRule = (key: string, tier: PwTier) => setRules(r => ({ ...r, [key]: tier }));
+  const save = () => { setSaved(true); setTimeout(() => setSaved(false), 2500); };
+
+  const tierIndex = (t: PwTier) => PW_TIERS.findIndex(x => x.key===t);
+  const tierFor = (key: string) => PW_TIERS.find(t => t.key===rules[key]);
+
+  const gatedCount = Object.values(rules).filter(v => v !== 'free').length;
+  const potentialMRR = 500 * 5 + 200 * 10 + 50 * 20;
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:20, animation:'fadeUp .35s ease' }}>
+      <div>
+        <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:'.08em', color:C.gold }}>🔒 PAYWALL</div>
+        <div style={{ fontSize:12, color:C.dim }}>Gate content by subscriber tier — configure access for each content type</div>
+      </div>
+
+      <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fill,minmax(140px,1fr))', gap:10 }}>
+        {[
+          { label:'Gated content types', value:`${gatedCount} / ${PW_CONTENT.length}`, color:C.violet },
+          { label:'Potential MRR',        value:`$${(potentialMRR/100).toFixed(0)}`,    color:C.gold   },
+          { label:'Creator keep',         value:'90%',                                  color:C.emerald},
+        ].map(s => (
+          <div key={s.label} style={{ background:C.bg2, border:`1px solid ${s.color}22`, borderRadius:12, padding:'14px 16px' }}>
+            <div style={{ fontFamily:"'Orbitron'", fontSize:17, fontWeight:700, color:s.color, marginBottom:4 }}>{s.value}</div>
+            <div style={{ fontSize:10, color:C.dim }}>{s.label}</div>
+          </div>
+        ))}
+      </div>
+
+      <Card>
+        <Lbl>PREVIEW WINDOW</Lbl>
+        <div style={{ fontSize:11, color:C.ghost, marginBottom:10 }}>How long free viewers can watch before the paywall appears</div>
+        <div style={{ display:'flex', gap:8 }}>
+          {[0, 30, 60, 300].map(s => (
+            <button key={s} onClick={() => setPreview(s)} style={{ flex:1, background:preview===s?`${C.violet}22`:C.bg3, border:`1px solid ${preview===s?C.violet:C.border}`, borderRadius:8, padding:'9px 0', fontSize:12, fontWeight:700, color:preview===s?C.violet:C.ghost, cursor:'pointer' }}>
+              {s===0?'None':s<60?`${s}s`:s===60?'1 min':'5 min'}
+            </button>
+          ))}
+        </div>
+      </Card>
+
+      <Card>
+        <Lbl>ACCESS RULES</Lbl>
+        <div style={{ display:'flex', flexDirection:'column', gap:0 }}>
+          {PW_CONTENT.map((c, ci) => {
+            const tf = tierFor(c.key);
+            const isGated = rules[c.key] !== 'free';
+            return (
+              <div key={c.key} style={{ padding:'12px 0', borderBottom:ci<PW_CONTENT.length-1?`1px solid ${C.border}`:'none' }}>
+                <div style={{ display:'flex', alignItems:'center', gap:10, marginBottom:10 }}>
+                  <span style={{ fontSize:18 }}>{c.icon}</span>
+                  <span style={{ flex:1, fontSize:13, color:C.snow, fontWeight:600 }}>{c.label}</span>
+                  <span style={{ background:isGated?`${tf?.color??C.ghost}22`:C.bg3, color:isGated?tf?.color??C.ghost:C.dim, borderRadius:6, padding:'2px 10px', fontSize:9, fontWeight:800 }}>
+                    {isGated ? `🔒 ${tf?.label?.toUpperCase()}+` : '🌐 PUBLIC'}
+                  </span>
+                </div>
+                <div style={{ display:'flex', gap:6, paddingLeft:28 }}>
+                  {PW_TIERS.map((t, ti) => (
+                    <button key={t.key} onClick={() => setRule(c.key, t.key)} style={{ flex:1, background:rules[c.key]===t.key?`${t.color}22`:C.bg3, border:`1px solid ${rules[c.key]===t.key?t.color:C.border}`, borderRadius:7, padding:'5px 0', fontSize:9, fontWeight:700, color:rules[c.key]===t.key?t.color:C.ghost, cursor:'pointer', opacity:tierIndex(rules[c.key] as PwTier)<ti?0.4:1 }}>{t.label}</button>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </Card>
+
+      <Btn variant="gold" full onClick={save}>{saved ? '✓ SAVED' : 'SAVE PAYWALL RULES'}</Btn>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// PUBLIC PROFILE PAGE
+// ═══════════════════════════════════════════════════════════════════════════════
+
+const PROFILE_AVATAR_COLORS = ['#D4AF37','#A78BFA','#34D399','#FF1564','#38BDF8','#F59E0B','#F87171'] as const;
+
+export function ProfilePage() {
+  const app = useApp();
+  const [displayName, setDisplayName] = useState(app?.username ?? 'T-Smooth');
+  const [handle, setHandle] = useState('tsmooth');
+  const [bio, setBio] = useState('Domino artist & entertainer. Home of the Washington Classic. Live every Friday 🎲');
+  const [avatarColor, setAvatarColor] = useState<string>(PROFILE_AVATAR_COLORS[0]);
+  const [bannerColor, setBannerColor] = useState<string>('#1a1030');
+  const [tipEnabled, setTipEnabled] = useState(true);
+  const [subEnabled, setSubEnabled] = useState(true);
+  const [copied, setCopied] = useState(false);
+
+  const profileUrl = `https://seewhylive.online/@${handle}`;
+
+  const copyLink = () => { navigator.clipboard.writeText(profileUrl); setCopied(true); setTimeout(() => setCopied(false), 2000); };
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:20, animation:'fadeUp .35s ease' }}>
+      <div>
+        <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:'.08em', color:C.gold }}>👤 PUBLIC PROFILE</div>
+        <div style={{ fontSize:12, color:C.dim }}>Your creator page — what fans see when they visit your profile</div>
+      </div>
+
+      {/* Profile URL card */}
+      <Card>
+        <Lbl>YOUR PROFILE LINK</Lbl>
+        <div style={{ display:'flex', gap:8 }}>
+          <div style={{ flex:1, background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'9px 13px', fontFamily:"'IBM Plex Mono'", fontSize:11, color:C.sky }}>{profileUrl}</div>
+          <Btn variant={copied?'emerald':'ghost'} size="sm" onClick={copyLink}>{copied?'✓ Copied':'📋 Copy'}</Btn>
+        </div>
+      </Card>
+
+      <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:16 }}>
+        {/* Edit panel */}
+        <div style={{ display:'flex', flexDirection:'column', gap:14 }}>
+          <Card>
+            <Lbl>AVATAR COLOR</Lbl>
+            <div style={{ display:'flex', gap:8, flexWrap:'wrap', marginBottom:14 }}>
+              {PROFILE_AVATAR_COLORS.map(col => (
+                <button key={col} onClick={() => setAvatarColor(col)} style={{ width:32, height:32, borderRadius:10, background:col, border:`2px solid ${avatarColor===col?'#fff':col+'66'}`, cursor:'pointer' }} />
+              ))}
+            </div>
+            <Lbl>HANDLE</Lbl>
+            <div style={{ display:'flex', alignItems:'center', background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, overflow:'hidden', marginBottom:12 }}>
+              <span style={{ padding:'0 10px', fontSize:12, color:C.dim }}>@</span>
+              <input value={handle} onChange={e => setHandle(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g,''))} style={{ flex:1, background:'transparent', border:'none', padding:'9px 0', fontSize:12, color:C.snow, outline:'none', fontFamily:"'IBM Plex Mono'" }} />
+            </div>
+            <Lbl>DISPLAY NAME</Lbl>
+            <input value={displayName} onChange={e => setDisplayName(e.target.value)} style={{ width:'100%', background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'9px 13px', fontSize:13, color:C.snow, outline:'none', fontWeight:700, marginBottom:12, boxSizing:'border-box' }} />
+            <Lbl>BIO</Lbl>
+            <textarea value={bio} onChange={e => setBio(e.target.value)} rows={3} maxLength={160} style={{ width:'100%', background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'9px 13px', fontSize:12, color:C.snow, outline:'none', resize:'vertical', fontFamily:'inherit', lineHeight:1.5, boxSizing:'border-box' }} />
+            <div style={{ fontSize:9, color:C.dim, textAlign:'right', marginTop:3 }}>{bio.length}/160</div>
+          </Card>
+          <Card>
+            <Lbl>PROFILE FEATURES</Lbl>
+            {[
+              { label:'Tip button visible',         state:tipEnabled, set:setTipEnabled },
+              { label:'Subscribe button visible',   state:subEnabled, set:setSubEnabled },
+            ].map(f => (
+              <div key={f.label} style={{ display:'flex', alignItems:'center', justifyContent:'space-between', padding:'8px 0', borderBottom:`1px solid ${C.border}` }}>
+                <span style={{ fontSize:12, color:C.snow }}>{f.label}</span>
+                <button onClick={() => f.set(v => !v)} style={{ background:f.state?`${C.emerald}22`:C.bg3, border:`1px solid ${f.state?C.emerald:C.border}`, color:f.state?C.emerald:C.ghost, borderRadius:7, padding:'4px 14px', fontSize:11, cursor:'pointer', fontWeight:700 }}>{f.state?'ON':'OFF'}</button>
+              </div>
+            ))}
+          </Card>
+        </div>
+
+        {/* Live preview */}
+        <div>
+          <div style={{ fontSize:10, color:C.dim, fontFamily:"'IBM Plex Mono'", fontWeight:700, letterSpacing:'.08em', marginBottom:10 }}>PREVIEW</div>
+          <div style={{ background:C.bg1, border:`1px solid ${C.border}`, borderRadius:16, overflow:'hidden' }}>
+            <div style={{ height:80, background:bannerColor, display:'flex', alignItems:'flex-end', padding:'0 16px 0 16px' }}>
+              <div style={{ display:'flex', gap:8 }}>
+                {(['#1a1030','#0D1F2D','#1a2a0d','#2d0a0a','#1a1a2e'] as const).map(col => (
+                  <button key={col} onClick={() => setBannerColor(col)} style={{ width:20, height:20, borderRadius:5, background:col, border:`2px solid ${bannerColor===col?'#fff':col+'88'}`, cursor:'pointer', marginBottom:6 }} />
+                ))}
+              </div>
+            </div>
+            <div style={{ padding:'16px', marginTop:-24 }}>
+              <div style={{ width:56, height:56, borderRadius:16, background:avatarColor, display:'flex', alignItems:'center', justifyContent:'center', fontSize:24, fontWeight:800, color:'#000', border:`3px solid ${C.bg1}`, marginBottom:10 }}>
+                {displayName[0]?.toUpperCase()}
+              </div>
+              <div style={{ fontSize:16, fontWeight:800, color:C.snow }}>{displayName}</div>
+              <div style={{ fontSize:11, color:C.dim, marginBottom:8 }}>@{handle}</div>
+              <div style={{ fontSize:12, color:C.ghost, lineHeight:1.5, marginBottom:12 }}>{bio}</div>
+              <div style={{ display:'flex', gap:6 }}>
+                {tipEnabled && <div style={{ background:`${C.gold}22`, border:`1px solid ${C.gold}44`, color:C.gold, borderRadius:8, padding:'6px 14px', fontSize:11, fontWeight:700 }}>💰 Tip</div>}
+                {subEnabled && <div style={{ background:`${C.violet}22`, border:`1px solid ${C.violet}44`, color:C.violet, borderRadius:8, padding:'6px 14px', fontSize:11, fontWeight:700 }}>🎁 Subscribe</div>}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <Btn variant="gold" full onClick={() => { navigator.clipboard.writeText(profileUrl); copyLink(); }}>✓ Save Profile</Btn>
+    </div>
+  );
+}
