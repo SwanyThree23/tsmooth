@@ -156,6 +156,17 @@ function MiniAudioMeter({ level }: { level: number }) {
   );
 }
 
+const SHARE_PLATFORMS = [
+  { name:'Instagram', icon:'📸', color:'#E1306C', url:(u:string) => `https://www.instagram.com/share?url=${encodeURIComponent(u)}` },
+  { name:'TikTok',    icon:'🎵', color:'#69C9D0', url:(u:string) => `https://www.tiktok.com/share?url=${encodeURIComponent(u)}` },
+  { name:'Facebook',  icon:'👥', color:'#1877F2', url:(u:string) => `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(u)}` },
+  { name:'Snapchat',  icon:'👻', color:'#FFFC00', url:(u:string) => `https://www.snapchat.com/scan?attachmentUrl=${encodeURIComponent(u)}` },
+  { name:'X/Twitter', icon:'✖',  color:'#1DA1F2', url:(u:string) => `https://twitter.com/intent/tweet?url=${encodeURIComponent(u)}&text=${encodeURIComponent('Watching SeeWhy LIVE! Join me')}` },
+  { name:'WhatsApp',  icon:'💬', color:'#25D366', url:(u:string) => `https://wa.me/?text=${encodeURIComponent('Watch with me: '+u)}` },
+  { name:'YouTube',   icon:'▶',  color:'#FF0000', url:(_:string) => 'https://youtube.com' },
+  { name:'Copy Link', icon:'🔗', color:'#D4AF37', url:(_:string) => 'copy' },
+];
+
 export function PanelPage({ isLive }: { isLive:boolean }) {
   const [hostVerified, setHostVerified] = useState(false);
   const [hostDenied, setHostDenied] = useState(false);
@@ -163,6 +174,11 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
   const [layout, setLayout] = useState<LayoutMode>('grid');
   const [scene, setScene] = useState<SceneMode>('panel');
   const [spotlight, setSpotlight] = useState(1);
+  const [expandedId, setExpandedId] = useState<number|null>(null);
+  const [audioMode, setAudioMode] = useState(false);
+  const [isPrivate, setIsPrivate] = useState(false);
+  const [showShare, setShowShare] = useState(false);
+  const [shareCopied, setShareCopied] = useState(false);
   const [guestName, setGuestName] = useState('');
   const [onAirSecs, setOnAirSecs] = useState(0);
   const [greenRoom, setGreenRoom] = useState<GreenGuest[]>([
@@ -174,6 +190,7 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
   const [tick, setTick] = useState(0);
   const [copyLabel, setCopyLabel] = useState('📋 Copy Link');
   const viewers = useViewers();
+  const shareUrl = 'https://seewhylive.online/watch/sw-live-001';
 
   // Poll RTMP ingest status from stream key stored by Studio
   useEffect(() => {
@@ -254,14 +271,18 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
   const promoteFromGreen = (id: number | string) => {
     const gr = greenRoom.find(g => String(g.id) === String(id));
     if (!gr) return;
-    setGuests(gs => [...gs,{id: typeof id==='number'?id:Date.now(),name:gr.name,role:'GUEST',muted:false,cam:true,speaking:false,bitrate:480,latency:70,audioLevel:0}]);
+    setGuests(gs => [...gs,{id: typeof id==='number'?id:Date.now(),name:gr.name,role:'GUEST',muted:false,cam:true,speaking:false,bitrate:480,latency:70,audioLevel:0,status:'on_stage' as const,volume:100}]);
     setGreenRoom(r=>r.filter(g=>String(g.id)!==String(id)));
     const token = localStorage.getItem('token');
     if (token) fetch(`/api/stage/promote/${id}`, { method:'POST', headers:{ Authorization:`Bearer ${token}` } }).catch(()=>{});
   };
 
   const stageGuests = scene==='solo'?guests.slice(0,1):scene==='interview'?guests.slice(0,2):guests;
-  const cols = layout==='cinema'?'1fr':layout==='pip'?'1fr':'repeat(auto-fill,minmax(220px,1fr))';
+  // Sort so expanded tile always renders first (Bigo-style full-width spotlight)
+  const sortedGuests = expandedId !== null
+    ? [...stageGuests].sort((a, b) => a.id === expandedId ? -1 : b.id === expandedId ? 1 : 0)
+    : stageGuests;
+  const cols = layout==='cinema'?'1fr':layout==='pip'?'1fr':expandedId!==null?'repeat(3,1fr)':'repeat(auto-fill,minmax(220px,1fr))';
 
   if (!hostVerified) {
     return hostDenied ? (
@@ -293,7 +314,10 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
           <div style={{ display:'flex', alignItems:'center', gap:5, padding:'4px 10px', background:`${C.violet}18`, border:`1px solid ${C.violet}33`, borderRadius:7 }}>
             <LiveDot color={C.violet} size={6}/><span style={{ fontSize:11, color:C.violet, fontWeight:700 }}>CO-STREAM</span><span style={{ fontSize:12, color:C.snow }}>👥 {viewers.toLocaleString()}</span>
           </div>
+          <button onClick={() => setAudioMode(a => !a)} aria-label={audioMode ? 'Disable audio-only mode' : 'Enable audio-only mode'} style={{ background:audioMode?`${C.amber}22`:'transparent', border:`1px solid ${audioMode?C.amber:C.border}`, color:audioMode?C.amber:C.ghost, borderRadius:7, padding:'0 10px', fontSize:12, cursor:'pointer', minHeight:44 }} title="Audio-only room">🎙 {audioMode?'AUDIO':'CAM'}</button>
+          <button onClick={() => setIsPrivate(p => !p)} aria-label={isPrivate ? 'Make public' : 'Make private'} style={{ background:isPrivate?`${C.crimson}22`:'transparent', border:`1px solid ${isPrivate?C.crimson:C.border}`, color:isPrivate?C.crimson:C.ghost, borderRadius:7, padding:'0 10px', fontSize:12, cursor:'pointer', minHeight:44 }} title="Private room">{isPrivate?'🔒':'🔓'}</button>
           <Btn variant="ghost" size="sm" onClick={() => { navigator.clipboard.writeText(window.location.href); setCopyLabel('✓ Copied'); setTimeout(()=>setCopyLabel('📋 Copy Link'), 1500); }}>{copyLabel}</Btn>
+          <Btn variant="gold" size="sm" onClick={() => setShowShare(true)}>📤 SHARE</Btn>
         </div>
 
         {/* Layout + Scene tabs */}
@@ -312,14 +336,32 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
 
         {/* Stage grid */}
         <div style={{ position:'relative', display:'grid', gridTemplateColumns:cols, gap:layout==='cinema'?0:8 }}>
-          {stageGuests.map((g, idx) => {
+          {sortedGuests.map((g, idx) => {
             const col = GUEST_COLORS_P[g.id % GUEST_COLORS_P.length];
             const isBig = layout==='pip' && idx===0;
+            const isExpanded = expandedId === g.id && layout !== 'cinema' && layout !== 'pip';
+            const isHost = g.role === 'HOST';
+            const toggleExpand = () => { setSpotlight(g.id); setExpandedId(e => e === g.id ? null : g.id); };
             return (
-              <div key={g.id} className="sw-guest-tile" onClick={() => setSpotlight(g.id)} style={{ position:'relative', background:g.cam?`${col}12`:C.bg2, border:`2px solid ${g.speaking?C.emerald:spotlight===g.id?C.gold:C.border}`, borderRadius:layout==='cinema'?0:10, overflow:'hidden', aspectRatio:'16/9', animation:g.speaking?'speak 1.5s ease infinite':undefined, cursor:'pointer', zIndex:isBig?2:1, gridColumn:isBig?'1/-1':undefined, opacity:g.status==='backstage'?0.4:1 }}>
-                <div style={{ width:'100%', height:'100%', display:'flex', alignItems:'center', justifyContent:'center' }}>
-                  {g.cam ? <div style={{ width:isBig?80:44, height:isBig?80:44, borderRadius:'50%', background:col, display:'flex', alignItems:'center', justifyContent:'center', fontSize:isBig?28:18, fontWeight:700, color:C.bg0 }}>{g.name[0]}</div>
-                    : <div style={{ textAlign:'center' }}><div style={{ fontSize:20, opacity:0.3 }}>📷</div></div>}
+              <div key={g.id} className="sw-guest-tile" onClick={toggleExpand} style={{ position:'relative', background:audioMode?`${col}08`:g.cam?`${col}12`:C.bg2, border:`2px solid ${isHost?C.gold:g.speaking?C.emerald:isExpanded?C.gold:spotlight===g.id?C.goldDim:C.border}`, borderRadius:layout==='cinema'?0:10, overflow:'hidden', aspectRatio:isExpanded?'21/9':'16/9', animation:g.speaking?'speak 1.5s ease infinite':isExpanded?'goldWall .3s ease':undefined, cursor:'pointer', zIndex:isBig||isExpanded?2:1, gridColumn:isBig?'1/-1':isExpanded?'1/-1':undefined, opacity:g.status==='backstage'?0.4:1, boxShadow:isHost?`0 0 18px ${C.goldGlow}`:undefined, transition:'all .25s' }}>
+                <div style={{ width:'100%', height:'100%', display:'flex', alignItems:'center', justifyContent:'center', flexDirection:'column', gap:6 }}>
+                  {audioMode ? (
+                    // Audio-only mode: show waveform bars instead of camera
+                    <div style={{ display:'flex', flexDirection:'column', alignItems:'center', gap:8 }}>
+                      <div style={{ display:'flex', gap:3, alignItems:'flex-end', height:40 }}>
+                        {Array.from({ length: 12 }, (_, i) => {
+                          const active = g.audioLevel > (i + 1) / 12;
+                          const h = 4 + i * 3;
+                          return <div key={i} style={{ width:4, height:active?h:4, background:active?col:`${col}33`, borderRadius:2, transition:'height .1s' }} />;
+                        })}
+                      </div>
+                      <div style={{ width:isExpanded?60:40, height:isExpanded?60:40, borderRadius:'50%', background:`${col}22`, border:`2px solid ${col}`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:isExpanded?24:16, fontWeight:700, color:col }}>{g.name[0]}</div>
+                    </div>
+                  ) : g.cam ? (
+                    <div style={{ width:isBig||isExpanded?80:44, height:isBig||isExpanded?80:44, borderRadius:'50%', background:col, display:'flex', alignItems:'center', justifyContent:'center', fontSize:isBig||isExpanded?28:18, fontWeight:700, color:C.bg0 }}>{g.name[0]}</div>
+                  ) : (
+                    <div style={{ textAlign:'center' }}><div style={{ fontSize:20, opacity:0.3 }}>📷</div></div>
+                  )}
                 </div>
                 <div style={{ position:'absolute', bottom:0, left:0, right:0, background:'linear-gradient(transparent,rgba(0,0,0,.85))', padding:'14px 10px 8px' }}>
                   <div style={{ display:'flex', alignItems:'center', gap:5 }}>
@@ -388,7 +430,10 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
 
         <Card style={{ marginTop:14, padding:13 }}>
           <Lbl>GUEST INVITE</Lbl>
-          <div style={{ background:C.bg3, borderRadius:8, padding:'8px 12px', fontFamily:"'IBM Plex Mono'", fontSize:11, color:C.gold }}>https://seewhy.live/join/sw-live-001</div>
+          <div style={{ display:'flex', gap:8, alignItems:'center' }}>
+            <div style={{ flex:1, background:C.bg3, borderRadius:8, padding:'8px 12px', fontFamily:"'IBM Plex Mono'", fontSize:11, color:C.gold }}>https://seewhy.live/join/sw-live-001{isPrivate?' 🔒':''}</div>
+            <Btn size="sm" variant="ghost" onClick={() => setShowShare(true)}>📤</Btn>
+          </div>
         </Card>
       </div>
       <div style={{ display:'flex', flexDirection:'column', gap:14 }}>
@@ -412,6 +457,26 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
         </Card>
         <Chat height={320} compact />
       </div>
+
+      {/* Share Modal */}
+      {showShare && (
+        <div style={{ position:'fixed', inset:0, zIndex:300, background:'rgba(0,0,0,.85)', backdropFilter:'blur(8px)', display:'flex', alignItems:'center', justifyContent:'center' }} onClick={() => setShowShare(false)}>
+          <div onClick={e => e.stopPropagation()} style={{ background:C.bg1, border:`1px solid ${C.borderHi}`, borderRadius:16, padding:24, width:420, maxWidth:'90vw' }}>
+            <div style={{ fontFamily:"'Bebas Neue'", fontSize:22, color:C.gold, letterSpacing:'.08em', marginBottom:4 }}>📤 SHARE THIS STREAM</div>
+            <div style={{ fontSize:11, color:C.ghost, marginBottom:16 }}>Bring your audience from any platform to SeeWhy LIVE</div>
+            <div style={{ display:'grid', gridTemplateColumns:'repeat(4,1fr)', gap:8, marginBottom:16 }}>
+              {SHARE_PLATFORMS.map(p => (
+                <button key={p.name} onClick={() => { const u = p.url(shareUrl); if (u === 'copy') { navigator.clipboard.writeText(shareUrl); setShareCopied(true); setTimeout(() => setShareCopied(false), 2000); } else window.open(u, '_blank'); }} style={{ background:`${p.color}18`, border:`1px solid ${p.color}44`, borderRadius:10, padding:'10px 6px', cursor:'pointer', textAlign:'center', transition:'all .18s' }}>
+                  <div style={{ fontSize:20, marginBottom:4 }}>{p.name === 'Copy Link' && shareCopied ? '✓' : p.icon}</div>
+                  <div style={{ fontSize:9, color:C.ghost, fontWeight:600, lineHeight:1.2 }}>{p.name === 'Copy Link' && shareCopied ? 'COPIED!' : p.name}</div>
+                </button>
+              ))}
+            </div>
+            <div style={{ background:C.bg3, borderRadius:8, padding:'8px 12px', fontFamily:"'IBM Plex Mono'", fontSize:10, color:C.gold, marginBottom:12, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{shareUrl}</div>
+            <Btn variant="ghost" full onClick={() => setShowShare(false)}>CLOSE</Btn>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -691,8 +756,8 @@ export function MonetizePage({ tipTotal }: { totalRevenue:number; tipTotal:numbe
           </div>
         </Card>
         <Card>
-          <Lbl>SUBSCRIPTION TIERS</Lbl>
-          {[['🥉 Bronze','$1/mo',100,'#CD7F32'],['🥈 Silver','$5/mo',500,C.ghost],['🥇 Gold','$15/mo',1500,C.gold]].map(([name,price,cents,color]) => (
+          <Lbl>VIEWER SUBSCRIPTION TIERS</Lbl>
+          {[['🎵 Fan','$5/mo',500,C.sky],['❤️ Supporter','$10/mo',1000,C.amber],['💯 Ride or Die','$20/mo',2000,C.gold]].map(([name,price,cents,color]) => (
             <div key={String(name)} style={{ display:'flex', alignItems:'center', justifyContent:'space-between', padding:'10px 12px', background:`${color}10`, border:`1px solid ${color}33`, borderRadius:9, marginBottom:7 }}>
               <div>
                 <div style={{ fontSize:12, fontWeight:700, color:String(color) }}>{name}</div>
@@ -703,6 +768,47 @@ export function MonetizePage({ tipTotal }: { totalRevenue:number; tipTotal:numbe
           ))}
         </Card>
       </div>
+      {/* Direct payment methods — zero fee */}
+      <Card glow color={C.emerald} style={{ marginTop:16, padding:16 }}>
+        <Lbl color={C.emerald}>DIRECT PAYMENTS — ZERO PLATFORM FEE</Lbl>
+        <div style={{ fontSize:11, color:C.ghost, marginBottom:14 }}>Send money directly to the creator. No middleman. No fee.</div>
+        <div style={{ display:'grid', gridTemplateColumns:'repeat(5,1fr)', gap:8 }}>
+          {[
+            { name:'PayPal',  icon:'🅿', color:'#003087', url:'https://paypal.me/SwanyThree' },
+            { name:'CashApp', icon:'$',  color:'#00C244', url:'https://cash.app/$SwanyThree' },
+            { name:'Venmo',   icon:'V',  color:'#3D95CE', url:'https://venmo.com/SwanyThree' },
+            { name:'Zelle',   icon:'Z',  color:'#6B1BE3', url:'https://zellepay.com' },
+            { name:'Chime',   icon:'🏦', color:'#1EC677', url:'https://chime.com' },
+          ].map(m => (
+            <button key={m.name} onClick={() => window.open(m.url, '_blank')} style={{ background:`${m.color}18`, border:`1px solid ${m.color}44`, borderRadius:10, padding:'12px 8px', cursor:'pointer', textAlign:'center', transition:'all .18s' }}>
+              <div style={{ fontSize:20, fontWeight:900, color:m.color, marginBottom:4, fontFamily:'monospace' }}>{m.icon}</div>
+              <div style={{ fontSize:9, color:C.ghost, fontWeight:600 }}>{m.name}</div>
+              <div style={{ fontSize:8, color:C.dim }}>0% fee</div>
+            </button>
+          ))}
+        </div>
+        <div style={{ marginTop:12, fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'", textAlign:'center' }}>External payment apps. SeeWhy LIVE earns nothing from these transactions.</div>
+      </Card>
+      {/* Creator platform tiers */}
+      <Card style={{ marginTop:16, padding:16 }}>
+        <Lbl>CREATOR PLATFORM TIERS</Lbl>
+        <div style={{ display:'grid', gridTemplateColumns:'repeat(4,1fr)', gap:8 }}>
+          {[
+            { name:'FREE',    price:'$0',    panels:'1 panel',  color:C.ghost,   icon:'◎',  perks:['Solo streams','Basic chat'] },
+            { name:'CREATOR', price:'$19/mo',panels:'3 panels', color:C.sky,     icon:'✦',  perks:['3-panel','Paywall','Video posts'] },
+            { name:'PRO',     price:'$49/mo',panels:'6 panels', color:C.violet,  icon:'◈',  perks:['6-panel','AURA AI','Audio rooms'] },
+            { name:'STUDIO',  price:'$149/mo',panels:'9 panels',color:C.gold,    icon:'◉',  perks:['9-panel','White-label','Analytics'] },
+          ].map(t => (
+            <div key={t.name} style={{ background:`${t.color}10`, border:`1px solid ${t.color}33`, borderRadius:12, padding:'14px 10px', textAlign:'center' }}>
+              <div style={{ fontSize:22, color:t.color, marginBottom:4 }}>{t.icon}</div>
+              <div style={{ fontFamily:"'Bebas Neue'", fontSize:18, color:t.color }}>{t.name}</div>
+              <div style={{ fontSize:14, fontWeight:700, color:t.color, marginBottom:8 }}>{t.price}</div>
+              <div style={{ fontSize:9, color:C.amber, marginBottom:8, fontWeight:700 }}>{t.panels}</div>
+              {t.perks.map(p => <div key={p} style={{ fontSize:9, color:C.ghost, marginBottom:3 }}>✓ {p}</div>)}
+            </div>
+          ))}
+        </div>
+      </Card>
     </div>
   );
 }
@@ -868,6 +974,232 @@ export function AnalyticsPage({ tipTotal }: { tipTotal:number }) {
         <Card><Lbl>MONETIZATION</Lbl>{[['Tips',`$${(tipTotal/100).toFixed(2)}`,C.amber],['Subscriptions','$1,240',C.violet],['Pay-per-view','$595',C.gold]].map(([k,v,c]) => <MV key={String(k)} label={String(k)} value={String(v)} color={String(c)} />)}</Card>
         <Card><Lbl>CHAT ENGAGEMENT</Lbl>{[['Msgs/hr','1,240',C.sky],['Languages','6',C.violet],['Translations','840',C.emerald],['Tip-click rate','4.2%',C.amber]].map(([k,v,c]) => <MV key={String(k)} label={String(k)} value={String(v)} color={String(c)} />)}</Card>
         <Card><Lbl>STREAM QUALITY</Lbl>{[['Bitrate','2,500 kbps',C.emerald],['FPS','60',C.emerald],['CPU','38%',C.sky],['Buffer','98%',C.emerald]].map(([k,v,c]) => <MV key={String(k)} label={String(k)} value={String(v)} color={String(c)} />)}</Card>
+      </div>
+    </div>
+  );
+}
+
+// ─── Golden Wall ─────────────────────────────────────────────────────────────
+interface GoldenEntry { id:number; user:string; amount:number; message:string; ts:string; type:'tip'|'gift'; tier:'Fan'|'Supporter'|'Ride or Die'; }
+const TIER_COLOR = { 'Fan':C.sky, 'Supporter':C.amber, 'Ride or Die':C.accent } as const;
+const DEMO_ENTRIES: GoldenEntry[] = [
+  { id:1, user:'@crunchtime99', amount:2000, message:'Let\'s gooo! 🔥🔥', ts:'2:14 PM', type:'tip', tier:'Supporter' },
+  { id:2, user:'@jaybird_live', amount:500,  message:'Keep doing your thing!', ts:'2:15 PM', type:'tip', tier:'Fan' },
+  { id:3, user:'@queenb_x',    amount:5000, message:'Ride or Die for life 👑', ts:'2:16 PM', type:'gift', tier:'Ride or Die' },
+  { id:4, user:'@lowkey_fan',  amount:1000, message:'First time donating — love the stream', ts:'2:17 PM', type:'tip', tier:'Fan' },
+  { id:5, user:'@drip_official', amount:3500, message:'💎💎 worth every penny', ts:'2:18 PM', type:'gift', tier:'Supporter' },
+];
+
+export function GoldenWallPage() {
+  const [entries, setEntries] = useState<GoldenEntry[]>(DEMO_ENTRIES);
+
+  useEffect(() => {
+    const names = ['@nova_waves','@techkid_x','@smoothvibes','@daydream_co','@levelup_life'];
+    const messages = ['Absolutely fire! 🔥','You deserve it!','100% support 💪','Big love from ATL','Let the wall grow!'];
+    const tiers = ['Fan','Supporter','Ride or Die'] as const;
+    const iv = setInterval(() => {
+      const tier = tiers[Math.floor(Math.random()*3)];
+      const amts: Record<string,number[]> = { Fan:[200,300,500], Supporter:[1000,1500,2000], 'Ride or Die':[3000,5000,10000] };
+      const amount = amts[tier][Math.floor(Math.random()*3)];
+      setEntries(prev => [{
+        id: Date.now(), type: (Math.random()>.5?'tip':'gift') as 'tip'|'gift',
+        user: names[Math.floor(Math.random()*5)],
+        message: messages[Math.floor(Math.random()*5)],
+        amount, tier, ts: new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}),
+      }, ...prev].slice(0,50));
+    }, 5000);
+    return () => clearInterval(iv);
+  }, []);
+
+  const totalCents = entries.reduce((s,e) => s+e.amount, 0);
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:20 }}>
+      <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between' }}>
+        <div>
+          <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:2, color:C.gold }}>GOLDEN WALL</div>
+          <div style={{ fontSize:12, color:C.dim, marginTop:2 }}>Live supporter shoutouts — real-time public display</div>
+        </div>
+        <div style={{ background:C.goldSoft, border:`1px solid ${C.gold}44`, borderRadius:12, padding:'10px 20px', textAlign:'center' }}>
+          <div style={{ fontFamily:"'Orbitron'", fontSize:22, color:C.gold, fontWeight:700 }}>${(totalCents/100).toFixed(2)}</div>
+          <div style={{ fontSize:10, color:C.goldDim, marginTop:2 }}>{entries.length} ENTRIES</div>
+        </div>
+      </div>
+
+      <div style={{ display:'flex', gap:12 }}>
+        {(['Fan','Supporter','Ride or Die'] as const).map(t => {
+          const cnt = entries.filter(e=>e.tier===t);
+          const tot = cnt.reduce((s,e)=>s+e.amount,0);
+          return (
+            <div key={t} style={{ flex:1, background:C.bg2, border:`1px solid ${TIER_COLOR[t]}33`, borderRadius:12, padding:14, textAlign:'center' }}>
+              <div style={{ fontSize:11, color:TIER_COLOR[t], fontWeight:600, marginBottom:6 }}>{t.toUpperCase()}</div>
+              <div style={{ fontFamily:"'Orbitron'", fontSize:16, color:C.snow, fontWeight:700 }}>${(tot/100).toFixed(2)}</div>
+              <div style={{ fontSize:10, color:C.dim, marginTop:2 }}>{cnt.length} supporters</div>
+            </div>
+          );
+        })}
+      </div>
+
+      <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fill,minmax(260px,1fr))', gap:12 }}>
+        {entries.map((e,i) => (
+          <div key={e.id} style={{
+            background: e.tier==='Ride or Die' ? `linear-gradient(135deg,${C.accent}22,${C.bg2})` : C.bg2,
+            border:`1px solid ${TIER_COLOR[e.tier]}44`,
+            borderRadius:14, padding:16,
+            animation: i===0 ? 'goldWall .4s ease' : undefined,
+          }}>
+            <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:8 }}>
+              <div style={{ display:'flex', alignItems:'center', gap:8 }}>
+                <div style={{ width:36, height:36, borderRadius:'50%', background:`${TIER_COLOR[e.tier]}22`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:16 }}>
+                  {e.type==='tip'?'💰':'🎁'}
+                </div>
+                <div>
+                  <div style={{ fontSize:13, fontWeight:600, color:C.snow }}>{e.user}</div>
+                  <div style={{ fontSize:10, color:TIER_COLOR[e.tier], fontWeight:600 }}>{e.tier}</div>
+                </div>
+              </div>
+              <div style={{ textAlign:'right' }}>
+                <div style={{ fontFamily:"'Orbitron'", fontSize:15, color:C.gold, fontWeight:700 }}>${(e.amount/100).toFixed(2)}</div>
+                <div style={{ fontSize:9, color:C.dim }}>{e.ts}</div>
+              </div>
+            </div>
+            {e.message && <div style={{ fontSize:12, color:C.ghost, fontStyle:'italic', borderTop:`1px solid ${C.border}`, paddingTop:8 }}>"{e.message}"</div>}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ─── AURA AI Co-Host ─────────────────────────────────────────────────────────
+const AURA_MODES = [
+  { key:'SASSY', label:'SASSY', icon:'💅', color:C.accent, desc:'Witty, sharp, unapologetically bold commentary' },
+  { key:'HYPE',  label:'HYPE',  icon:'🔥', color:C.amber,  desc:'High-energy hype machine — keeps the crowd pumped' },
+  { key:'CALM',  label:'CALM',  icon:'🌊', color:C.sky,    desc:'Smooth, insightful, keeps things chill and focused' },
+  { key:'KIND',  label:'KIND',  icon:'💜', color:C.violet, desc:'Warm, supportive, makes every viewer feel welcome' },
+] as const;
+type AuraMode = typeof AURA_MODES[number]['key'];
+
+const AURA_SAMPLES: Record<AuraMode, string[]> = {
+  SASSY: ["Okay honey, that was actually fire 🔥","Your viewers are EATING. This. UP.","Not me picking favorites, but... actually yes."],
+  HYPE:  ["LET'S GOOO! The energy is INSANE right now! 🔥","We are PEAKING! Someone CLIP THAT!","Chat is going OFF! This is what we came for!"],
+  CALM:  ["Beautiful moment right there. The community loves this.","That's the kind of authentic content that builds real loyalty.","Keep this energy — it's resonating deeply."],
+  KIND:  ["Your dedication to this community shows every stream 💜","Every single one of your viewers matters — and they know it.","You make this space feel genuinely safe and welcoming."],
+};
+
+interface AuraMsg { id:number; mode:AuraMode; text:string; ts:string; trigger:string; }
+
+export function AuraPage() {
+  const [mode, setMode] = useState<AuraMode>('HYPE');
+  const [enabled, setEnabled] = useState(false);
+  const [callCount, setCallCount] = useState(7);
+  const [log, setLog] = useState<AuraMsg[]>([
+    { id:1, mode:'HYPE', text:"Welcome everyone to the stream! Let's make some NOISE! 🔥", ts:'2:00 PM', trigger:'stream_start' },
+    { id:2, mode:'HYPE', text:"Someone just tipped $20! The generosity in this chat is UNREAL!", ts:'2:04 PM', trigger:'tip_received' },
+    { id:3, mode:'HYPE', text:"New viewer in the building! Let's show them what this community is about!", ts:'2:09 PM', trigger:'new_viewer' },
+  ]);
+
+  const triggerAura = () => {
+    if (callCount >= 20) return;
+    const samples = AURA_SAMPLES[mode];
+    const text = samples[Math.floor(Math.random()*samples.length)];
+    setLog(prev => [{ id:Date.now(), mode, text, ts:new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}), trigger:'manual' }, ...prev]);
+    setCallCount(c => c+1);
+  };
+
+  const selectedMode = AURA_MODES.find(m => m.key===mode)!;
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:20 }}>
+      <div style={{ display:'flex', alignItems:'center', gap:16 }}>
+        <div style={{ width:52, height:52, borderRadius:16, background:`linear-gradient(135deg,${C.violet},${C.accent})`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:26, animation:'auraPulse 2s ease infinite' }}>
+          🤖
+        </div>
+        <div style={{ flex:1 }}>
+          <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:2 }}>
+            <span style={{ color:C.violet }}>AURA</span> <span style={{ color:C.snow }}>AI CO-HOST</span>
+          </div>
+          <div style={{ fontSize:12, color:C.dim }}>Powered by Claude — Pro &amp; Studio tiers only</div>
+        </div>
+        <div style={{ background:C.bg2, border:`1px solid ${C.border}`, borderRadius:12, padding:'10px 16px', textAlign:'center' }}>
+          <div style={{ fontFamily:"'Orbitron'", fontSize:18, color: callCount>=20?C.crimson:C.emerald, fontWeight:700 }}>{callCount}/20</div>
+          <div style={{ fontSize:10, color:C.dim }}>calls this hour</div>
+        </div>
+      </div>
+
+      <div style={{ background:C.bg2, border:`1px solid ${C.violet}44`, borderRadius:14, padding:16 }}>
+        <div style={{ fontSize:11, color:C.violet, fontWeight:600, marginBottom:12, letterSpacing:1 }}>PERSONALITY MODE</div>
+        <div style={{ display:'grid', gridTemplateColumns:'repeat(2,1fr)', gap:10 }}>
+          {AURA_MODES.map(m => (
+            <button key={m.key} onClick={() => setMode(m.key)} style={{
+              background: mode===m.key ? `${m.color}18` : C.bg3,
+              border:`1px solid ${mode===m.key ? m.color : C.border}`,
+              borderRadius:12, padding:'12px 14px', cursor:'pointer', textAlign:'left',
+              transition:'all .15s', outline:'none',
+            }}>
+              <div style={{ display:'flex', alignItems:'center', gap:8, marginBottom:4 }}>
+                <span style={{ fontSize:18 }}>{m.icon}</span>
+                <span style={{ fontFamily:"'Bebas Neue'", fontSize:16, letterSpacing:1, color:mode===m.key?m.color:C.snow }}>{m.label}</span>
+              </div>
+              <div style={{ fontSize:10, color:C.dim, lineHeight:1.4 }}>{m.desc}</div>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div style={{ background:C.bg2, border:`1px solid ${C.border}`, borderRadius:14, padding:16 }}>
+        <div style={{ fontSize:11, color:C.ghost, fontWeight:600, marginBottom:12, letterSpacing:1 }}>AUTO-TRIGGERS</div>
+        <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
+          {[['stream_start','Stream goes live','On'],['tip_received','Tip received','On'],['gift_received','Gift received','On'],['new_viewer','New viewer joins','Off'],['stream_end','Stream ends','On']].map(([k,label,def]) => (
+            <div key={k} style={{ display:'flex', alignItems:'center', justifyContent:'space-between', padding:'8px 0', borderBottom:`1px solid ${C.border}` }}>
+              <div style={{ fontSize:13, color:C.snow }}>{label}</div>
+              <div style={{ fontSize:11, color: def==='On'?C.emerald:C.dim, fontWeight:600 }}>{def}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div style={{ display:'flex', gap:12 }}>
+        <button onClick={() => setEnabled(e => !e)} style={{
+          flex:1, background: enabled?`${C.violet}22`:C.bg3,
+          border:`1px solid ${enabled?C.violet:C.border}`, borderRadius:12,
+          color: enabled?C.violet:C.ghost, fontWeight:600, fontSize:13,
+          cursor:'pointer', padding:'12px 0',
+        }}>
+          {enabled?'AURA ENABLED ●':'ENABLE AURA'}
+        </button>
+        <button onClick={triggerAura} disabled={callCount>=20} style={{
+          flex:1, background:callCount>=20?C.bg3:`${selectedMode.color}22`,
+          border:`1px solid ${callCount>=20?C.border:selectedMode.color}`, borderRadius:12,
+          color:callCount>=20?C.dim:selectedMode.color, fontWeight:600, fontSize:13,
+          cursor:callCount>=20?'not-allowed':'pointer', padding:'12px 0',
+        }}>
+          {callCount>=20?'CAP REACHED':'TRIGGER NOW'}
+        </button>
+      </div>
+
+      <div style={{ background:C.bg2, border:`1px solid ${C.border}`, borderRadius:14, padding:16 }}>
+        <div style={{ fontSize:11, color:C.ghost, fontWeight:600, marginBottom:12, letterSpacing:1 }}>RECENT ACTIVITY</div>
+        <div style={{ display:'flex', flexDirection:'column', gap:10 }}>
+          {log.map(entry => {
+            const modeInfo = AURA_MODES.find(m=>m.key===entry.mode)!;
+            return (
+              <div key={entry.id} style={{ display:'flex', gap:10, animation:'fadeUp .3s ease' }}>
+                <div style={{ width:32, height:32, borderRadius:10, background:`${modeInfo.color}22`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:14, flexShrink:0 }}>{modeInfo.icon}</div>
+                <div style={{ flex:1 }}>
+                  <div style={{ fontSize:13, color:C.snow, lineHeight:1.4 }}>"{entry.text}"</div>
+                  <div style={{ display:'flex', gap:8, marginTop:4 }}>
+                    <span style={{ fontSize:9, color:modeInfo.color, fontWeight:600 }}>{entry.mode}</span>
+                    <span style={{ fontSize:9, color:C.dim }}>·</span>
+                    <span style={{ fontSize:9, color:C.dim }}>{entry.trigger.replace('_',' ')}</span>
+                    <span style={{ fontSize:9, color:C.dim }}>·</span>
+                    <span style={{ fontSize:9, color:C.dim }}>{entry.ts}</span>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
       </div>
     </div>
   );
