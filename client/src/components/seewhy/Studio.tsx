@@ -88,23 +88,26 @@ function playTone(type: 'applause' | 'buzzer' | 'chime') {
 // ── Live poll ─────────────────────────────────────────────────────────────────
 interface Poll { q: string; opts: string[]; votes: number[]; open: boolean; }
 
-function PollCard({ poll, onVote }: { poll: Poll; onVote: (i: number) => void }) {
+function PollCard({ poll, onVote, winner }: { poll: Poll; onVote: (i: number) => void; winner?: string | null }) {
   const total = poll.votes.reduce((a, b) => a + b, 0) || 1;
   return (
     <Card style={{ marginTop: 10 }}>
       <div style={{ fontSize: 12, fontWeight: 700, color: C.snow, marginBottom: 10 }}>{poll.q}</div>
-      {poll.opts.map((opt, i) => (
-        <div key={i} style={{ marginBottom: 7 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: C.ghost, marginBottom: 3 }}>
-            <span>{opt}</span><span>{Math.round(poll.votes[i] / total * 100)}%</span>
+      {poll.opts.map((opt, i) => {
+        const isWinner = winner === opt;
+        return (
+          <div key={i} style={{ marginBottom: 7, border: isWinner ? `2px solid ${C.gold}` : '2px solid transparent', borderRadius: 7, padding: isWinner ? '2px' : 0, transition: 'border .3s' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: isWinner ? C.gold : C.ghost, marginBottom: 3, padding: '0 2px' }}>
+              <span>{isWinner ? '✓ ' : ''}{opt}</span><span>{Math.round(poll.votes[i] / total * 100)}%</span>
+            </div>
+            <div style={{ position: 'relative', height: 22, background: isWinner ? C.gold + '22' : C.bg3, borderRadius: 5, overflow: 'hidden', cursor: poll.open ? 'pointer' : 'default' }}
+              onClick={() => poll.open && onVote(i)}>
+              <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${poll.votes[i] / total * 100}%`, background: isWinner ? C.gold + '88' : C.gold + '55', transition: 'width .4s' }} />
+              <span style={{ position: 'relative', fontSize: 10, paddingLeft: 8, lineHeight: '22px', color: C.snow }}>{poll.votes[i]} votes</span>
+            </div>
           </div>
-          <div style={{ position: 'relative', height: 22, background: C.bg3, borderRadius: 5, overflow: 'hidden', cursor: poll.open ? 'pointer' : 'default' }}
-            onClick={() => poll.open && onVote(i)}>
-            <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${poll.votes[i] / total * 100}%`, background: C.gold + '55', transition: 'width .4s' }} />
-            <span style={{ position: 'relative', fontSize: 10, paddingLeft: 8, lineHeight: '22px', color: C.snow }}>{poll.votes[i]} votes</span>
-          </div>
-        </div>
-      ))}
+        );
+      })}
     </Card>
   );
 }
@@ -152,6 +155,9 @@ export function StudioPage() {
   const [pollQ, setPollQ] = useState('');
   const [pollOpts, setPollOpts] = useState('Yes,No,Maybe');
   const [showConfetti, setShowConfetti] = useState(false);
+  const [pollClosing, setPollClosing] = useState<number | null>(null);
+  const [pollWinner, setPollWinner] = useState<string | null>(null);
+  const [winnerBanner, setWinnerBanner] = useState<string | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // Camera pipeline
@@ -319,8 +325,27 @@ export function StudioPage() {
   const vote = (i: number) => setPoll(p => p ? { ...p, votes: p.votes.map((v, j) => j === i ? v + 1 : v) } : p);
 
   const closePoll = () => {
-    setShowConfetti(true);
-    setPoll(p => p ? { ...p, open: false } : p);
+    if (pollClosing !== null) return;
+    setPollClosing(2);
+    const tick = (n: number) => {
+      if (n <= 0) {
+        setPollClosing(null);
+        setPoll(p => {
+          if (!p) return p;
+          const maxVotes = Math.max(...p.votes);
+          const winIdx = p.votes.findIndex(v => v === maxVotes);
+          const winOpt = p.opts[winIdx] ?? p.opts[0];
+          setPollWinner(winOpt);
+          setWinnerBanner(winOpt);
+          setShowConfetti(true);
+          setTimeout(() => setWinnerBanner(null), 3000);
+          return { ...p, open: false };
+        });
+      } else {
+        setTimeout(() => { setPollClosing(n - 1); tick(n - 1); }, 1000);
+      }
+    };
+    tick(2);
   };
 
   return (
@@ -479,10 +504,19 @@ export function StudioPage() {
           </div>
         ) : (
           <div>
-            <PollCard poll={poll} onVote={vote} />
-            <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-              <Btn variant="ghost" size="sm" onClick={closePoll}>Close Poll</Btn>
-              <Btn variant="crimson" size="sm" onClick={() => setPoll(null)}>Reset</Btn>
+            {winnerBanner && (
+              <div style={{ background: `${C.gold}22`, border: `1px solid ${C.gold}66`, borderRadius: 10, padding: '10px 16px', marginBottom: 10, textAlign: 'center', fontSize: 14, fontWeight: 700, color: C.gold, animation: 'sw-fadein .3s ease' }}>
+                🏆 {winnerBanner} WINS!
+              </div>
+            )}
+            <PollCard poll={poll} onVote={vote} winner={pollWinner} />
+            <div style={{ display: 'flex', gap: 8, marginTop: 10, alignItems: 'center' }}>
+              {pollClosing !== null ? (
+                <span style={{ fontSize: 12, color: C.amber, fontWeight: 700 }}>Closing in {pollClosing}…</span>
+              ) : (
+                <Btn variant="ghost" size="sm" onClick={closePoll} disabled={!poll.open}>Close Poll</Btn>
+              )}
+              <Btn variant="crimson" size="sm" onClick={() => { setPoll(null); setPollWinner(null); setWinnerBanner(null); setPollClosing(null); }}>Reset</Btn>
             </div>
           </div>
         )}

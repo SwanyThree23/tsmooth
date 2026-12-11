@@ -148,6 +148,7 @@ const INIT_GUESTS: Guest[] = [
 ];
 
 type GreenGuest = { id:number|string; name:string; waiting:boolean; joinedAt:number; latency:number; hasRaised:boolean; };
+type StageRequest = { id:string; name:string; topic:string; requestedAt:number; };
 
 type LayoutMode = 'grid'|'spotlight'|'cinema'|'pip';
 type SceneMode = 'solo'|'interview'|'panel'|'cinema';
@@ -212,6 +213,10 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
   const [bitrateSim, setBitrateSim] = useState(5200);
   const [rtmpLive, setRtmpLive] = useState(false);
   const [tick, setTick] = useState(0);
+  const [stageRequests, setStageRequests] = useState<StageRequest[]>([
+    { id:'sr1', name:'VibeCheck_K', topic:'Want to discuss the opening match', requestedAt: Date.now()-90000 },
+    { id:'sr2', name:'DominoFan99', topic:'Quick question about game rules', requestedAt: Date.now()-45000 },
+  ]);
   const [copyLabel, setCopyLabel] = useState('📋 Copy Link');
   const [panelLimit, setPanelLimit] = useState(9); // default generous; real value loaded from /api/tiers/me
   const viewers = useViewers();
@@ -273,6 +278,19 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
 
   // Tick every 2s to refresh green room join-time display
   useEffect(() => { const iv = setInterval(() => setTick(t => t + 1), 2000); return () => clearInterval(iv); }, []);
+
+  // Listen for real-time stage:request events from viewers
+  useEffect(() => {
+    const key = localStorage.getItem('sw-stream-key');
+    if (!key) return;
+    const socket = socketService.connect();
+    socket.emit('room:join', `stream:${key}`);
+    const onRequest = (e: { name: string; topic: string; requestId: string }) => {
+      setStageRequests(r => [...r, { id: e.requestId || Date.now().toString(), name: e.name, topic: e.topic || 'Wants to join stage', requestedAt: Date.now() }]);
+    };
+    socketService.on('stage:request', onRequest);
+    return () => { socketService.off('stage:request', onRequest); };
+  }, []);
 
   // Poll RTMP ingest status from stream key stored by Studio
   useEffect(() => {
@@ -484,6 +502,41 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
             })}
           </Card>
         )}
+
+        {/* Stage Request Queue */}
+        <Card style={{ marginTop:14, padding:12 }}>
+          <div style={{ display:'flex', alignItems:'center', gap:8, marginBottom:8 }}>
+            <Lbl>STAGE REQUEST QUEUE</Lbl>
+            {stageRequests.length > 0 && <Badge color={C.amber}>{stageRequests.length} pending</Badge>}
+          </div>
+          {stageRequests.length === 0 ? (
+            <div style={{ fontSize:11, color:C.dim, padding:'4px 0' }}>No stage requests yet — viewers can request time via the audience link.</div>
+          ) : (
+            stageRequests.map((sr, idx) => {
+              void tick;
+              const waitSecs = Math.floor((Date.now() - sr.requestedAt) / 1000);
+              const waitLabel = waitSecs < 60 ? `${waitSecs}s` : `${Math.floor(waitSecs/60)}m ${waitSecs%60}s`;
+              return (
+                <div key={sr.id} style={{ display:'flex', alignItems:'center', gap:8, padding:'8px 0', borderBottom:`1px solid ${C.border}` }}>
+                  <div style={{ width:22, height:22, borderRadius:7, background:C.amber+'33', display:'flex', alignItems:'center', justifyContent:'center', fontSize:11, fontWeight:800, color:C.amber, flexShrink:0 }}>#{idx+1}</div>
+                  <div style={{ flex:1, minWidth:0 }}>
+                    <div style={{ fontSize:12, color:C.snow, fontWeight:600 }}>{sr.name}</div>
+                    <div style={{ fontSize:10, color:C.ghost, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>"{sr.topic}"</div>
+                    <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'" }}>Waiting {waitLabel}</div>
+                  </div>
+                  <div style={{ display:'flex', flexDirection:'column', gap:4 }}>
+                    <Btn size="sm" variant="emerald" onClick={() => {
+                      setGreenRoom(r => [...r, { id: sr.id, name: sr.name, waiting:true, joinedAt:Date.now(), latency:80, hasRaised:true }]);
+                      setStageRequests(r => r.filter(x => x.id !== sr.id));
+                    }}>Approve</Btn>
+                    <Btn size="sm" variant="ghost" style={{ color:C.crimson }} onClick={() => setStageRequests(r => r.filter(x => x.id !== sr.id))}>Decline</Btn>
+                  </div>
+                </div>
+              );
+            })
+          )}
+          {/* Socket: viewers emit stage:request → host sees it here */}
+        </Card>
 
         <Card style={{ marginTop:14, padding:13 }}>
           <Lbl>GUEST INVITE</Lbl>
@@ -1255,6 +1308,9 @@ export function AuraPage() {
   const [callCount, setCallCount] = useState(0);
   const [triggering, setTriggering] = useState(false);
   const [log, setLog] = useState<AuraMsg[]>([]);
+  const [logline, setLogline] = useState('');
+  const [generatingPrompts, setGeneratingPrompts] = useState(false);
+  const [generatedTalkingPoints, setGeneratedTalkingPoints] = useState<string[]>([]);
   const streamId = localStorage.getItem('activeStreamId') || 'demo';
 
   useEffect(() => {
@@ -1312,6 +1368,35 @@ export function AuraPage() {
       if (d.success) setCallCount(d.data.callCount);
     } catch {}
     setTriggering(false);
+  };
+
+  const generateFromLogline = async () => {
+    if (!logline.trim() || generatingPrompts) return;
+    const token = localStorage.getItem('token');
+    setGeneratingPrompts(true);
+    setGeneratedTalkingPoints([]);
+    try {
+      if (!token || streamId === 'demo') {
+        // Demo mode: simple local generation
+        await new Promise(r => setTimeout(r, 1200));
+        setGeneratedTalkingPoints([
+          `Open with: "${logline.trim().slice(0, 60)}…" — set the scene for your viewers`,
+          `Ask your audience: "What do YOU think about ${logline.split(' ').slice(0, 4).join(' ')}?"`,
+          `Callback moment: bring the stream back to "${logline.split(' ').slice(0, 3).join(' ')}" after every segment`,
+          `Build tension: tease a reveal about ${logline.split(' ').slice(-3).join(' ')} for the final 10 minutes`,
+          `Close with a poll: "Did today's stream deliver on ${logline.split(' ').slice(0, 2).join(' ')}?"`,
+        ]);
+      } else {
+        const r = await fetch('/api/aura/logline-prompts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ streamId, logline: logline.trim(), mode }),
+        });
+        const d = await r.json();
+        if (d.success && Array.isArray(d.data)) setGeneratedTalkingPoints(d.data as string[]);
+      }
+    } catch { /* silent */ }
+    setGeneratingPrompts(false);
   };
 
   const selectedMode = AURA_MODES.find(m => m.key===mode)!;
@@ -1383,6 +1468,33 @@ export function AuraPage() {
         }}>
           {callCount>=20?'CAP REACHED':triggering?'THINKING…':'TRIGGER NOW'}
         </button>
+      </div>
+
+      {/* Stream Logline → auto-generate talking points */}
+      <div style={{ background:C.bg2, border:`1px solid ${C.violet}44`, borderRadius:14, padding:16 }}>
+        <div style={{ fontSize:11, color:C.violet, fontWeight:600, marginBottom:4, letterSpacing:1 }}>STORY BIBLE — AUTO-PROMPT GENERATOR</div>
+        <div style={{ fontSize:11, color:C.dim, marginBottom:12 }}>Paste your stream logline and AURA generates 5 talking points in {selectedMode.label} mode.</div>
+        <textarea
+          value={logline}
+          onChange={e => setLogline(e.target.value)}
+          placeholder="e.g. Tonight we're breaking down the 2026 Domino Classic, calling out controversial plays, and crowning the real MVP live…"
+          rows={3}
+          style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'9px 13px', color:C.snow, fontSize:12, width:'100%', outline:'none', resize:'vertical', fontFamily:"'DM Sans',sans-serif", marginBottom:10 }}
+        />
+        <Btn variant={generatingPrompts?'ghost':'violet'} disabled={!logline.trim()||generatingPrompts} onClick={generateFromLogline} full>
+          {generatingPrompts ? '✦ GENERATING…' : `✦ GENERATE ${selectedMode.label} TALKING POINTS`}
+        </Btn>
+        {generatedTalkingPoints.length > 0 && (
+          <div style={{ marginTop:12, display:'flex', flexDirection:'column', gap:8 }}>
+            {generatedTalkingPoints.map((pt, i) => (
+              <div key={i} style={{ display:'flex', gap:10, background:C.bg3, borderRadius:10, padding:'10px 12px' }}>
+                <div style={{ width:22, height:22, borderRadius:7, background:`${selectedMode.color}22`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:11, fontWeight:800, color:selectedMode.color, flexShrink:0 }}>{i+1}</div>
+                <div style={{ fontSize:12, color:C.snow, lineHeight:1.5 }}>{pt}</div>
+              </div>
+            ))}
+            <Btn size="sm" variant="ghost" onClick={() => setGeneratedTalkingPoints([])}>Clear</Btn>
+          </div>
+        )}
       </div>
 
       <div style={{ background:C.bg2, border:`1px solid ${C.border}`, borderRadius:14, padding:16 }}>
@@ -1462,7 +1574,12 @@ export function VideoPostsPage() {
   const [error, setError] = useState<string | null>(null);
   const [editId, setEditId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    return () => { if (previewUrl) URL.revokeObjectURL(previewUrl); };
+  }, [previewUrl]);
 
   const streamKey = (() => { try { return localStorage.getItem('sw-stream-key') || ''; } catch { return ''; } })();
 
@@ -1512,6 +1629,7 @@ export function VideoPostsPage() {
       });
 
       setTitle(''); setDescription(''); setPaywall(false);
+      setPreviewUrl(null);
       await load();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Upload failed');
@@ -1578,18 +1696,46 @@ export function VideoPostsPage() {
 
           {error && <div style={{ background: `${C.crimson}18`, border: `1px solid ${C.crimson}44`, borderRadius: 7, padding: '7px 12px', fontSize: 11, color: '#fca5a5' }}>{error}</div>}
 
-          {uploading ? (
-            <div style={{ background: C.bg3, borderRadius: 8, overflow: 'hidden', height: 8 }}>
-              <div style={{ height: '100%', width: `${uploadPct}%`, background: C.emerald, transition: 'width .3s', borderRadius: 8 }} />
+          {/* 9:16 phone frame preview */}
+          {previewUrl && (
+            <div style={{ display: 'flex', justifyContent: 'center', margin: '8px 0' }}>
+              <div style={{ position: 'relative', width: 220, height: 390, borderRadius: 32, border: `2px solid ${C.border}`, background: '#000', overflow: 'hidden', boxShadow: `0 0 0 6px ${C.bg3}` }}>
+                {/* speaker notch */}
+                <div style={{ position: 'absolute', top: 10, left: '50%', transform: 'translateX(-50%)', width: 48, height: 6, borderRadius: 3, background: C.border, zIndex: 2 }} />
+                <video
+                  src={previewUrl}
+                  controls
+                  style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                />
+                {uploading && (
+                  <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,.65)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
+                    <div style={{ fontSize: 12, color: C.snow, fontWeight: 700 }}>Uploading…</div>
+                    <div style={{ width: 140, height: 6, background: C.bg3, borderRadius: 3, overflow: 'hidden' }}>
+                      <div style={{ width: `${uploadPct}%`, height: '100%', background: C.emerald, transition: 'width .3s', borderRadius: 3 }} />
+                    </div>
+                    <div style={{ fontSize: 11, color: C.ghost }}>{uploadPct}%</div>
+                  </div>
+                )}
+              </div>
             </div>
-          ) : (
+          )}
+
+          {!uploading && (
             <div>
               <input
                 ref={fileRef}
                 type="file"
                 accept="video/*"
                 style={{ display: 'none' }}
-                onChange={e => { const f = e.target.files?.[0]; if (f) handleUpload(f); e.target.value = ''; }}
+                onChange={e => {
+                  const f = e.target.files?.[0];
+                  if (f) {
+                    if (previewUrl) URL.revokeObjectURL(previewUrl);
+                    setPreviewUrl(URL.createObjectURL(f));
+                    handleUpload(f);
+                  }
+                  e.target.value = '';
+                }}
               />
               <Btn
                 variant="emerald"
