@@ -27,6 +27,27 @@ export default function WatchPage() {
       return next;
     });
   };
+  const [qaQuestion, setQaQuestion] = useState('');
+  const [qaSent, setQaSent] = useState(false);
+  const [qaError, setQaError] = useState('');
+  const submitQuestion = async () => {
+    if (!qaQuestion.trim() || !nameSet || !streamKey) return;
+    setQaError('');
+    try {
+      const r = await fetch(`/api/qa/${encodeURIComponent(streamKey)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ displayName: name, question: qaQuestion.trim() }),
+      });
+      if (r.status === 429) { setQaError('Please wait 30 s before asking again.'); return; }
+      if (!r.ok) { setQaError('Could not send — try again.'); return; }
+      setQaQuestion('');
+      setQaSent(true);
+      setTimeout(() => setQaSent(false), 2500);
+    } catch {
+      setQaError('Could not send — try again.');
+    }
+  };
   const chatRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -122,6 +143,34 @@ export default function WatchPage() {
           <div style={{ padding: '14px 18px' }}>
             <div style={{ fontSize: 15, fontWeight: 700, color: C.snow }}>{streamKey}</div>
             <div style={{ fontSize: 11, color: C.ghost, marginTop: 4 }}>SeeWhy LIVE · seewhylive.online</div>
+          </div>
+          {/* Q&A section */}
+          <div style={{ margin: '0 18px 18px', background: '#1A1830', border: `1px solid #2E2940`, borderRadius: 10, padding: 14 }}>
+            <div style={{ fontSize: 10, fontWeight: 700, color: '#9591AA', letterSpacing: '.1em', fontFamily: "'IBM Plex Mono'", marginBottom: 10 }}>🙋 ASK THE HOST</div>
+            {!nameSet ? (
+              <div style={{ fontSize: 11, color: '#9591AA' }}>Set a display name in chat to ask a question.</div>
+            ) : qaSent ? (
+              <div style={{ fontSize: 12, color: '#10B981', fontWeight: 700 }}>✓ Question sent!</div>
+            ) : (
+              <div style={{ display: 'flex', gap: 7 }}>
+                <input
+                  value={qaQuestion}
+                  onChange={e => { setQaQuestion(e.target.value); setQaError(''); }}
+                  onKeyDown={e => e.key === 'Enter' && submitQuestion()}
+                  placeholder="Type your question…"
+                  maxLength={300}
+                  style={{ flex: 1, background: '#12111F', border: `1px solid #2E2940`, borderRadius: 7, padding: '7px 10px', color: '#F4F2FF', fontSize: 12, outline: 'none' }}
+                />
+                <button
+                  onClick={submitQuestion}
+                  disabled={!qaQuestion.trim()}
+                  style={{ background: '#F5C842', border: 'none', borderRadius: 7, padding: '7px 14px', color: '#12111F', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
+                >
+                  Ask
+                </button>
+              </div>
+            )}
+            {qaError && <div style={{ fontSize: 10, color: '#EF4444', marginTop: 6 }}>{qaError}</div>}
           </div>
         </div>
 
