@@ -1734,13 +1734,25 @@ export function DestinationsPage() {
   }, [streamKey]);
 
   useEffect(() => {
-    if (!ingestActive) return;
-    const iv = setInterval(() => {
-      setIngestBitrate(Math.floor(2200+Math.random()*600));
-      setDests(ds => ds.map(d => d.enabled?{...d,bitrate:Math.floor(2200+Math.random()*400),health:Math.floor(93+Math.random()*7),viewers:Math.max(0,d.viewers+Math.floor(Math.random()*6-2))}:d));
-    }, 1800);
+    if (!ingestActive || !streamKey) return;
+    const token = localStorage.getItem('token');
+    const poll = () => {
+      if (!token) return;
+      fetch(`/api/ingest/stats/${encodeURIComponent(streamKey)}`, { headers: { Authorization: `Bearer ${token}` } })
+        .then(r => r.json())
+        .then(d => {
+          if (d.success && d.data) {
+            const { bitrate, readers } = d.data as { bitrate: number; readers: number };
+            setIngestBitrate(bitrate);
+            setDests(ds => ds.map(dep => dep.enabled ? { ...dep, bitrate, health: bitrate > 0 ? Math.min(100, 90 + Math.floor(bitrate / 1000)) : 0, viewers: readers } : dep));
+          }
+        })
+        .catch(() => {});
+    };
+    poll();
+    const iv = setInterval(poll, 5000);
     return () => clearInterval(iv);
-  }, [ingestActive]);
+  }, [ingestActive, streamKey]);
 
   const toggleDest = (id: string) => {
     if (!ingestActive) return;

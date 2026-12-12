@@ -68,4 +68,30 @@ router.get('/status', authenticate, async (req: AuthRequest, res: Response, next
   }
 });
 
+// ── MediaMTX live path stats proxy (bitrate, viewers) ─────────────────────────
+router.get('/stats/:streamKey', authenticate, async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const apiUrl = process.env.MEDIAMTX_API_URL;
+    if (!apiUrl) {
+      res.json({ success: true, data: { bitrate: 0, readers: 0 } });
+      return;
+    }
+    const r = await fetch(`${apiUrl}/v3/paths/get/${encodeURIComponent(req.params.streamKey)}`);
+    if (!r.ok) {
+      res.json({ success: true, data: { bitrate: 0, readers: 0 } });
+      return;
+    }
+    const body = await r.json() as { bytesReceived?: number; readers?: { count?: number } };
+    res.json({
+      success: true,
+      data: {
+        bitrate: Math.floor((body.bytesReceived ?? 0) * 8 / 1000),
+        readers: body.readers?.count ?? 0,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
 export default router;
