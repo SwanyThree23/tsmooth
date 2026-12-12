@@ -2066,8 +2066,8 @@ const DEMO_ENTRIES: GoldenEntry[] = [
 ];
 
 export function GoldenWallPage() {
-  const [entries, setEntries] = useState<GoldenEntry[]>(DEMO_ENTRIES);
   const streamId = localStorage.getItem('activeStreamId') || 'demo';
+  const [entries, setEntries] = useState<GoldenEntry[]>(streamId === 'demo' ? DEMO_ENTRIES : []);
   const [streamGoalCents, setStreamGoalCents] = useState(100000);
   const [goalEditing, setGoalEditing] = useState(false);
   const [goalInputValue, setGoalInputValue] = useState('1000');
@@ -2078,7 +2078,7 @@ export function GoldenWallPage() {
       fetch(`/api/golden-wall/${streamId}`, { headers: { Authorization: `Bearer ${token}` } })
         .then(r => r.json())
         .then(d => {
-          if (d.success && d.data.length > 0) {
+          if (d.success && Array.isArray(d.data)) {
             setEntries(d.data.map((e: { id:number; user:string; amount_cents:number; message:string; entry_type:string; tier:string; created_at:string }) => ({
               id: e.id, user: e.user, amount: e.amount_cents,
               message: e.message, type: e.entry_type as 'tip'|'gift',
