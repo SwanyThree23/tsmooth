@@ -43,7 +43,14 @@ router.post('/:streamKey', async (req: Request, res: Response) => {
        VALUES($1,$2,$3) RETURNING id, display_name, question, answered, pinned, created_at`,
       [streamKey, displayName.trim().slice(0, 50), question.trim()]
     );
-    res.json({ data: result.rows[0] });
+    const row = result.rows[0];
+    const io = (req as Request & { app: { get: (k: string) => unknown } }).app.get('io');
+    if (io) {
+      (io as { to: (r: string) => { emit: (e: string, d: unknown) => void } })
+        .to(`stream:${streamKey}`)
+        .emit('qa:new', { id: row.id, user: row.display_name, question: row.question, answered: false, pinned: false });
+    }
+    res.json({ data: row });
   } catch {
     res.status(500).json({ error: 'DB error' }); return;
   }
