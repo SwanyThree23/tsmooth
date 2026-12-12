@@ -34,6 +34,9 @@ export default function WatchPage() {
   const [myVote, setMyVote] = useState<number|null>(null);
   const [showShare, setShowShare] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
+  const [showGift, setShowGift] = useState(false);
+  const [giftSent, setGiftSent] = useState<string | null>(null);
+  const [giftSending, setGiftSending] = useState(false);
 
   useEffect(() => {
     if (!streamKey) return;
@@ -81,6 +84,24 @@ export default function WatchPage() {
       setQaError('Could not send — try again.');
     }
   };
+  const sendGift = async (amountCents: number, giftName: string, icon: string) => {
+    if (!streamKey || giftSending) return;
+    setGiftSending(true);
+    try {
+      await fetch('/api/gift-shop/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ streamKey, amountCents, giftName, displayName: nameSet ? name : 'Anonymous' }),
+      });
+      setGiftSent(`${icon} Sent!`);
+      setTimeout(() => { setGiftSent(null); setShowGift(false); }, 2000);
+    } catch {
+      setGiftSent(null);
+    } finally {
+      setGiftSending(false);
+    }
+  };
+
   const chatRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -149,6 +170,12 @@ export default function WatchPage() {
           )}
         </div>
         <button
+          onClick={() => setShowGift(g => !g)}
+          style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:7, padding:'3px 10px', fontSize:10, color:C.ghost, cursor:'pointer', display:'flex', alignItems:'center', gap:4 }}
+        >
+          🎁 Gift
+        </button>
+        <button
           onClick={() => setShowShare(s => !s)}
           style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:7, padding:'3px 10px', fontSize:10, color:C.ghost, cursor:'pointer', display:'flex', alignItems:'center', gap:4 }}
         >
@@ -192,6 +219,42 @@ export default function WatchPage() {
                   {shareCopied ? '✓ Copied' : '📋 Copy'}
                 </button>
               </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {showGift && (() => {
+        const GIFTS = [
+          { icon:'🌹', name:'Rose',    amountCents:100,  color:'#EF4444' },
+          { icon:'💐', name:'Bouquet', amountCents:500,  color:'#EC4899' },
+          { icon:'👑', name:'Crown',   amountCents:1000, color:'#F5C842' },
+          { icon:'💎', name:'Diamond', amountCents:2500, color:'#38C4F5' },
+          { icon:'🚀', name:'Rocket',  amountCents:5000, color:'#8B5CF6' },
+        ];
+        return (
+          <div style={{ position:'fixed', inset:0, background:'rgba(0,0,0,0.6)', zIndex:200, display:'flex', alignItems:'flex-end', justifyContent:'center' }} onClick={() => setShowGift(false)}>
+            <div onClick={e => e.stopPropagation()} style={{ background:'#1A1826', border:`1px solid #2E2940`, borderRadius:'18px 18px 0 0', padding:'20px 20px 32px', width:'100%', maxWidth:500, animation:'slideUp .25s ease' }}>
+              <div style={{ width:36, height:4, background:'#2E2940', borderRadius:99, margin:'0 auto 18px' }} />
+              <div style={{ fontSize:14, fontWeight:700, color:'#F5F4FA', marginBottom:4, textAlign:'center' }}>Send a Gift</div>
+              <div style={{ fontSize:11, color:'#9591AA', textAlign:'center', marginBottom:18 }}>Gifts go directly to the creator — zero platform fee</div>
+              {giftSent ? (
+                <div style={{ textAlign:'center', padding:'24px 0' }}>
+                  <div style={{ fontSize:36, marginBottom:8 }}>{giftSent.split(' ')[0]}</div>
+                  <div style={{ fontSize:14, fontWeight:700, color:'#4ADE80' }}>{giftSent}</div>
+                </div>
+              ) : (
+                <div style={{ display:'grid', gridTemplateColumns:'repeat(5,1fr)', gap:10 }}>
+                  {GIFTS.map(g => (
+                    <button key={g.name} disabled={giftSending} onClick={() => sendGift(g.amountCents, g.name, g.icon)}
+                      style={{ background:`${g.color}14`, border:`1px solid ${g.color}44`, borderRadius:12, padding:'14px 4px', cursor:'pointer', textAlign:'center', opacity:giftSending?0.5:1 }}>
+                      <div style={{ fontSize:26, marginBottom:5 }}>{g.icon}</div>
+                      <div style={{ fontSize:9, color:'#9591AA', fontWeight:600, marginBottom:3 }}>{g.name}</div>
+                      <div style={{ fontSize:10, fontWeight:800, color:g.color, fontFamily:"'IBM Plex Mono'" }}>${(g.amountCents/100).toFixed(2)}</div>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         );

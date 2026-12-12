@@ -1,9 +1,39 @@
-import { Router, Response, NextFunction } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
 import { Pool } from 'pg';
 import { authenticate, AuthRequest } from '../middleware/auth';
 
 const router = Router();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+
+router.post('/send', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { streamKey, amountCents, giftName, displayName } = req.body as {
+      streamKey: string; amountCents: number; giftName?: string; displayName?: string;
+    };
+    if (!streamKey?.trim() || !amountCents || amountCents < 50) {
+      res.status(400).json({ error: 'streamKey and amountCents (≥50) required' }); return;
+    }
+    const name = displayName?.trim() || 'Anonymous';
+    const gift = giftName?.trim() || '🎁 Gift';
+    const tier = amountCents >= 2000 ? 'Ride or Die' : amountCents >= 500 ? 'Supporter' : 'Fan';
+    const io = req.app.get('io');
+    if (io) {
+      const payload = {
+        id: Date.now(),
+        user: `@${name}`,
+        giftName: gift,
+        amountCents,
+        message: `${gift} from ${name}`,
+        entryType: 'gift' as const,
+        tier,
+        ts: new Date().toISOString(),
+      };
+      io.to(`stream:${streamKey.trim()}`).emit('gift:received', payload);
+      io.to(`stream:${streamKey.trim()}`).emit('golden_wall:entry', payload);
+    }
+    res.json({ success: true });
+  } catch (err) { next(err); }
+});
 
 router.use(authenticate);
 
