@@ -1041,6 +1041,10 @@ export function MonetizePage({ tipTotal }: { totalRevenue:number; tipTotal:numbe
   const tG = REV_DATA.reduce((a,r) => a+r.gross, 0);
   const tC = REV_DATA.reduce((a,r) => a+r.creator, 0);
   useEffect(() => { const iv = setInterval(() => setActive(f => (f+1)%FLYWHEEL.length), 2200); return () => clearInterval(iv); }, []);
+  const [goalTitle, setGoalTitle] = useState('New streaming rig');
+  const [goalAmountDollars, setGoalAmountDollars] = useState(500);
+  const [goalRaisedCents, setGoalRaisedCents] = useState(21750);
+  const [goalActive, setGoalActive] = useState(false);
   return (
     <div style={{ animation:'fadeUp .35s ease' }}>
       <div style={{ fontFamily:"'Bebas Neue'", fontSize:24, letterSpacing:'.08em', color:C.gold, marginBottom:4 }}>💎 90/10 MONETIZATION FLYWHEEL</div>
@@ -1151,6 +1155,51 @@ export function MonetizePage({ tipTotal }: { totalRevenue:number; tipTotal:numbe
             </div>
           ))}
         </div>
+      </Card>
+
+      <Card glow color={C.amber} style={{ marginTop:16, padding:16 }}>
+        <Lbl color={C.amber}>🎯 LIVE FUNDRAISING GOAL</Lbl>
+        {goalActive ? (
+          <div>
+            <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:12 }}>
+              <div style={{ fontSize:14, fontWeight:700, color:C.snow }}>{goalTitle}</div>
+              <div style={{ display:'flex', gap:8, alignItems:'center' }}>
+                <span style={{ fontFamily:"'Bebas Neue'", fontSize:22, color:C.gold }}>${(goalRaisedCents/100).toFixed(0)}</span>
+                <span style={{ fontSize:11, color:C.dim }}>/ ${goalAmountDollars}</span>
+                <button onClick={() => setGoalActive(false)} style={{ background:'none', border:'none', color:C.dim, cursor:'pointer', fontSize:14, padding:'0 4px' }}>✕</button>
+              </div>
+            </div>
+            <div style={{ background:C.bg3, borderRadius:99, height:20, overflow:'hidden', border:`1px solid ${C.border}`, marginBottom:8 }}>
+              <div style={{ height:'100%', background:`linear-gradient(90deg,${C.amber},${C.gold})`, width:`${Math.min(100, Math.floor(goalRaisedCents / (goalAmountDollars * 100) * 100))}%`, borderRadius:99, transition:'width .6s ease', display:'flex', alignItems:'center', justifyContent:'flex-end', paddingRight:10 }}>
+                {goalRaisedCents > goalAmountDollars * 10 && <span style={{ fontSize:9, fontWeight:700, color:C.bg0 }}>{Math.min(100, Math.floor(goalRaisedCents / (goalAmountDollars * 100) * 100))}%</span>}
+              </div>
+            </div>
+            <div style={{ display:'flex', justifyContent:'space-between', fontSize:9, color:C.dim }}>
+              <span>{Math.round(goalRaisedCents / 500) + 3} supporters contributed</span>
+              <span>{Math.min(100, Math.floor(goalRaisedCents / (goalAmountDollars * 100) * 100))}% of ${goalAmountDollars} goal</span>
+            </div>
+            <div style={{ marginTop:12, display:'flex', gap:8 }}>
+              <Btn variant="ghost" size="sm" onClick={() => setGoalRaisedCents(c => c + 500)}>+ $5 test tip</Btn>
+              <Btn variant="ghost" size="sm" onClick={() => { setGoalActive(false); setGoalRaisedCents(0); }}>Reset goal</Btn>
+            </div>
+          </div>
+        ) : (
+          <div style={{ display:'flex', flexDirection:'column', gap:10 }}>
+            <div style={{ fontSize:11, color:C.ghost }}>Set a live goal — the progress bar updates in real-time as tips come in</div>
+            <input value={goalTitle} onChange={e => setGoalTitle(e.target.value)} placeholder="Goal title e.g. New streaming rig" style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'9px 12px', fontSize:12, color:C.snow, outline:'none' }} />
+            <div style={{ display:'flex', gap:8, alignItems:'center' }}>
+              <span style={{ fontSize:14, color:C.ghost, fontWeight:700 }}>$</span>
+              <input type="number" min={1} value={goalAmountDollars} onChange={e => setGoalAmountDollars(Math.max(1, Number(e.target.value)))} style={{ width:110, background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'9px 12px', fontSize:12, color:C.snow, outline:'none' }} />
+              <span style={{ fontSize:11, color:C.dim }}>target</span>
+            </div>
+            <div style={{ display:'flex', flexWrap:'wrap', gap:6 }}>
+              {[100,250,500,1000,2500].map(a => (
+                <button key={a} onClick={() => setGoalAmountDollars(a)} style={{ background:goalAmountDollars===a?`${C.amber}22`:C.bg3, border:`1px solid ${goalAmountDollars===a?C.amber:C.border}`, borderRadius:6, padding:'4px 10px', fontSize:10, color:goalAmountDollars===a?C.amber:C.ghost, cursor:'pointer', fontWeight:700 }}>${a}</button>
+              ))}
+            </div>
+            <Btn variant="amber" size="sm" style={{ alignSelf:'flex-start' }} onClick={() => { if(goalTitle.trim()) { setGoalRaisedCents(0); setGoalActive(true); } }}>🎯 Activate Goal</Btn>
+          </div>
+        )}
       </Card>
     </div>
   );
@@ -3975,6 +4024,8 @@ export function DashboardPage() {
 // CHAT MODERATION PAGE
 // ═══════════════════════════════════════════════════════════════════════════════
 
+interface ChatCmd { trigger: string; response: string; }
+
 export function ChatModPage() {
   const [slowMode, setSlowMode] = useState(false);
   const [slowDelay, setSlowDelay] = useState(5);
@@ -3986,6 +4037,20 @@ export function ChatModPage() {
   const [banInput, setBanInput] = useState('');
   const [mods, setMods] = useState(['@OfficialMod1', '@BibleBoss', '@ChessKing22']);
   const [modInput, setModInput] = useState('');
+  const [commands, setCommands] = useState<ChatCmd[]>([
+    { trigger:'!discord', response:'Join our Discord: discord.gg/tsmooth' },
+    { trigger:'!merch', response:'Get merch at shop.seewhylive.online' },
+    { trigger:'!schedule', response:'Next stream: Fridays 8PM EST' },
+  ]);
+  const [cmdTrigger, setCmdTrigger] = useState('');
+  const [cmdResponse, setCmdResponse] = useState('');
+  const addCmd = () => {
+    const t = cmdTrigger.trim().toLowerCase();
+    const r = cmdResponse.trim();
+    if (!t.startsWith('!') || !r || commands.some(c => c.trigger === t)) return;
+    setCommands(cs => [...cs, { trigger:t, response:r }]);
+    setCmdTrigger(''); setCmdResponse('');
+  };
 
   const addWord = () => {
     const w = wordInput.trim().toLowerCase();
@@ -4082,6 +4147,32 @@ export function ChatModPage() {
         <div style={{ display:'flex', gap:8 }}>
           <input value={modInput} onChange={e => setModInput(e.target.value)} onKeyDown={e => e.key==='Enter' && addMod()} placeholder="@username to add as mod…" style={{ flex:1, background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'8px 12px', fontSize:12, color:C.snow, outline:'none' }} />
           <Btn variant="violet" size="sm" onClick={addMod}>+ Add Mod</Btn>
+        </div>
+      </Card>
+
+      <Card>
+        <Lbl>CHAT COMMANDS</Lbl>
+        <div style={{ fontSize:11, color:C.dim, marginBottom:10 }}>Custom !commands that auto-respond when viewers type them in chat</div>
+        <div style={{ display:'flex', flexDirection:'column', gap:6, marginBottom:10 }}>
+          {commands.map(c => (
+            <div key={c.trigger} style={{ display:'flex', alignItems:'center', gap:10, padding:'9px 12px', background:C.bg3, border:`1px solid ${C.border}`, borderRadius:9 }}>
+              <span style={{ fontFamily:"'IBM Plex Mono'", fontSize:11, color:C.amber, minWidth:88, flexShrink:0 }}>{c.trigger}</span>
+              <span style={{ flex:1, fontSize:11, color:C.ghost }}>→ {c.response}</span>
+              <button onClick={() => setCommands(cs => cs.filter(x => x.trigger !== c.trigger))} style={{ background:'none', border:'none', color:C.dim, cursor:'pointer', fontSize:14, padding:0, lineHeight:1 }}>×</button>
+            </div>
+          ))}
+        </div>
+        <div style={{ display:'flex', flexDirection:'column', gap:6 }}>
+          <div style={{ display:'flex', gap:6 }}>
+            <input value={cmdTrigger} onChange={e => setCmdTrigger(e.target.value)} placeholder="!command" style={{ width:110, background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'8px 10px', fontSize:12, color:C.amber, outline:'none', fontFamily:"'IBM Plex Mono'" }} />
+            <input value={cmdResponse} onChange={e => setCmdResponse(e.target.value)} onKeyDown={e => e.key==='Enter' && addCmd()} placeholder="Response text…" style={{ flex:1, background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'8px 12px', fontSize:12, color:C.snow, outline:'none' }} />
+            <Btn variant="ghost" size="sm" onClick={addCmd}>+ Add</Btn>
+          </div>
+          <div style={{ display:'flex', flexWrap:'wrap', gap:5, marginTop:2 }}>
+            {['!discord','!merch','!schedule','!socials','!donate','!clip'].map(preset => (
+              <button key={preset} onClick={() => setCmdTrigger(preset)} style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:6, padding:'3px 10px', fontSize:9, color:C.ghost, cursor:'pointer', fontFamily:"'IBM Plex Mono'" }}>{preset}</button>
+            ))}
+          </div>
         </div>
       </Card>
     </div>
@@ -5170,6 +5261,159 @@ export function TranscriptionPage() {
           </div>
         </Card>
       </div>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// STREAM OVERLAY PAGE
+// ═══════════════════════════════════════════════════════════════════════════════
+
+interface OverlayWidget {
+  id: string; type: 'text' | 'goal' | 'viewers' | 'countdown' | 'alerts';
+  label: string; enabled: boolean; text: string; color: string;
+  pos: 'tl' | 'tr' | 'bl' | 'br' | 'bc';
+}
+
+export function StreamOverlayPage() {
+  const [widgets, setWidgets] = useState<OverlayWidget[]>([
+    { id:'w1', type:'text',      label:'Stream Title',     enabled:true,  text:'Washington Classic 2026', color:C.snow,    pos:'tl' },
+    { id:'w2', type:'viewers',   label:'Viewer Count',     enabled:true,  text:'',                        color:C.emerald, pos:'tr' },
+    { id:'w3', type:'goal',      label:'Tip Goal Bar',     enabled:false, text:'New Rig Fund',             color:C.amber,   pos:'bl' },
+    { id:'w4', type:'alerts',    label:'Tip Alert',        enabled:true,  text:'',                        color:C.gold,    pos:'bc' },
+    { id:'w5', type:'countdown', label:'Countdown Timer',  enabled:false, text:'',                        color:C.sky,     pos:'br' },
+  ]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [obsUrlCopied, setObsUrlCopied] = useState(false);
+  const streamKey = (() => { try { return localStorage.getItem('sw-stream-key') || 'your-stream-key'; } catch { return 'your-stream-key'; } })();
+  const overlayUrl = `https://seewhylive.online/alerts/${streamKey}`;
+
+  const update = (id: string, patch: Partial<OverlayWidget>) =>
+    setWidgets(ws => ws.map(w => w.id === id ? { ...w, ...patch } : w));
+  const sel = widgets.find(w => w.id === selectedId) ?? null;
+
+  const posStyle = (pos: string): { position:'absolute'; top?:number; left?:number; right?:number; bottom?:number; transform?:string; textAlign?:'right'|'left'|'center'; maxWidth:string } => {
+    const base = { position:'absolute' as const, maxWidth:'65%' };
+    if (pos==='tl') return { ...base, top:12, left:14 };
+    if (pos==='tr') return { ...base, top:12, right:14, textAlign:'right' as const };
+    if (pos==='bl') return { ...base, bottom:12, left:14 };
+    if (pos==='br') return { ...base, bottom:12, right:14, textAlign:'right' as const };
+    return { ...base, bottom:12, left:'50%' as unknown as number, transform:'translateX(-50%)' };
+  };
+
+  const copyObsUrl = async () => {
+    try { await navigator.clipboard.writeText(overlayUrl); setObsUrlCopied(true); setTimeout(() => setObsUrlCopied(false), 2000); } catch {}
+  };
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:20, animation:'fadeUp .35s ease' }}>
+      <div>
+        <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:'.08em', color:C.gold }}>🎨 STREAM OVERLAY</div>
+        <div style={{ fontSize:12, color:C.dim }}>Compose your OBS browser-source overlay — configure widgets, preview live, copy URL</div>
+      </div>
+
+      {/* 16:9 preview canvas */}
+      <Card style={{ padding:0, overflow:'hidden' }}>
+        <div style={{ background:`${C.gold}18`, borderBottom:`1px solid ${C.border}`, padding:'8px 14px', display:'flex', alignItems:'center', gap:8 }}>
+          <span style={{ fontSize:10, color:C.amber, fontFamily:"'IBM Plex Mono'", fontWeight:700 }}>16:9 PREVIEW</span>
+          <span style={{ fontSize:9, color:C.dim }}>Click a widget to select it</span>
+        </div>
+        <div style={{ position:'relative', paddingBottom:'56.25%', background:'#0a0a12' }}>
+          <div style={{ position:'absolute', inset:0 }}>
+            <div style={{ position:'absolute', inset:0, backgroundImage:`linear-gradient(${C.border}44 1px,transparent 1px),linear-gradient(90deg,${C.border}44 1px,transparent 1px)`, backgroundSize:'12.5% 12.5%', opacity:.25 }} />
+            <div style={{ position:'absolute', top:'50%', left:'50%', transform:'translate(-50%,-50%)', fontSize:11, color:`${C.border}88`, fontFamily:"'IBM Plex Mono'", textAlign:'center', pointerEvents:'none', userSelect:'none' }}>Stream video fills this area</div>
+            {widgets.filter(w => w.enabled).map(w => (
+              <div key={w.id} onClick={() => setSelectedId(w.id)} style={{ ...posStyle(w.pos), cursor:'pointer', background:selectedId===w.id?`${C.violet}22`:'transparent', borderRadius:5, padding:'2px 6px', border:`1px dashed ${selectedId===w.id?C.violet:'transparent'}`, transition:'border-color .15s' }}>
+                {w.type==='text' && <div style={{ fontSize:14, fontWeight:700, color:w.color, fontFamily:"'DM Sans'", textShadow:'0 1px 6px #000c' }}>{w.text}</div>}
+                {w.type==='viewers' && <div style={{ fontSize:12, color:w.color, fontFamily:"'IBM Plex Mono'", fontWeight:700, textShadow:'0 1px 6px #000c' }}>👁 890</div>}
+                {w.type==='goal' && (
+                  <div style={{ background:'rgba(0,0,0,0.7)', borderRadius:8, padding:'6px 12px', backdropFilter:'blur(4px)', minWidth:160 }}>
+                    <div style={{ fontSize:9, color:C.amber, fontWeight:700, marginBottom:4 }}>🎯 {w.text}</div>
+                    <div style={{ background:'rgba(255,255,255,0.1)', borderRadius:99, height:7, overflow:'hidden' }}>
+                      <div style={{ height:'100%', background:`linear-gradient(90deg,${C.amber},${C.gold})`, width:'43%', borderRadius:99 }} />
+                    </div>
+                    <div style={{ fontSize:8, color:C.ghost, marginTop:3 }}>$217 / $500 · 43%</div>
+                  </div>
+                )}
+                {w.type==='alerts' && <div style={{ fontSize:13, color:w.color, fontWeight:700, textShadow:`0 0 20px ${w.color}99`, fontFamily:"'Bebas Neue'", letterSpacing:'.06em' }}>💰 TIP: $5.00 — @viewer123</div>}
+                {w.type==='countdown' && <div style={{ fontSize:20, color:w.color, fontFamily:"'Orbitron'", fontWeight:700, textShadow:`0 0 20px ${w.color}88` }}>02:47:33</div>}
+              </div>
+            ))}
+          </div>
+        </div>
+      </Card>
+
+      <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:16 }}>
+        {/* Widget list */}
+        <Card>
+          <Lbl>WIDGETS</Lbl>
+          {widgets.map(w => (
+            <div key={w.id} onClick={() => setSelectedId(w.id)} style={{ display:'flex', alignItems:'center', gap:10, padding:'10px 12px', background:selectedId===w.id?`${C.violet}18`:C.bg3, border:`1px solid ${selectedId===w.id?C.violet:C.border}`, borderRadius:9, marginBottom:6, cursor:'pointer', transition:'all .15s' }}>
+              <span style={{ flex:1, fontSize:12, color:C.snow }}>{w.label}</span>
+              <span style={{ fontSize:9, background:w.type==='goal'?`${C.amber}22`:w.type==='viewers'?`${C.emerald}22`:w.type==='countdown'?`${C.sky}22`:w.type==='alerts'?`${C.gold}22`:`${C.ghost}22`, color:w.type==='goal'?C.amber:w.type==='viewers'?C.emerald:w.type==='countdown'?C.sky:w.type==='alerts'?C.gold:C.ghost, borderRadius:4, padding:'2px 7px', fontWeight:700, textTransform:'uppercase' as const }}>{w.type}</span>
+              <button className="sw-inline" onClick={e => { e.stopPropagation(); update(w.id,{enabled:!w.enabled}); }} style={{ background:w.enabled?`${C.emerald}22`:C.bg3, border:`1px solid ${w.enabled?C.emerald:C.border}`, color:w.enabled?C.emerald:C.ghost, borderRadius:7, padding:'3px 12px', fontSize:10, cursor:'pointer', fontWeight:700 }}>{w.enabled?'ON':'OFF'}</button>
+            </div>
+          ))}
+        </Card>
+
+        {/* Properties panel */}
+        <Card>
+          {sel ? (
+            <>
+              <Lbl>CONFIGURE — {sel.label.toUpperCase()}</Lbl>
+              {(sel.type==='text'||sel.type==='goal') && (
+                <div style={{ marginBottom:12 }}>
+                  <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'", fontWeight:700, marginBottom:5 }}>TEXT</div>
+                  <input value={sel.text} onChange={e => update(sel.id,{text:e.target.value})} style={{ width:'100%', background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'8px 12px', fontSize:12, color:C.snow, outline:'none' }} />
+                </div>
+              )}
+              <div style={{ marginBottom:12 }}>
+                <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'", fontWeight:700, marginBottom:6 }}>POSITION</div>
+                <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:5 }}>
+                  {(['tl','tr','bl','br'] as const).map(p => (
+                    <button key={p} onClick={() => update(sel.id,{pos:p})} style={{ background:sel.pos===p?`${C.violet}22`:C.bg3, border:`1px solid ${sel.pos===p?C.violet:C.border}`, color:sel.pos===p?C.violet:C.ghost, borderRadius:7, padding:'7px 0', fontSize:10, cursor:'pointer', fontWeight:700 }}>{p==='tl'?'↖ Top Left':p==='tr'?'↗ Top Right':p==='bl'?'↙ Bottom Left':'↘ Bottom Right'}</button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'", fontWeight:700, marginBottom:6 }}>COLOR</div>
+                <div style={{ display:'flex', flexWrap:'wrap', gap:5 }}>
+                  {[C.snow,C.gold,C.emerald,C.amber,C.sky,C.violet,C.crimson,C.rose].map(c => (
+                    <button key={c} className="sw-inline" onClick={() => update(sel.id,{color:c})} style={{ width:28, height:28, borderRadius:7, background:c, border:`3px solid ${sel.color===c?C.snow:'transparent'}`, cursor:'pointer', transition:'border-color .15s' }} />
+                  ))}
+                </div>
+              </div>
+            </>
+          ) : (
+            <div style={{ display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', minHeight:140, gap:8 }}>
+              <div style={{ fontSize:30 }}>✏️</div>
+              <div style={{ fontSize:11, color:C.dim, textAlign:'center' }}>Click any widget to configure its text, position and color</div>
+            </div>
+          )}
+        </Card>
+      </div>
+
+      {/* OBS setup */}
+      <Card>
+        <Lbl>OBS BROWSER SOURCE SETUP</Lbl>
+        <div style={{ fontSize:11, color:C.ghost, marginBottom:12 }}>Add this URL in OBS → Sources → Browser. Set width=1920, height=1080. Paste the CSS below.</div>
+        <div style={{ display:'flex', gap:8, marginBottom:12 }}>
+          <input readOnly value={overlayUrl} style={{ flex:1, background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'9px 12px', fontSize:11, color:C.amber, fontFamily:"'IBM Plex Mono'", outline:'none' }} />
+          <Btn variant={obsUrlCopied?'amber':'ghost'} size="sm" onClick={copyObsUrl}>{obsUrlCopied?'✓ Copied':'📋 Copy URL'}</Btn>
+        </div>
+        <div style={{ background:C.bg3, borderRadius:8, padding:'10px 14px', border:`1px solid ${C.border}` }}>
+          <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'", fontWeight:700, marginBottom:6 }}>CUSTOM CSS — paste into OBS Browser Source custom CSS field</div>
+          <div style={{ fontSize:11, color:C.emerald, fontFamily:"'IBM Plex Mono'" }}>{`body { background: transparent !important; overflow: hidden; }`}</div>
+        </div>
+        <div style={{ marginTop:12, display:'grid', gridTemplateColumns:'1fr 1fr 1fr', gap:8 }}>
+          {[['1920×1080','16:9 Full HD'],['1280×720','16:9 HD'],['360×640','9:16 Vertical']].map(([res,label]) => (
+            <div key={res} style={{ background:C.bg3, borderRadius:8, padding:'10px', border:`1px solid ${C.border}`, textAlign:'center' }}>
+              <div style={{ fontSize:11, fontFamily:"'IBM Plex Mono'", color:C.amber, fontWeight:700 }}>{res}</div>
+              <div style={{ fontSize:9, color:C.dim, marginTop:2 }}>{label}</div>
+            </div>
+          ))}
+        </div>
+      </Card>
     </div>
   );
 }
