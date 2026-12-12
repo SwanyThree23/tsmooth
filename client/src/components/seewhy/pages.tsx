@@ -4028,6 +4028,35 @@ const DEMO_NOTIFS: NotifItem[] = [
 export function NotificationsPage() {
   const [notifs, setNotifs] = useState<NotifItem[]>(DEMO_NOTIFS);
   const [filter, setFilter] = useState<NotifType|'all'>('all');
+  const [socketLive, setSocketLive] = useState(false);
+
+  useEffect(() => {
+    const socket = socketService.connect();
+    setSocketLive(socket.connected);
+    socket.on('connect', () => setSocketLive(true));
+    socket.on('disconnect', () => setSocketLive(false));
+
+    const onTip = (d: { user?:string; amountCents?:number }) => {
+      setNotifs(ns => [{ id: `rt-${Date.now()}`, type:'tip', user: d.user || 'Someone', detail:`tipped $${((d.amountCents??0)/100).toFixed(2)}`, ts:'just now', read:false }, ...ns.slice(0, 49)]);
+    };
+    const onGift = (d: { user?:string; giftName?:string; amountCents?:number }) => {
+      setNotifs(ns => [{ id: `rt-${Date.now()}`, type:'tip', user: d.user || 'Someone', detail:`sent a ${d.giftName||'gift'} ($${((d.amountCents??0)/100).toFixed(2)})`, ts:'just now', read:false }, ...ns.slice(0, 49)]);
+    };
+    const onRaid = (d: { from?:string; viewerCount?:number }) => {
+      setNotifs(ns => [{ id: `rt-${Date.now()}`, type:'raid', user: d.from || 'Unknown', detail:`raided with ${d.viewerCount||0} viewers`, ts:'just now', read:false }, ...ns.slice(0, 49)]);
+    };
+
+    socketService.on('tip:received', onTip);
+    socketService.on('gift:received', onGift);
+    socketService.on('raid:incoming', onRaid);
+    return () => {
+      socket.off('connect');
+      socket.off('disconnect');
+      socketService.off('tip:received', onTip);
+      socketService.off('gift:received', onGift);
+      socketService.off('raid:incoming', onRaid);
+    };
+  }, []);
 
   const unread = notifs.filter(n => !n.read).length;
   const markRead = (id: string) => setNotifs(ns => ns.map(n => n.id===id ? {...n, read:true} : n));
@@ -4047,6 +4076,10 @@ export function NotificationsPage() {
         <div style={{ display:'flex', alignItems:'center', gap:10 }}>
           <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:'.08em', color:C.gold }}>🔔 NOTIFICATIONS</div>
           {unread > 0 && <div style={{ background:C.crimson, color:'#fff', borderRadius:99, padding:'2px 8px', fontSize:11, fontWeight:800 }}>{unread}</div>}
+          <div style={{ display:'flex', alignItems:'center', gap:4, background:socketLive?`${C.emerald}18`:C.bg3, border:`1px solid ${socketLive?C.emerald+'44':C.border}`, borderRadius:7, padding:'2px 9px', fontSize:9, color:socketLive?C.emerald:C.dim }}>
+            <div style={{ width:5, height:5, borderRadius:99, background:socketLive?C.emerald:C.dim }} />
+            {socketLive ? 'LIVE' : 'OFFLINE'}
+          </div>
         </div>
         {unread > 0 && <Btn variant="ghost" size="sm" onClick={markAllRead}>✓ Mark all read</Btn>}
       </div>
@@ -4810,7 +4843,44 @@ const DEMO_RECORDINGS: RecordingSession[] = [
 
 export function RecordingsPage() {
   const [recordings, setRecordings] = useState<RecordingSession[]>(DEMO_RECORDINGS);
+  const [recsLoading, setRecsLoading] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
   const app = useApp();
+
+  useEffect(() => {
+    const token = (() => { try { return localStorage.getItem('token'); } catch { return null; } })();
+    const key = (() => { try { return localStorage.getItem('sw-stream-key'); } catch { return null; } })();
+    if (!token || !key) return;
+    setRecsLoading(true);
+    fetch(`/api/recordings?streamKey=${encodeURIComponent(key)}`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.ok ? r.json() : null)
+      .then((d: { data: Array<{ id:string; started_at:string; ended_at:string|null; chunk_count:number; total_bytes:number; retain_until:string|null }> } | null) => {
+        if (!d?.data?.length) return;
+        const now = Date.now();
+        setRecordings(d.data.map(r => ({
+          id: r.id,
+          title: `Stream — ${new Date(r.started_at).toLocaleDateString('en-US',{ month:'short', day:'numeric', year:'numeric' })}`,
+          date: new Date(r.started_at).toLocaleDateString('en-US',{ month:'short', day:'numeric', year:'numeric' }),
+          durationMins: Math.max(1, Math.floor(r.chunk_count * 5)),
+          status: r.ended_at ? 'complete' : 'live',
+          sizeMB: Math.floor((r.total_bytes ?? 0) / (1024 * 1024)),
+          retentionDays: r.retain_until
+            ? Math.max(0, Math.floor((new Date(r.retain_until).getTime() - now) / 86400000))
+            : 30,
+        })));
+      })
+      .catch(() => {})
+      .finally(() => setRecsLoading(false));
+  }, []);
+
+  const deleteRecording = async (id: string) => {
+    const token = (() => { try { return localStorage.getItem('token'); } catch { return null; } })();
+    if (token) {
+      try { await fetch(`/api/recordings/${id}`, { method:'DELETE', headers: { Authorization: `Bearer ${token}` } }); } catch {}
+    }
+    setRecordings(rs => rs.filter(r => r.id !== id));
+    setDeleteConfirm(null);
+  };
 
   const fmtMins = (m: number) => `${Math.floor(m/60)}h ${m%60}m`;
   const fmtSize = (mb: number) => mb >= 1024 ? `${(mb/1024).toFixed(1)} GB` : `${mb} MB`;
@@ -4822,9 +4892,11 @@ export function RecordingsPage() {
       <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', flexWrap:'wrap', gap:10 }}>
         <div>
           <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:'.08em', color:C.gold }}>⏺ RECORDINGS</div>
-          <div style={{ fontSize:12, color:C.dim }}>{recordings.length} sessions · {fmtSize(totalMB)} total · 30-day retention</div>
+          <div style={{ fontSize:12, color:C.dim }}>{recsLoading ? 'Loading…' : `${recordings.length} sessions · ${fmtSize(totalMB)} total · 30-day retention`}</div>
         </div>
-        <div style={{ fontSize:10, color:C.amber, background:`${C.amber}18`, border:`1px solid ${C.amber}44`, borderRadius:7, padding:'5px 12px' }}>⚠ Recordings expiring soon: 1</div>
+        {recordings.filter(r => r.retentionDays < 7).length > 0 && (
+          <div style={{ fontSize:10, color:C.amber, background:`${C.amber}18`, border:`1px solid ${C.amber}44`, borderRadius:7, padding:'5px 12px' }}>⚠ Expiring soon: {recordings.filter(r => r.retentionDays < 7).length}</div>
+        )}
       </div>
 
       <div style={{ display:'flex', flexDirection:'column', gap:10 }}>
@@ -4851,7 +4923,14 @@ export function RecordingsPage() {
               <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
                 <Btn variant="ghost" size="sm" onClick={() => window.open(`https://seewhylive.online/api/recordings/${r.id}/download`)}>⬇ Download</Btn>
                 <Btn variant="ghost" size="sm" onClick={() => app?.navigate?.('clips')}>✂ Create Clip</Btn>
-                <Btn variant="ghost" size="sm" style={{ color:C.crimson }} onClick={() => setRecordings(rs => rs.filter(x => x.id!==r.id))}>🗑 Delete</Btn>
+                {deleteConfirm === r.id ? (
+                  <>
+                    <Btn variant="burgundy" size="sm" onClick={() => deleteRecording(r.id)}>Confirm Delete</Btn>
+                    <Btn variant="ghost" size="sm" onClick={() => setDeleteConfirm(null)}>Cancel</Btn>
+                  </>
+                ) : (
+                  <Btn variant="ghost" size="sm" onClick={() => setDeleteConfirm(r.id)}>🗑 Delete</Btn>
+                )}
               </div>
             </div>
           );
