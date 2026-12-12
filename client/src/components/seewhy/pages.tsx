@@ -1699,7 +1699,7 @@ const DEST_INIT = [
 ];
 
 export function DestinationsPage() {
-  const [dests, setDests] = useState(DEST_INIT);
+  const [dests, setDests] = useState<typeof DEST_INIT>([]);
   const [ingestActive, setIngestActive] = useState(false);
   const [ingestBitrate, setIngestBitrate] = useState(0);
   const [newName, setNewName] = useState('');
@@ -1737,7 +1737,7 @@ export function DestinationsPage() {
     })
       .then(r => r.json())
       .then(d => {
-        if (d.success && d.data.length > 0) {
+        if (d.success && Array.isArray(d.data)) {
           setDests(d.data.map((r: { id: string; label: string; platform: string; enabled: boolean; reach: number }) => ({
             id: String(r.id), name: r.label, icon: '▶', color: C.sky,
             rtmp: 'rtmp://***/**', key: '****', enabled: r.enabled,
@@ -2995,26 +2995,6 @@ const STREAM_PLATFORMS = [
   { key:'instagram', label:'Instagram Live', icon:'📸', color:'#E1306C',  locked:false },
 ] as const;
 
-const DEMO_SCHEDULED: ScheduledStream[] = [
-  {
-    id:'sch1', title:'Washington Classic 2026 — Live Domino Championship',
-    description:'Full championship broadcast with AURA commentary, Golden Wall tips, and live predictions.',
-    start:new Date(Date.now() + 3*24*3600*1000 + 2*3600*1000),
-    durationMins:180, platforms:['seewhy','twitch','youtube','tiktok'], tier:'public', registered:234,
-  },
-  {
-    id:'sch2', title:'Members-Only Q&A — Game Strategy Deep Dive',
-    description:'Fan/Supporter/Ride or Die tier exclusive session. Advanced tactics and viewer challenges.',
-    start:new Date(Date.now() + 7*24*3600*1000),
-    durationMins:90, platforms:['seewhy','twitch'], tier:'members', registered:47,
-  },
-  {
-    id:'sch3', title:'Behind The Scenes — Crew Practice Session',
-    description:'Private stream for the inner circle.',
-    start:new Date(Date.now() + 14*24*3600*1000),
-    durationMins:60, platforms:['seewhy'], tier:'private', registered:12,
-  },
-];
 
 function Countdown({ target }: { target: Date }) {
   const [diff, setDiff] = useState(() => target.getTime() - Date.now());
@@ -3039,7 +3019,7 @@ const TIER_BADGES: Record<string,[string,string]> = {
 
 export function SchedulePage() {
   const token = localStorage.getItem('token');
-  const [streams, setStreams] = useState<ScheduledStream[]>(DEMO_SCHEDULED);
+  const [streams, setStreams] = useState<ScheduledStream[]>([]);
   const [creating, setCreating] = useState(false);
   const [shareStreamId, setShareStreamId] = useState<string|null>(null);
   const [shareCopied2, setShareCopied2] = useState(false);
@@ -3247,20 +3227,10 @@ interface Subscriber { id:number; user:string; tier:'Fan'|'Supporter'|'Ride or D
 const TIER_MONTHLY: Record<string,number> = { 'Fan':500, 'Supporter':1000, 'Ride or Die':2000 };
 const TIER_COL: Record<string,string> = { 'Fan':C.sky, 'Supporter':C.amber, 'Ride or Die':C.accent };
 
-const DEMO_SUBS: Subscriber[] = [
-  { id:1, user:'@crunchtime99',   tier:'Ride or Die', since:'Jan 2026', monthlyCents:2000, ltv:12000, active:true },
-  { id:2, user:'@jaybird_live',   tier:'Supporter',   since:'Feb 2026', monthlyCents:1000, ltv:3000,  active:true },
-  { id:3, user:'@queenb_x',      tier:'Fan',          since:'Mar 2026', monthlyCents:500,  ltv:500,   active:true },
-  { id:4, user:'@lowkey_fan',    tier:'Fan',          since:'Mar 2026', monthlyCents:500,  ltv:1000,  active:true },
-  { id:5, user:'@drip_official', tier:'Supporter',   since:'Apr 2026', monthlyCents:1000, ltv:4000,  active:true },
-  { id:6, user:'@oldschool_D',   tier:'Ride or Die', since:'Dec 2025', monthlyCents:2000, ltv:16000, active:false },
-  { id:7, user:'@west_coast_K',  tier:'Fan',          since:'Apr 2026', monthlyCents:500,  ltv:500,   active:true },
-  { id:8, user:'@vibe_check99',  tier:'Supporter',   since:'Feb 2026', monthlyCents:1000, ltv:5000,  active:true },
-];
 
 export function SubscribersPage() {
   const token = localStorage.getItem('token');
-  const [subs, setSubs] = useState<Subscriber[]>(DEMO_SUBS);
+  const [subs, setSubs] = useState<Subscriber[]>([]);
   const [filterTier, setFilterTier] = useState<string>('all');
   const [filterActive, setFilterActive] = useState(true);
   const [msgTarget, setMsgTarget] = useState<number|null>(null);
@@ -3731,16 +3701,10 @@ interface Clip {
   durationSecs: number; inPct: number; outPct: number; published: boolean; pinned: boolean;
 }
 
-const DEMO_CLIPS: Clip[] = [
-  { id:'cl1', title:'🔥 Hype peak at the domino throw', streamTitle:'Washington Classic 2026', streamDate:'Dec 10', durationSecs:45, inPct:12, outPct:88, published:false, pinned:false },
-  { id:'cl2', title:'💡 Strategy breakdown moment', streamTitle:'Members Q&A — Dec 8', streamDate:'Dec 8', durationSecs:92, inPct:5, outPct:72, published:true, pinned:false },
-  { id:'cl3', title:'😂 Crowd loses it on that play', streamTitle:'Washington Classic 2026', streamDate:'Dec 10', durationSecs:28, inPct:0, outPct:100, published:false, pinned:false },
-  { id:'cl4', title:'⚡ Plot twist — final round reveal', streamTitle:'Washington Classic 2026', streamDate:'Dec 10', durationSecs:65, inPct:20, outPct:95, published:false, pinned:false },
-];
 
 export function ClipsPage() {
   const token = localStorage.getItem('token');
-  const [clips, setClips] = useState<Clip[]>(DEMO_CLIPS);
+  const [clips, setClips] = useState<Clip[]>([]);
   const [filter, setFilter] = useState<'all'|'drafts'|'published'>('all');
   const [editing, setEditing] = useState<string|null>(null);
   const [previewId, setPreviewId] = useState<string | null>(null);
@@ -4227,16 +4191,6 @@ const NOTIF_META: Record<NotifType, { icon:string; color:string }> = {
   milestone: { icon:'🏆', color:C.sky     },
 };
 
-const DEMO_NOTIFS: NotifItem[] = [
-  { id:'n1', type:'tip',       read:false, ts:'2 min ago',   user:'@crunchtime99',  detail:'tipped $20.00',              amount:2000 },
-  { id:'n2', type:'sub',       read:false, ts:'15 min ago',  user:'@drip_official', detail:'subscribed — Ride or Die',   amount:2000 },
-  { id:'n3', type:'follow',    read:false, ts:'1 hr ago',    user:'@newcomer_live', detail:'started following you' },
-  { id:'n4', type:'raid',      read:true,  ts:'3 hr ago',    user:'@CaliBones_23',  detail:'raided with 150 viewers',    amount:150  },
-  { id:'n5', type:'pk',        read:true,  ts:'Yesterday',   user:'@StreamKing_X',  detail:'challenged you to a PK Battle' },
-  { id:'n6', type:'milestone', read:true,  ts:'Yesterday',   user:'System',         detail:'You reached 500 followers! 🎉' },
-  { id:'n7', type:'tip',       read:true,  ts:'2 days ago',  user:'@west_coast_K',  detail:'tipped $5.00',               amount:500  },
-  { id:'n8', type:'sub',       read:true,  ts:'2 days ago',  user:'@jaybird_live',  detail:'subscribed — Supporter',     amount:1000 },
-];
 
 export function NotificationsPage() {
   const [notifs, setNotifs] = useState<NotifItem[]>([]);
@@ -4493,22 +4447,12 @@ export function SettingsPage() {
 
 interface Gift { id:string; icon:string; name:string; priceCents:number; active:boolean; }
 
-const DEFAULT_GIFTS: Gift[] = [
-  { id:'g1', icon:'💝', name:'Heart',      priceCents:50,    active:true  },
-  { id:'g2', icon:'🌟', name:'Star',       priceCents:100,   active:true  },
-  { id:'g3', icon:'🔥', name:'Fire',       priceCents:200,   active:true  },
-  { id:'g4', icon:'💎', name:'Diamond',    priceCents:500,   active:true  },
-  { id:'g5', icon:'👑', name:'Crown',      priceCents:1000,  active:true  },
-  { id:'g6', icon:'🚀', name:'Rocket',     priceCents:2000,  active:true  },
-  { id:'g7', icon:'💰', name:'Money Bag',  priceCents:5000,  active:false },
-  { id:'g8', icon:'🏆', name:'Trophy',     priceCents:10000, active:false },
-];
 
 const GIFT_ICONS = ['💝','🌟','🔥','💎','👑','🚀','💰','🏆','🎯','🎲','⚡','🌈','🦁','🐉','🎸','🏅'] as const;
 
 export function GiftShopPage() {
   const token = localStorage.getItem('token');
-  const [gifts, setGifts] = useState<Gift[]>(DEFAULT_GIFTS);
+  const [gifts, setGifts] = useState<Gift[]>([]);
   const [editingId, setEditingId] = useState<string|null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [newIcon, setNewIcon] = useState<string>('🎯');
@@ -4520,7 +4464,7 @@ export function GiftShopPage() {
     fetch('/api/gift-shop', { headers: { Authorization: `Bearer ${token}` } })
       .then(r => r.json())
       .then(d => {
-        if (d.success && d.data.length > 0) {
+        if (d.success && Array.isArray(d.data)) {
           setGifts(d.data.map((g: { id: number; icon: string; name: string; price_cents: number; active: boolean }) => ({
             id: String(g.id), icon: g.icon, name: g.name, priceCents: g.price_cents, active: g.active,
           })));
@@ -4681,7 +4625,7 @@ export function DashboardPage() {
   const [dashIsLive, setDashIsLive] = useState(false);
   const prevLiveRef = useRef(false);
   const [lastSession, setLastSession] = useState<{ secs:number; peak:number; tipCents:number } | null>(null);
-  const [recentActivity, setRecentActivity] = useState<NotifItem[]>(DEMO_NOTIFS.slice(0, 5));
+  const [recentActivity, setRecentActivity] = useState<NotifItem[]>([]);
 
   useEffect(() => {
     if (prevLiveRef.current && !dashIsLive) {
@@ -5133,16 +5077,9 @@ interface RecordingSession {
   status: 'complete' | 'failed' | 'live'; sizeMB: number; retentionDays: number;
 }
 
-const DEMO_RECORDINGS: RecordingSession[] = [
-  { id:'rec1', title:'Washington Classic 2026',  date:'Dec 10, 2026', durationMins:154, status:'complete', sizeMB:4820, retentionDays:29 },
-  { id:'rec2', title:'Members Q&A — Dec 8',       date:'Dec 8, 2026',  durationMins:72,  status:'complete', sizeMB:2240, retentionDays:27 },
-  { id:'rec3', title:'Friday Night Stream',       date:'Dec 5, 2026',  durationMins:210, status:'complete', sizeMB:6400, retentionDays:24 },
-  { id:'rec4', title:'PK Battle Special',         date:'Nov 28, 2026', durationMins:95,  status:'complete', sizeMB:2900, retentionDays:17 },
-  { id:'rec5', title:'Late Night Q&A',            date:'Nov 15, 2026', durationMins:88,  status:'complete', sizeMB:2700, retentionDays:4  },
-];
 
 export function RecordingsPage() {
-  const [recordings, setRecordings] = useState<RecordingSession[]>(DEMO_RECORDINGS);
+  const [recordings, setRecordings] = useState<RecordingSession[]>([]);
   const [recsLoading, setRecsLoading] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
   const app = useApp();
