@@ -358,14 +358,6 @@ export function WatchPartyPage() {
 const GUEST_COLORS_P = [C.gold,C.emerald,C.sky,C.violet,C.rose,C.amber,C.cyan,C.lime,C.crimson,C.ghost];
 type Guest = { id:number; name:string; role:string; muted:boolean; cam:boolean; speaking:boolean; bitrate:number; latency:number; audioLevel:number; status:'on_stage'|'backstage'; volume:number; };
 
-const INIT_GUESTS: Guest[] = [
-  { id:1, name:'SwanyThree',   role:'HOST',  muted:false, cam:true,  speaking:true,  bitrate:850, latency:42,  audioLevel:0, status:'on_stage', volume:100 },
-  { id:2, name:'CaliBones_23', role:'GUEST', muted:false, cam:true,  speaking:true,  bitrate:620, latency:68,  audioLevel:0, status:'on_stage', volume:100 },
-  { id:3, name:'DominoKing',   role:'GUEST', muted:true,  cam:true,  speaking:false, bitrate:410, latency:112, audioLevel:0, status:'on_stage', volume:80  },
-  { id:4, name:'WestCoast_K',  role:'GUEST', muted:false, cam:true,  speaking:false, bitrate:540, latency:89,  audioLevel:0, status:'on_stage', volume:100 },
-  { id:5, name:'VibeCheck_T',  role:'GUEST', muted:false, cam:false, speaking:false, bitrate:0,   latency:0,   audioLevel:0, status:'on_stage', volume:100 },
-  { id:6, name:'SixSuit_J',    role:'GUEST', muted:true,  cam:true,  speaking:false, bitrate:380, latency:145, audioLevel:0, status:'backstage', volume:70  },
-];
 
 type GreenGuest = { id:number|string; name:string; waiting:boolean; joinedAt:number; latency:number; hasRaised:boolean; };
 type StageRequest = { id:string; name:string; topic:string; requestedAt:number; };
@@ -426,7 +418,7 @@ const BACKDROPS = [
 export function PanelPage({ isLive }: { isLive:boolean }) {
   const [hostVerified, setHostVerified] = useState(false);
   const [hostDenied, setHostDenied] = useState(false);
-  const [guests, setGuests] = useState<Guest[]>(INIT_GUESTS);
+  const [guests, setGuests] = useState<Guest[]>([]);
   const [layout, setLayout] = useState<LayoutMode>('grid');
   const [scene, setScene] = useState<SceneMode>('panel');
   const [spotlight, setSpotlight] = useState(1);
@@ -437,17 +429,11 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
   const [shareCopied, setShareCopied] = useState(false);
   const [guestName, setGuestName] = useState('');
   const [onAirSecs, setOnAirSecs] = useState(0);
-  const [greenRoom, setGreenRoom] = useState<GreenGuest[]>([
-    { id:99, name:'NewGuest_X', waiting:true, joinedAt:Date.now()-45000, latency:62, hasRaised:true },
-    { id:100, name:'BoneYard_D', waiting:true, joinedAt:Date.now()-120000, latency:134, hasRaised:false },
-  ]);
+  const [greenRoom, setGreenRoom] = useState<GreenGuest[]>([]);
   const [bitrateSim, setBitrateSim] = useState(5200);
   const [rtmpLive, setRtmpLive] = useState(false);
   const [tick, setTick] = useState(0);
-  const [stageRequests, setStageRequests] = useState<StageRequest[]>([
-    { id:'sr1', name:'VibeCheck_K', topic:'Want to discuss the opening match', requestedAt: Date.now()-90000 },
-    { id:'sr2', name:'DominoFan99', topic:'Quick question about game rules', requestedAt: Date.now()-45000 },
-  ]);
+  const [stageRequests, setStageRequests] = useState<StageRequest[]>([]);
   const [copyLabel, setCopyLabel] = useState('📋 Copy Link');
   const [panelLimit, setPanelLimit] = useState(9); // default generous; real value loaded from /api/tiers/me
   const [portraitMode, setPortraitMode] = useState(false);
@@ -472,14 +458,6 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
   const [raidSent, setRaidSent] = useState(false);
   const [incomingRaids, setIncomingRaids] = useState<{ from:string; viewerCount:number; message:string|null; ts:string }[]>([]);
 
-  useEffect(() => {
-    if (!pollActive) return;
-    const activeOptCount = pollOpts.filter(o => o.trim()).length;
-    const iv = setInterval(() => {
-      setPollVotes(vs => vs.map((v, i) => i < activeOptCount ? v + Math.floor(Math.random() * 3) : v));
-    }, 1800);
-    return () => clearInterval(iv);
-  }, [pollActive, pollOpts]);
 
   const selectBackdrop = (id: string) => {
     setActiveBackdrop(id);
@@ -529,15 +507,12 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
       });
       if (!res.ok) return;
       const { data } = await res.json();
-      if (data.onStage?.length) {
-        setGuests(data.onStage.map((p: { id: string; name: string; role: string }) => ({
-          id: p.id.slice(0, 8).split('').reduce((a: number, c: string) => a + c.charCodeAt(0), 0),
-          name: p.name, role: p.role, muted: false, cam: true, speaking: false, bitrate: 480, latency: 70, audioLevel: 0,
-        })));
-      }
-      if (data.waiting?.length) {
-        setGreenRoom(data.waiting.map((p: { id: string; name: string }) => ({ id: p.id, name: p.name, waiting: true })));
-      }
+      setGuests((data.onStage ?? []).map((p: { id: string; name: string; role: string }) => ({
+        id: p.id.slice(0, 8).split('').reduce((a: number, c: string) => a + c.charCodeAt(0), 0),
+        name: p.name, role: p.role, muted: false, cam: true, speaking: false, bitrate: 480, latency: 70, audioLevel: 0,
+        status: 'on_stage', volume: 100,
+      })));
+      setGreenRoom((data.waiting ?? []).map((p: { id: string; name: string }) => ({ id: p.id, name: p.name, waiting: true, joinedAt: Date.now(), latency: 0, hasRaised: false })));
     } catch { /* fall back to local state */ }
   }, []);
 
@@ -1113,25 +1088,20 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
 // ═══════════════════════════════════════════════════════════════════════════════
 // PK BATTLE
 // ═══════════════════════════════════════════════════════════════════════════════
-const PK_INIT = [
-  { id:'pk1', challenger:'SwanyThree', challenged:'CaliBones_23', game:'Domino 6×6', prize:250, status:'LIVE',    pct:[64,36], duration:'14:22' },
-  { id:'pk2', challenger:'DominoKing', challenged:'WestCoast_K',  game:'Domino 9×9', prize:100, status:'PENDING', pct:[50,50], duration:'—' },
-  { id:'pk3', challenger:'VibeCheck',  challenged:'SixSuit_J',    game:'Domino 6×6', prize:50,  status:'ENDED',   pct:[44,56], duration:'28:15' },
-];
+type PKBattle = { id:string; challenger:string; challenged:string; game:string; prize:number; status:string; pct:[number,number]; duration:string; };
 
 export function PKBattlePage() {
-  const [battles, setBattles] = useState(() => {
+  const [battles, setBattles] = useState<PKBattle[]>(() => {
     try {
       const raw = localStorage.getItem('sw-pk-battles');
-      return raw ? (JSON.parse(raw) as typeof PK_INIT) : PK_INIT;
-    } catch { return PK_INIT; }
+      return raw ? (JSON.parse(raw) as PKBattle[]) : [];
+    } catch { return []; }
   });
-  const [activePK, setActivePK] = useState('pk1');
+  const [activePK, setActivePK] = useState('');
 
   useEffect(() => {
     try { localStorage.setItem('sw-pk-battles', JSON.stringify(battles)); } catch {}
   }, [battles]);
-  const [pctA, setPctA] = useState(64);
   const [tipTarget, setTipTarget] = useState<string|null>(null);
   const [tipAmt, setTipAmt] = useState(5);
   const [coins, setCoins] = useState<{id:number;target:string}[]>([]);
@@ -1139,14 +1109,21 @@ export function PKBattlePage() {
   const cur = battles.find(b => b.id === activePK);
   const SC: Record<string,string> = { LIVE:C.crimson, PENDING:C.amber, ENDED:C.dim };
 
-  useEffect(() => { const iv = setInterval(() => setPctA(p => Math.min(99,Math.max(1,p+Math.floor(Math.random()*7-3)))), 2600); return () => clearInterval(iv); }, []);
-
   const sendTip = (target: string, amount: number) => {
     app?.addTip?.(amount, target);
     const id = Date.now();
     setCoins(cs => [...cs,{id,target}]);
     setTimeout(() => setCoins(cs => cs.filter(c => c.id!==id)), 1600);
     setTipTarget(null);
+    const token = localStorage.getItem('token');
+    const streamId = localStorage.getItem('activeStreamId');
+    if (token && streamId) {
+      fetch('/api/tips', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ amountCents: amount, message: `PK tip for ${target}`, streamId }),
+      }).catch(() => {});
+    }
   };
 
   return (
@@ -1161,6 +1138,13 @@ export function PKBattlePage() {
       <div style={{ display:'grid', gridTemplateColumns:'260px 1fr 300px', gap:16 }}>
         {/* Battle list */}
         <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
+          {battles.length === 0 && (
+            <div style={{ background:C.bg2, border:`1px solid ${C.border}`, borderRadius:12, padding:20, textAlign:'center' }}>
+              <div style={{ fontSize:28, marginBottom:8 }}>⚔️</div>
+              <div style={{ fontSize:11, color:C.ghost }}>No battles yet</div>
+              <div style={{ fontSize:9, color:C.dim, marginTop:4 }}>Click + NEW PK to create one</div>
+            </div>
+          )}
           {battles.map(b => (
             <div key={b.id} onClick={() => setActivePK(b.id)} style={{ background:activePK===b.id?`${C.gold}08`:C.bg2, border:`1px solid ${activePK===b.id?C.gold:C.border}`, borderRadius:12, padding:14, cursor:'pointer', transition:'all .2s' }}>
               <div style={{ display:'flex', gap:6, marginBottom:8 }}><Badge color={SC[b.status]}>{b.status==='LIVE'&&<LiveDot size={5}/>}{b.status}</Badge><span style={{ fontFamily:"'IBM Plex Mono'", fontSize:9, color:C.dim, marginLeft:'auto' }}>{b.game}</span></div>
@@ -1169,7 +1153,7 @@ export function PKBattlePage() {
                 <div style={{ fontFamily:"'Bebas Neue'", fontSize:20, color:C.crimson, animation:b.status==='LIVE'?'glow 2s ease infinite':undefined }}>VS</div>
                 <div style={{ textAlign:'center' }}><div style={{ fontSize:11, fontWeight:700, color:C.sky }}>{b.challenged}</div></div>
               </div>
-              {b.status==='LIVE' && <div style={{ height:4, background:C.bg3, borderRadius:2, overflow:'hidden', marginBottom:6 }}><div style={{ height:'100%', width:`${pctA}%`, background:`linear-gradient(90deg,${C.gold},${C.crimson})`, transition:'width .8s ease' }}/></div>}
+              {b.status==='LIVE' && <div style={{ height:4, background:C.bg3, borderRadius:2, overflow:'hidden', marginBottom:6 }}><div style={{ height:'100%', width:`${b.pct[0]}%`, background:`linear-gradient(90deg,${C.gold},${C.crimson})`, transition:'width .8s ease' }}/></div>}
               <Badge color={C.amber}>💰 ${b.prize}</Badge>
             </div>
           ))}
@@ -1179,7 +1163,7 @@ export function PKBattlePage() {
           <div>
             <Card glow color={cur.status==='LIVE'?C.crimson:undefined} style={{ padding:0, overflow:'hidden', marginBottom:14 }}>
               <div style={{ display:'grid', gridTemplateColumns:'1fr auto 1fr', background:C.bg1, padding:20, gap:12 }}>
-                {[{name:cur.challenger,color:C.gold,pct:pctA},{name:cur.challenged,color:C.sky,pct:100-pctA}].map((p,i) => (
+                {[{name:cur.challenger,color:C.gold,pct:cur.pct[0]},{name:cur.challenged,color:C.sky,pct:cur.pct[1]}].map((p,i) => (
                   <div key={i} style={{ textAlign:'center', position:'relative' }}>
                     {coins.filter(c => c.target===p.name).map(c => <div key={c.id} style={{ position:'absolute', top:'30%', left:'50%', fontSize:22, animation:'coin 1.6s ease-out forwards', pointerEvents:'none', zIndex:20 }}>💰</div>)}
                     <div style={{ width:72, height:72, borderRadius:'50%', background:`${p.color}22`, border:`4px solid ${p.color}`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:30, margin:'0 auto 8px', animation:cur.status==='LIVE'?'pulse 2.5s infinite':undefined }}>🎲</div>
@@ -1194,7 +1178,7 @@ export function PKBattlePage() {
                   <div style={{ fontSize:9, color:C.dim }}>PRIZE</div>
                 </div>
               </div>
-              {cur.status==='LIVE' && <div style={{ height:8, background:C.bg3 }}><div style={{ height:'100%', width:`${pctA}%`, background:`linear-gradient(90deg,${C.gold},${C.crimson},${C.sky})`, transition:'width .8s ease' }}/></div>}
+              {cur.status==='LIVE' && <div style={{ height:8, background:C.bg3 }}><div style={{ height:'100%', width:`${cur.pct[0]}%`, background:`linear-gradient(90deg,${C.gold},${C.crimson},${C.sky})`, transition:'width .8s ease' }}/></div>}
               <div style={{ padding:'11px 16px', background:C.bg2, display:'flex', gap:10, alignItems:'center' }}>
                 <Badge color={SC[cur.status]}>{cur.status}</Badge>
                 {cur.status==='PENDING' && <Btn size="sm" variant="emerald" onClick={() => setBattles(b => b.map(x => x.id===cur.id?{...x,status:'LIVE'}:x))}>▶ START</Btn>}
@@ -1257,7 +1241,8 @@ export function EmbedPlayerPage() {
 
   const pct = !unlocked ? (countdown/120)*100 : 100;
   const fmt = (s: number) => `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;
-  const embedCode = `<iframe src="https://seewhy.live/embed/sw-live-001" width="100%" height="450" frameborder="0" allowfullscreen></iframe>`;
+  const streamKeyForEmbed = (() => { try { return localStorage.getItem('sw-stream-key') ?? ''; } catch { return ''; } })();
+  const embedCode = `<iframe src="https://seewhylive.online/embed/${streamKeyForEmbed}" width="100%" height="450" frameborder="0" allowfullscreen></iframe>`;
 
   return (
     <div style={{ display:'grid', gridTemplateColumns:'1fr 320px', gap:16, animation:'fadeUp .35s ease' }}>
@@ -4062,59 +4047,46 @@ export function OBSAlertsPage() {
 
 interface LBEntry { rank:number; user:string; tier:string; value:number; change:number; }
 
-const LB_DATA: Record<'tippers'|'gifters'|'chatters', LBEntry[]> = {
-  tippers: [
-    { rank:1, user:'@crunchtime99',  tier:'Ride or Die', value:12000, change:0  },
-    { rank:2, user:'@oldschool_D',   tier:'Ride or Die', value:8500,  change:+1 },
-    { rank:3, user:'@drip_official', tier:'Supporter',   value:3500,  change:-1 },
-    { rank:4, user:'@jaybird_live',  tier:'Supporter',   value:3000,  change:0  },
-    { rank:5, user:'@queenb_x',      tier:'Fan',          value:1500,  change:+2 },
-    { rank:6, user:'@west_coast_K',  tier:'Fan',          value:1000,  change:0  },
-    { rank:7, user:'@vibe_check99',  tier:'Fan',          value:800,   change:-2 },
-  ],
-  gifters: [
-    { rank:1, user:'@queenb_x',      tier:'Ride or Die', value:5000, change:+2 },
-    { rank:2, user:'@crunchtime99',  tier:'Ride or Die', value:4200, change:-1 },
-    { rank:3, user:'@drip_official', tier:'Supporter',   value:2800, change:0  },
-    { rank:4, user:'@lowkey_fan',    tier:'Fan',          value:1200, change:+1 },
-    { rank:5, user:'@fanbase_rep',   tier:'Fan',          value:800,  change:0  },
-  ],
-  chatters: [
-    { rank:1, user:'@west_coast_K',  tier:'Fan',          value:234, change:0  },
-    { rank:2, user:'@vibe_check99',  tier:'Supporter',   value:189, change:+1 },
-    { rank:3, user:'@lowkey_fan',    tier:'Fan',          value:142, change:0  },
-    { rank:4, user:'@crunchtime99',  tier:'Ride or Die', value:98,  change:-1 },
-    { rank:5, user:'@fanbase_rep',   tier:'Fan',          value:76,  change:+3 },
-  ],
-};
-
 const LB_TIER_COL: Record<string,string> = { 'Fan':C.sky, 'Supporter':C.amber, 'Ride or Die':C.accent };
+
+function mapLBEntries(data: { user?: { name?: string } | null; totalTipped?: number; totalGifted?: number; messageCount?: number }[], valueKey: 'totalTipped'|'totalGifted'|'messageCount'): LBEntry[] {
+  return data.map((e, i) => {
+    const val = valueKey === 'totalTipped' ? (e.totalTipped ?? 0) : valueKey === 'totalGifted' ? (e.totalGifted ?? 0) : (e.messageCount ?? 0);
+    return {
+      rank: i + 1,
+      user: `@${((e.user?.name ?? 'anonymous') as string).replace(/\s+/g, '_').toLowerCase()}`,
+      tier: val >= 2000 ? 'Ride or Die' : val >= 500 ? 'Supporter' : 'Fan',
+      value: val,
+      change: 0,
+    };
+  });
+}
 
 export function LeaderboardPage() {
   const [tab, setTab] = useState<'tippers'|'gifters'|'chatters'>('tippers');
   const [timeframe, setTimeframe] = useState<'stream'|'month'|'alltime'>('stream');
   const [liveTippers, setLiveTippers] = useState<LBEntry[]>([]);
+  const [liveGifters, setLiveGifters] = useState<LBEntry[]>([]);
+  const [liveChatters, setLiveChatters] = useState<LBEntry[]>([]);
 
   useEffect(() => {
     const token = localStorage.getItem('token');
     if (!token) return;
     fetch('/api/tips/leaderboard', { headers: { Authorization: `Bearer ${token}` } })
       .then(r => r.json())
-      .then(d => {
-        if (d.success && Array.isArray(d.data) && d.data.length > 0) {
-          setLiveTippers((d.data as { user: { name: string } | null; totalTipped: number }[]).map((e, i) => ({
-            rank: i + 1,
-            user: `@${(e.user?.name ?? 'anonymous').replace(/\s+/g, '_').toLowerCase()}`,
-            tier: e.totalTipped >= 2000 ? 'Ride or Die' : e.totalTipped >= 1000 ? 'Supporter' : 'Fan',
-            value: e.totalTipped,
-            change: 0,
-          })));
-        }
-      })
+      .then(d => { if (d.success && Array.isArray(d.data)) setLiveTippers(mapLBEntries(d.data as Parameters<typeof mapLBEntries>[0], 'totalTipped')); })
+      .catch(() => {});
+    fetch('/api/gift-shop/leaderboard', { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.json())
+      .then(d => { if (d.success && Array.isArray(d.data)) setLiveGifters(mapLBEntries(d.data as Parameters<typeof mapLBEntries>[0], 'totalGifted')); })
+      .catch(() => {});
+    fetch('/api/chat/leaderboard', { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.json())
+      .then(d => { if (d.success && Array.isArray(d.data)) setLiveChatters(mapLBEntries(d.data as Parameters<typeof mapLBEntries>[0], 'messageCount')); })
       .catch(() => {});
   }, []);
 
-  const entries = tab === 'tippers' && liveTippers.length > 0 ? liveTippers : LB_DATA[tab];
+  const entries = tab === 'tippers' ? liveTippers : tab === 'gifters' ? liveGifters : liveChatters;
   const isMoney = tab !== 'chatters';
 
   return (
@@ -4163,14 +4135,23 @@ export function LeaderboardPage() {
         ))}
       </div>
 
-      <div style={{ background:`${C.violet}0A`, border:`1px solid ${C.violet}33`, borderRadius:12, padding:'12px 16px', display:'flex', alignItems:'center', gap:12 }}>
-        <div style={{ width:38, height:38, borderRadius:10, background:`${C.violet}22`, display:'flex', alignItems:'center', justifyContent:'center', fontFamily:"'Orbitron'", fontSize:11, fontWeight:700, color:C.violet }}>--</div>
-        <div style={{ flex:1 }}>
-          <div style={{ fontSize:12, color:C.snow, fontWeight:600 }}>Your viewer position</div>
-          <div style={{ fontSize:10, color:C.dim }}>Tip or gift to appear on the leaderboard</div>
+      {entries.length === 0 && (
+        <div style={{ textAlign:'center', padding:'40px 0' }}>
+          <div style={{ fontSize:36, marginBottom:12 }}>🏆</div>
+          <div style={{ fontSize:13, color:C.ghost }}>No data yet — data appears here after streams</div>
         </div>
-        <Btn size="sm" variant="violet">💎 Tip Now</Btn>
-      </div>
+      )}
+
+      {entries.length > 0 && (
+        <div style={{ background:`${C.violet}0A`, border:`1px solid ${C.violet}33`, borderRadius:12, padding:'12px 16px', display:'flex', alignItems:'center', gap:12 }}>
+          <div style={{ width:38, height:38, borderRadius:10, background:`${C.violet}22`, display:'flex', alignItems:'center', justifyContent:'center', fontFamily:"'Orbitron'", fontSize:11, fontWeight:700, color:C.violet }}>--</div>
+          <div style={{ flex:1 }}>
+            <div style={{ fontSize:12, color:C.snow, fontWeight:600 }}>Your viewer position</div>
+            <div style={{ fontSize:10, color:C.dim }}>Tip or gift to appear on the leaderboard</div>
+          </div>
+          <Btn size="sm" variant="violet">💎 Tip Now</Btn>
+        </div>
+      )}
     </div>
   );
 }
@@ -4868,9 +4849,9 @@ export function ChatModPage() {
   const [emoteOnly, setEmoteOnly] = useState(() => loadChatModLS('sw-chatmod-emoteonly', false));
   const [bannedWords, setBannedWords] = useState<string[]>(() => loadChatModLS('sw-chatmod-banned-words', ['spam', 'bot', 'scam', 'gg ez']));
   const [wordInput, setWordInput] = useState('');
-  const [bannedUsers, setBannedUsers] = useState<string[]>(() => loadChatModLS('sw-chatmod-banned-users', ['@troll_123', '@spam_bot']));
+  const [bannedUsers, setBannedUsers] = useState<string[]>(() => loadChatModLS('sw-chatmod-banned-users', []));
   const [banInput, setBanInput] = useState('');
-  const [mods, setMods] = useState<string[]>(() => loadChatModLS('sw-chatmod-mods', ['@OfficialMod1', '@BibleBoss', '@ChessKing22']));
+  const [mods, setMods] = useState<string[]>(() => loadChatModLS('sw-chatmod-mods', []));
   const [modInput, setModInput] = useState('');
   const [commands, setCommands] = useState<ChatCmd[]>([]);
   const [cmdTrigger, setCmdTrigger] = useState('');
