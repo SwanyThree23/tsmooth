@@ -50,40 +50,154 @@ function downloadOBSProfile(url: string, key: string) {
 }
 
 // ── Web Audio soundboard ──────────────────────────────────────────────────────
-function playTone(type: 'applause' | 'buzzer' | 'chime') {
+type SfxKey = 'applause_intense'|'applause_mild'|'drum_roll'|'air_horn'|'gong'|'bell'|'chime'|'laugh'|'crowd_hype'|'cash_register'|'countdown'|'woosh'|'pop'|'fanfare'|'sad_trombone';
+
+const SFX_LIST: { key: SfxKey; icon: string; label: string; color: string }[] = [
+  { key:'applause_intense', icon:'👏', label:'Applause Intense', color:'#FCD34D' },
+  { key:'applause_mild',    icon:'🤲', label:'Applause Mild',    color:'#FDE68A' },
+  { key:'drum_roll',        icon:'🥁', label:'Drum Roll',        color:'#F87171' },
+  { key:'air_horn',         icon:'📯', label:'Air Horn',         color:'#FB923C' },
+  { key:'gong',             icon:'🔔', label:'Gong',             color:'#E0A800' },
+  { key:'bell',             icon:'🛎', label:'Bell',             color:'#FCD34D' },
+  { key:'chime',            icon:'🎵', label:'Chime',            color:'#93C5FD' },
+  { key:'laugh',            icon:'😂', label:'Laugh Track',      color:'#86EFAC' },
+  { key:'crowd_hype',       icon:'🙌', label:'Crowd Hype',       color:'#C084FC' },
+  { key:'cash_register',    icon:'💰', label:'Cash Register',    color:'#34D399' },
+  { key:'countdown',        icon:'⏱', label:'Countdown',        color:'#38BDF8' },
+  { key:'woosh',            icon:'💨', label:'Woosh',            color:'#A78BFA' },
+  { key:'pop',              icon:'🫧', label:'Pop',              color:'#F472B6' },
+  { key:'fanfare',          icon:'🎺', label:'Fanfare',          color:'#FBBF24' },
+  { key:'sad_trombone',     icon:'😔', label:'Sad Trombone',     color:'#94A3B8' },
+];
+
+function playSfx(type: SfxKey) {
   const ctx = new AudioContext();
-  const gain = ctx.createGain();
-  gain.connect(ctx.destination);
-  if (type === 'chime') {
-    [523, 659, 784].forEach((freq, i) => {
+  const t = ctx.currentTime;
+  const out = ctx.destination;
+
+  const tone = (freq: number, startAt: number, dur: number, oscType: OscillatorType = 'sine', vol = 0.15) => {
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = oscType;
+    osc.frequency.value = freq;
+    g.gain.setValueAtTime(vol, startAt);
+    g.gain.exponentialRampToValueAtTime(0.001, startAt + dur);
+    osc.connect(g).connect(out);
+    osc.start(startAt); osc.stop(startAt + dur + 0.01);
+  };
+
+  const noise = (startAt: number, dur: number, vol = 0.1) => {
+    const buf = ctx.createBuffer(1, ctx.sampleRate * dur, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(vol, startAt);
+    g.gain.exponentialRampToValueAtTime(0.001, startAt + dur);
+    src.connect(g).connect(out);
+    src.start(startAt);
+  };
+
+  if (type === 'applause_intense') {
+    for (let i = 0; i < 20; i++) {
       const osc = ctx.createOscillator();
       osc.type = 'sine';
-      osc.frequency.value = freq;
-      osc.connect(gain);
-      osc.start(ctx.currentTime + i * 0.18);
-      osc.stop(ctx.currentTime + i * 0.18 + 0.4);
-    });
-  } else if (type === 'buzzer') {
+      osc.frequency.value = 300 + Math.random() * 1800;
+      const g = ctx.createGain();
+      const st = t + i * 0.025;
+      g.gain.setValueAtTime(0.04, st);
+      g.gain.exponentialRampToValueAtTime(0.001, st + 0.3);
+      osc.connect(g).connect(out);
+      osc.start(st); osc.stop(st + 0.35);
+    }
+    noise(t, 1.2, 0.08);
+  } else if (type === 'applause_mild') {
+    for (let i = 0; i < 10; i++) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = 400 + Math.random() * 1000;
+      const g = ctx.createGain();
+      const st = t + i * 0.05;
+      g.gain.setValueAtTime(0.025, st);
+      g.gain.exponentialRampToValueAtTime(0.001, st + 0.4);
+      osc.connect(g).connect(out);
+      osc.start(st); osc.stop(st + 0.45);
+    }
+    noise(t, 0.8, 0.04);
+  } else if (type === 'drum_roll') {
+    for (let i = 0; i < 24; i++) {
+      noise(t + i * 0.04, 0.03, 0.12);
+      tone(100 + (i % 3) * 20, t + i * 0.04, 0.03, 'sawtooth', 0.08);
+    }
+  } else if (type === 'air_horn') {
     const osc = ctx.createOscillator();
     osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(220, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(80, ctx.currentTime + 0.5);
-    osc.connect(gain);
-    osc.start(); osc.stop(ctx.currentTime + 0.5);
-  } else {
-    for (let i = 0; i < 12; i++) {
-      const osc = ctx.createOscillator();
-      osc.type = 'sine';
-      osc.frequency.value = 400 + Math.random() * 1200;
-      const g2 = ctx.createGain();
-      g2.gain.setValueAtTime(0.03, ctx.currentTime + i * 0.04);
-      g2.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + i * 0.04 + 0.3);
-      osc.connect(g2).connect(ctx.destination);
-      osc.start(ctx.currentTime + i * 0.04);
-      osc.stop(ctx.currentTime + i * 0.04 + 0.3);
+    osc.frequency.setValueAtTime(80, t);
+    osc.frequency.exponentialRampToValueAtTime(440, t + 0.1);
+    osc.frequency.setValueAtTime(440, t + 0.1);
+    osc.frequency.exponentialRampToValueAtTime(380, t + 0.8);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.3, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.9);
+    osc.connect(g).connect(out);
+    osc.start(t); osc.stop(t + 0.95);
+  } else if (type === 'gong') {
+    [110, 220, 330, 440].forEach((f, i) => tone(f * (1 + i * 0.01), t, 3.0 - i * 0.3, 'sine', 0.1 - i * 0.02));
+    noise(t, 0.1, 0.15);
+  } else if (type === 'bell') {
+    [880, 1760, 2640].forEach((f, i) => tone(f, t + i * 0.01, 1.5, 'sine', 0.12 - i * 0.03));
+  } else if (type === 'chime') {
+    [523, 659, 784, 1047].forEach((f, i) => tone(f, t + i * 0.18, 0.6, 'sine', 0.12));
+  } else if (type === 'laugh') {
+    for (let i = 0; i < 6; i++) {
+      tone(220 + i * 15, t + i * 0.12, 0.09, 'sine', 0.08);
+      noise(t + i * 0.12, 0.08, 0.05);
     }
+  } else if (type === 'crowd_hype') {
+    noise(t, 1.5, 0.12);
+    for (let i = 0; i < 15; i++) tone(300 + Math.random() * 1500, t + i * 0.03, 0.2, 'sine', 0.03);
+  } else if (type === 'cash_register') {
+    tone(1480, t, 0.08, 'sine', 0.15);
+    tone(1760, t + 0.08, 0.08, 'sine', 0.12);
+    tone(2093, t + 0.16, 0.12, 'sine', 0.1);
+  } else if (type === 'countdown') {
+    [3, 2, 1, 0].forEach((_, i) => {
+      tone(880, t + i * 0.9, 0.08, 'sine', 0.15);
+    });
+    tone(1760, t + 2.7, 0.3, 'sine', 0.2);
+  } else if (type === 'woosh') {
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(80, t);
+    osc.frequency.exponentialRampToValueAtTime(2000, t + 0.3);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.2, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.4);
+    osc.connect(g).connect(out); osc.start(t); osc.stop(t + 0.45);
+    noise(t, 0.35, 0.06);
+  } else if (type === 'pop') {
+    tone(440, t, 0.04, 'sine', 0.3);
+    noise(t, 0.05, 0.2);
+  } else if (type === 'fanfare') {
+    [[523,0],[659,0.15],[784,0.3],[1047,0.45],[784,0.65],[1047,0.8]].forEach(([f, st]) =>
+      tone(f as number, t + (st as number), 0.18, 'square', 0.1)
+    );
+  } else if (type === 'sad_trombone') {
+    [[494,0],[440,0.2],[392,0.4],[349,0.6]].forEach(([f, st]) =>
+      tone(f as number, t + (st as number), 0.25, 'sawtooth', 0.12)
+    );
   }
 }
+
+// ── Camera filter presets ─────────────────────────────────────────────────────
+type FilterPreset = 'normal'|'cinematic'|'warm'|'cool'|'vintage'|'bw';
+const FILTER_PRESETS: { key: FilterPreset; label: string; icon: string; css: (b:number,c:number,s:number,h:number) => string }[] = [
+  { key:'normal',    label:'Normal',    icon:'🎥', css:(b,c,s)=>`brightness(${b/100}) contrast(${c/100}) saturate(${s/100})` },
+  { key:'cinematic', label:'Cinematic', icon:'🎬', css:(b,c,s,h)=>`brightness(${b*0.95/100}) contrast(${c*1.1/100}) saturate(${s*0.85/100}) hue-rotate(${h}deg)` },
+  { key:'warm',      label:'Warm',      icon:'🌅', css:(b,c,s)=>`brightness(${b*1.05/100}) contrast(${c/100}) saturate(${s*1.1/100}) sepia(0.3)` },
+  { key:'cool',      label:'Cool',      icon:'🧊', css:(b,c,s,h)=>`brightness(${b/100}) contrast(${c*1.05/100}) saturate(${s*0.9/100}) hue-rotate(${10+h}deg)` },
+  { key:'vintage',   label:'Vintage',   icon:'📷', css:(b,c,s)=>`brightness(${b*0.95/100}) contrast(${c*0.9/100}) saturate(${s*0.7/100}) sepia(0.5)` },
+  { key:'bw',        label:'B&W',       icon:'◑',  css:(b,c)=>`brightness(${b/100}) contrast(${c*1.05/100}) saturate(0)` },
+];
 
 // ── Voice changer presets ─────────────────────────────────────────────────────
 const VOICE_EFFECTS = [
@@ -190,10 +304,58 @@ export function StudioPage() {
   const [eqLowCut, setEqLowCut] = useState(false);
   const [voiceEffect, setVoiceEffect] = useState<VoiceEffect>('off');
 
+  // Camera filters
+  const [filterPreset, setFilterPreset] = useState<FilterPreset>('normal');
+  const [filterBrightness, setFilterBrightness] = useState(100);
+  const [filterContrast, setFilterContrast] = useState(100);
+  const [filterSaturation, setFilterSaturation] = useState(100);
+  const [filterHue, setFilterHue] = useState(0);
+  const activeFilt = FILTER_PRESETS.find(p => p.key === filterPreset)!;
+  const videoFilter = activeFilt.css(filterBrightness, filterContrast, filterSaturation, filterHue);
+
+  // Background music
+  const musicRef = useRef<HTMLAudioElement | null>(null);
+  const [musicTracks, setMusicTracks] = useState<{ name: string; url: string }[]>([]);
+  const [musicIdx, setMusicIdx] = useState(0);
+  const [musicPlaying, setMusicPlaying] = useState(false);
+  const [musicVol, setMusicVol] = useState(60);
+  const [musicLoop, setMusicLoop] = useState(true);
+  const [musicTime, setMusicTime] = useState(0);
+  const [musicDur, setMusicDur] = useState(0);
+  const musicFileRef = useRef<HTMLInputElement | null>(null);
+
   // Persist stream key to localStorage so PanelPage RTMP pill can read it
   useEffect(() => {
     try { localStorage.setItem('sw-stream-key', streamKey); } catch { /* storage blocked */ }
   }, [streamKey]);
+
+  // Music player sync
+  useEffect(() => {
+    const el = musicRef.current;
+    if (!el) return;
+    el.volume = musicVol / 100;
+    el.loop = musicLoop;
+  }, [musicVol, musicLoop]);
+
+  useEffect(() => {
+    const el = musicRef.current;
+    if (!el || musicTracks.length === 0) return;
+    el.src = musicTracks[musicIdx]?.url ?? '';
+    if (musicPlaying) el.play().catch(() => {});
+  }, [musicIdx, musicTracks]);
+
+  const toggleMusic = () => {
+    const el = musicRef.current;
+    if (!el) return;
+    if (musicPlaying) { el.pause(); setMusicPlaying(false); }
+    else { el.play().then(() => setMusicPlaying(true)).catch(() => {}); }
+  };
+
+  const addMusicFiles = (files: FileList | null) => {
+    if (!files) return;
+    const added = Array.from(files).map(f => ({ name: f.name.replace(/\.[^.]+$/, ''), url: URL.createObjectURL(f) }));
+    setMusicTracks(prev => [...prev, ...added]);
+  };
 
   const startCamera = useCallback(async (isRetry = false) => {
     if (!isRetry) setReconnectAttempt(0);
@@ -512,7 +674,7 @@ export function StudioPage() {
         <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start' }}>
           <div style={{ position: 'relative', width: 220, aspectRatio: '16/9', background: C.bg3, borderRadius: 8, overflow: 'hidden', border: `1px solid ${C.border}`, flexShrink: 0 }}>
             {previewStream ? (
-              <video ref={videoRef} autoPlay muted playsInline style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+              <video ref={videoRef} autoPlay muted playsInline style={{ width: '100%', height: '100%', objectFit: 'cover', filter: videoFilter }} />
             ) : (
               <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 32 }}>📷</div>
             )}
@@ -625,14 +787,93 @@ export function StudioPage() {
         </div>
       </Card>
 
-      {/* Soundboard */}
+      {/* Camera Filters */}
       <Card style={{ marginBottom: 16 }}>
-        <Lbl>Soundboard</Lbl>
-        <div style={{ display: 'flex', gap: 10 }}>
-          <Btn variant="amber" onClick={() => playTone('applause')}>👏 Applause</Btn>
-          <Btn variant="crimson" onClick={() => playTone('buzzer')}>🔔 Buzzer</Btn>
-          <Btn variant="sky" onClick={() => playTone('chime')}>🎵 Chime</Btn>
+        <Lbl>Camera Filters</Lbl>
+        <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', marginBottom: 14 }}>
+          {FILTER_PRESETS.map(fp => (
+            <button key={fp.key} onClick={() => setFilterPreset(fp.key)}
+              style={{ background: filterPreset === fp.key ? `${C.violet}33` : C.bg3, border: `1px solid ${filterPreset === fp.key ? C.violet : C.border}`, borderRadius: 8, padding: '5px 12px', fontSize: 11, color: filterPreset === fp.key ? C.violet : C.ghost, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 5 }}>
+              <span>{fp.icon}</span><span style={{ fontWeight: filterPreset === fp.key ? 700 : 400 }}>{fp.label}</span>
+            </button>
+          ))}
         </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {([
+            ['Brightness', filterBrightness, setFilterBrightness, 50, 150],
+            ['Contrast',   filterContrast,   setFilterContrast,   50, 150],
+            ['Saturation', filterSaturation, setFilterSaturation, 0,  200],
+            ['Hue Shift',  filterHue,        setFilterHue,        -60, 60],
+          ] as [string, number, React.Dispatch<React.SetStateAction<number>>, number, number][]).map(([label, val, setter, min, max]) => (
+            <div key={label} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <span style={{ fontSize: 11, color: C.ghost, width: 80, flexShrink: 0 }}>{label}</span>
+              <input type="range" min={min} max={max} value={val} onChange={e => { setter(Number(e.target.value)); setFilterPreset('normal'); }} style={{ flex: 1, accentColor: C.violet }} />
+              <span style={{ fontSize: 11, color: C.snow, fontFamily: "'IBM Plex Mono'", width: 36, textAlign: 'right' }}>{val}{label === 'Hue Shift' ? '°' : '%'}</span>
+            </div>
+          ))}
+        </div>
+      </Card>
+
+      {/* Sound Effects Board */}
+      <Card style={{ marginBottom: 16 }}>
+        <Lbl>Sound Effects</Lbl>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(130px,1fr))', gap: 7 }}>
+          {SFX_LIST.map(sfx => (
+            <button key={sfx.key} onClick={() => playSfx(sfx.key)}
+              style={{ background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 9, padding: '8px 10px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 7, transition: 'transform .08s, border-color .1s' }}
+              onMouseDown={e => (e.currentTarget.style.transform = 'scale(0.95)')}
+              onMouseUp={e => (e.currentTarget.style.transform = '')}>
+              <span style={{ fontSize: 18 }}>{sfx.icon}</span>
+              <span style={{ fontSize: 11, color: sfx.color, fontWeight: 700, textAlign: 'left', lineHeight: 1.2 }}>{sfx.label}</span>
+            </button>
+          ))}
+        </div>
+      </Card>
+
+      {/* Background Music */}
+      <Card style={{ marginBottom: 16 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+          <Lbl>Background Music</Lbl>
+          <input ref={musicFileRef} type="file" accept="audio/*" multiple style={{ display: 'none' }} onChange={e => addMusicFiles(e.target.files)} />
+          <Btn variant="ghost" size="sm" onClick={() => musicFileRef.current?.click()}>+ Add Tracks</Btn>
+        </div>
+        <audio ref={musicRef} onTimeUpdate={e => setMusicTime((e.target as HTMLAudioElement).currentTime)} onDurationChange={e => setMusicDur((e.target as HTMLAudioElement).duration)} onEnded={() => { if (!musicLoop) { const next = (musicIdx + 1) % musicTracks.length; setMusicIdx(next); } }} />
+        {musicTracks.length === 0 ? (
+          <div style={{ textAlign: 'center', padding: '16px 0', color: C.dim, fontSize: 12 }}>
+            <div style={{ fontSize: 24, marginBottom: 6 }}>🎵</div>
+            Click <strong style={{ color: C.ghost }}>+ Add Tracks</strong> to upload MP3/WAV files
+          </div>
+        ) : (
+          <div>
+            <div style={{ maxHeight: 120, overflowY: 'auto', marginBottom: 10 }}>
+              {musicTracks.map((tr, i) => (
+                <div key={i} onClick={() => { setMusicIdx(i); }} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 8px', borderRadius: 7, background: musicIdx === i ? `${C.gold}18` : 'transparent', border: `1px solid ${musicIdx === i ? C.goldDim : 'transparent'}`, cursor: 'pointer', marginBottom: 3 }}>
+                  <span style={{ fontSize: 11, color: musicIdx === i ? C.gold : C.ghost, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{musicIdx === i ? (musicPlaying ? '▶ ' : '‖ ') : '  '}{tr.name}</span>
+                  <button onClick={e => { e.stopPropagation(); setMusicTracks(prev => prev.filter((_, j) => j !== i)); if (musicIdx >= i) setMusicIdx(Math.max(0, musicIdx - 1)); }} style={{ background: 'none', border: 'none', color: C.dim, cursor: 'pointer', fontSize: 12, padding: '0 4px' }}>✕</button>
+                </div>
+              ))}
+            </div>
+            {/* Seek bar */}
+            <input type="range" min={0} max={musicDur || 1} step={0.1} value={musicTime}
+              onChange={e => { const el = musicRef.current; if (el) el.currentTime = Number(e.target.value); setMusicTime(Number(e.target.value)); }}
+              style={{ width: '100%', accentColor: C.gold, marginBottom: 4 }} />
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, color: C.dim, fontFamily: "'IBM Plex Mono'", marginBottom: 10 }}>
+              <span>{Math.floor(musicTime / 60)}:{String(Math.floor(musicTime % 60)).padStart(2,'0')}</span>
+              <span>{isFinite(musicDur) ? `${Math.floor(musicDur/60)}:${String(Math.floor(musicDur%60)).padStart(2,'0')}` : '--:--'}</span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <button onClick={() => setMusicIdx(i => Math.max(0, i - 1))} style={{ background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 7, padding: '5px 10px', cursor: 'pointer', color: C.ghost, fontSize: 14 }}>⏮</button>
+              <button onClick={toggleMusic} style={{ background: musicPlaying ? `${C.gold}22` : C.bg3, border: `1px solid ${musicPlaying ? C.gold : C.border}`, borderRadius: 7, padding: '5px 14px', cursor: 'pointer', color: musicPlaying ? C.gold : C.ghost, fontSize: 14, fontWeight: 700 }}>{musicPlaying ? '‖' : '▶'}</button>
+              <button onClick={() => setMusicIdx(i => (i + 1) % musicTracks.length)} style={{ background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 7, padding: '5px 10px', cursor: 'pointer', color: C.ghost, fontSize: 14 }}>⏭</button>
+              <button onClick={() => setMusicLoop(l => !l)} style={{ background: musicLoop ? `${C.violet}22` : C.bg3, border: `1px solid ${musicLoop ? C.violet : C.border}`, borderRadius: 7, padding: '5px 10px', cursor: 'pointer', color: musicLoop ? C.violet : C.ghost, fontSize: 11, fontWeight: 700 }}>🔁</button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1 }}>
+                <span style={{ fontSize: 12 }}>🔊</span>
+                <input type="range" min={0} max={100} value={musicVol} onChange={e => { setMusicVol(Number(e.target.value)); if (musicRef.current) musicRef.current.volume = Number(e.target.value) / 100; }} style={{ flex: 1, accentColor: C.gold }} />
+                <span style={{ fontSize: 10, color: C.dim, fontFamily: "'IBM Plex Mono'", width: 28 }}>{musicVol}%</span>
+              </div>
+            </div>
+          </div>
+        )}
       </Card>
 
       {/* Live Poll */}
