@@ -1143,7 +1143,29 @@ export function DestinationsPage() {
   const [newName, setNewName] = useState('');
   const [newRtmpUrl, setNewRtmpUrl] = useState('');
   const [newKey, setNewKey] = useState('');
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editRtmp, setEditRtmp] = useState('');
   const streamKey = localStorage.getItem('sw-stream-key') || '';
+
+  const startEdit = (d: typeof DEST_INIT[0]) => {
+    setEditingId(d.id);
+    setEditName(d.name);
+    setEditRtmp(d.rtmp === 'rtmp://***/**' ? '' : d.rtmp);
+  };
+
+  const saveEdit = (id: string) => {
+    const token = localStorage.getItem('token');
+    if (token) {
+      fetch(`/api/destinations/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type':'application/json', Authorization:`Bearer ${token}` },
+        body: JSON.stringify({ label: editName }),
+      }).catch(() => {});
+    }
+    setDests(ds => ds.map(d => d.id === id ? { ...d, name: editName, rtmp: editRtmp || d.rtmp } : d));
+    setEditingId(null);
+  };
 
   useEffect(() => {
     const token = localStorage.getItem('token');
@@ -1232,7 +1254,7 @@ export function DestinationsPage() {
           ))}
         </div>
         {dests.map(d => (
-          <div key={d.id} className="sw-dest-row" style={{ background:C.bg2, border:`1px solid ${d.enabled?d.color+'44':C.border}`, borderLeft:`3px solid ${d.enabled?d.color:C.border}`, borderRadius:10, padding:14, marginBottom:8, transition:'all .2s' }}>
+          <div key={d.id} className="sw-dest-row" style={{ background:C.bg2, border:`1px solid ${d.enabled?d.color+'44':editingId===d.id?C.amber+'66':C.border}`, borderLeft:`3px solid ${d.enabled?d.color:editingId===d.id?C.amber:C.border}`, borderRadius:10, padding:14, marginBottom:8, transition:'all .2s' }}>
             <div style={{ display:'flex', alignItems:'center', gap:10, marginBottom:d.enabled?10:0 }}>
               <div style={{ width:30, height:30, borderRadius:7, background:`${d.color}22`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:14, color:d.color }}>{d.icon}</div>
               <div style={{ flex:1 }}>
@@ -1242,12 +1264,35 @@ export function DestinationsPage() {
                 <div style={{ fontFamily:"'IBM Plex Mono'", fontSize:9, color:C.dim }}>{d.rtmp}</div>
               </div>
               <Badge color={d.enabled?C.emerald:C.dim}>{d.enabled?'LIVE':'OFF'}</Badge>
+              <button className="sw-inline" onClick={() => editingId===d.id ? setEditingId(null) : startEdit(d)} style={{ background:'transparent', border:`1px solid ${C.border}`, color:editingId===d.id?C.amber:C.ghost, borderRadius:7, padding:'5px 10px', fontSize:12, cursor:'pointer' }} title="Edit destination">
+                {editingId===d.id?'✕':'✏️'}
+              </button>
               <button onClick={() => toggleDest(d.id)} disabled={!ingestActive&&!d.enabled} style={{ background:d.enabled?C.crimson:'transparent', border:`1px solid ${d.enabled?C.crimson:C.border}`, color:d.enabled?'#fff':C.ghost, borderRadius:7, padding:'5px 14px', fontSize:10, fontWeight:700, cursor:!ingestActive&&!d.enabled?'not-allowed':'pointer', opacity:!ingestActive&&!d.enabled?0.4:1 }}>
                 {d.enabled?'STOP':'START'}
               </button>
             </div>
+            {editingId === d.id && (
+              <div style={{ marginTop:10, padding:'12px', background:C.bg3, borderRadius:8, border:`1px solid ${C.amber}33` }}>
+                {ingestActive && <div style={{ fontSize:10, color:C.amber, marginBottom:8, display:'flex', alignItems:'center', gap:6 }}>⚡ Stream active — changes apply immediately on next restart of this destination.</div>}
+                <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
+                  <div>
+                    <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'", fontWeight:700, marginBottom:4 }}>DISPLAY NAME</div>
+                    <Inp value={editName} onChange={e => setEditName(e.target.value)} placeholder="Channel name" />
+                  </div>
+                  <div>
+                    <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'", fontWeight:700, marginBottom:4 }}>RTMP URL</div>
+                    <Inp value={editRtmp} onChange={e => setEditRtmp(e.target.value)} placeholder="rtmp://…" />
+                  </div>
+                  <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'" }}>Stream key — to change, delete and re-add this destination.</div>
+                  <div style={{ display:'flex', gap:8 }}>
+                    <Btn variant="gold" onClick={() => saveEdit(d.id)}>✓ SAVE</Btn>
+                    <Btn onClick={() => setEditingId(null)}>CANCEL</Btn>
+                  </div>
+                </div>
+              </div>
+            )}
             {d.enabled && (
-              <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:8 }}>
+              <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:8, marginTop:editingId===d.id?8:0 }}>
                 {[['BITRATE',d.bitrate+'kbps',C.sky],['HEALTH',d.health+'%',d.health>90?C.emerald:C.amber],['VIEWERS',d.viewers,C.gold]].map(([l,v,c]) => (
                   <div key={String(l)} style={{ background:C.bg3, borderRadius:6, padding:'5px 8px', textAlign:'center' }}>
                     <div style={{ fontFamily:"'Bebas Neue'", fontSize:15, color:String(c) }}>{v}</div>
@@ -4374,6 +4419,328 @@ export function ProfilePage() {
       </div>
 
       <Btn variant="gold" full onClick={saveProfile}>{saved ? '✓ SAVED' : '✓ Save Profile'}</Btn>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// MEDIA LIBRARY
+// ═══════════════════════════════════════════════════════════════════════════════
+
+type AssetCategory = 'backgrounds' | 'overlays' | 'transitions' | 'music';
+
+const LIBRARY_ASSETS = [
+  { id:'bg1', cat:'backgrounds' as AssetCategory, name:'Dark Studio',    tags:['dark','minimal'],  accent:C.border,    icon:'🌑' },
+  { id:'bg2', cat:'backgrounds' as AssetCategory, name:'Neon City',      tags:['neon','urban'],    accent:'#8B5CF6',   icon:'🌆' },
+  { id:'bg3', cat:'backgrounds' as AssetCategory, name:'Gold Rush',      tags:['gold','luxury'],   accent:C.gold,      icon:'✨' },
+  { id:'bg4', cat:'backgrounds' as AssetCategory, name:'Ocean Deep',     tags:['blue','calm'],     accent:C.sky,       icon:'🌊' },
+  { id:'bg5', cat:'backgrounds' as AssetCategory, name:'Forest Night',   tags:['green','nature'],  accent:C.emerald,   icon:'🌲' },
+  { id:'bg6', cat:'backgrounds' as AssetCategory, name:'Crimson Stage',  tags:['red','dramatic'],  accent:C.crimson,   icon:'🎭' },
+  { id:'ov1', cat:'overlays' as AssetCategory,    name:'Gold Frame',     tags:['frame','elegant'], accent:C.gold,      icon:'🖼' },
+  { id:'ov2', cat:'overlays' as AssetCategory,    name:'Breaking Bar',   tags:['ticker','news'],   accent:C.crimson,   icon:'📰' },
+  { id:'ov3', cat:'overlays' as AssetCategory,    name:'Sub Alert',      tags:['alert','sub'],     accent:C.violet,    icon:'🔔' },
+  { id:'ov4', cat:'overlays' as AssetCategory,    name:'Social Links',   tags:['social','links'],  accent:C.sky,       icon:'🔗' },
+  { id:'ov5', cat:'overlays' as AssetCategory,    name:'Donation Goal',  tags:['goal','donation'], accent:C.emerald,   icon:'🎯' },
+  { id:'tr1', cat:'transitions' as AssetCategory, name:'Fade to Black',  tags:['fade','smooth'],   accent:C.dim,       icon:'⬛' },
+  { id:'tr2', cat:'transitions' as AssetCategory, name:'Flash Cut',      tags:['flash','dynamic'], accent:C.amber,     icon:'⚡' },
+  { id:'tr3', cat:'transitions' as AssetCategory, name:'Swipe Left',     tags:['swipe','lateral'], accent:C.sky,       icon:'↔️' },
+  { id:'tr4', cat:'transitions' as AssetCategory, name:'Zoom Burst',     tags:['zoom','energy'],   accent:C.crimson,   icon:'🔭' },
+  { id:'mu1', cat:'music' as AssetCategory,       name:'Lo-fi Chill',    tags:['lofi','chill'],    accent:C.violet,    icon:'🎧' },
+  { id:'mu2', cat:'music' as AssetCategory,       name:'Hype Intro',     tags:['hype','intro'],    accent:C.gold,      icon:'🔥' },
+  { id:'mu3', cat:'music' as AssetCategory,       name:'Smooth R&B',     tags:['rnb','smooth'],    accent:C.rose,      icon:'🎵' },
+  { id:'mu4', cat:'music' as AssetCategory,       name:'Urban Beats',    tags:['urban','beats'],   accent:C.amber,     icon:'🥁' },
+];
+
+const ASSET_TABS: { id: AssetCategory; label: string; icon: string }[] = [
+  { id:'backgrounds', label:'Backgrounds', icon:'🌅' },
+  { id:'overlays',    label:'Overlays',    icon:'🖼' },
+  { id:'transitions', label:'Transitions', icon:'🔄' },
+  { id:'music',       label:'Music Packs', icon:'🎵' },
+];
+
+export function MediaLibraryPage() {
+  const [tab, setTab] = useState<AssetCategory>('backgrounds');
+  const [search, setSearch] = useState('');
+  const [applied, setApplied] = useState<string | null>(null);
+  const [customAssets, setCustomAssets] = useState<{ id:string; cat:AssetCategory; name:string; tags:string[]; accent:string; icon:string; custom:true }[]>([]);
+  const uploadRef = useRef<HTMLInputElement | null>(null);
+
+  const filtered = [...LIBRARY_ASSETS, ...customAssets].filter(a =>
+    a.cat === tab && (search === '' || a.name.toLowerCase().includes(search.toLowerCase()) || a.tags.some(t => t.includes(search.toLowerCase())))
+  );
+
+  const handleUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setCustomAssets(prev => [...prev, {
+      id: 'custom_' + Date.now(),
+      cat: tab,
+      name: file.name.replace(/\.[^.]+$/, ''),
+      tags: ['custom','upload'],
+      accent: C.gold,
+      icon: tab === 'music' ? '🎵' : '📂',
+      custom: true,
+    }]);
+    e.target.value = '';
+  };
+
+  return (
+    <div style={{ animation:'fadeUp .35s ease' }}>
+      <div style={{ display:'flex', alignItems:'center', gap:12, marginBottom:16 }}>
+        <div>
+          <div style={{ fontFamily:"'Bebas Neue'", fontSize:24, letterSpacing:'.08em', color:C.gold }}>🖼 MEDIA LIBRARY</div>
+          <div style={{ fontSize:10, color:C.ghost, fontFamily:"'IBM Plex Mono'" }}>{LIBRARY_ASSETS.length + customAssets.length} assets · Free to use</div>
+        </div>
+        <div style={{ marginLeft:'auto', display:'flex', gap:8 }}>
+          <input ref={uploadRef} type="file" accept="image/*,audio/*,video/*" style={{ display:'none' }} onChange={handleUpload} />
+          <Btn onClick={() => uploadRef.current?.click()}>⬆ Upload</Btn>
+        </div>
+      </div>
+
+      {/* tabs */}
+      <div style={{ display:'flex', gap:8, marginBottom:14 }}>
+        {ASSET_TABS.map(t => (
+          <button key={t.id} onClick={() => setTab(t.id)} style={{ background:tab===t.id?`${C.gold}18`:'transparent', border:`1px solid ${tab===t.id?C.gold:C.border}`, color:tab===t.id?C.gold:C.ghost, borderRadius:8, padding:'7px 14px', fontSize:11, fontWeight:700, cursor:'pointer', display:'flex', alignItems:'center', gap:6 }}>
+            {t.icon} {t.label}
+          </button>
+        ))}
+      </div>
+
+      {/* search */}
+      <div style={{ marginBottom:14, position:'relative' }}>
+        <Inp value={search} onChange={e => setSearch(e.target.value)} placeholder={`Search ${tab}…`} />
+      </div>
+
+      {/* grid */}
+      <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fill,minmax(160px,1fr))', gap:12 }}>
+        {filtered.map(a => (
+          <div key={a.id} style={{ background:C.bg2, border:`1px solid ${applied===a.id?a.accent+'88':C.border}`, borderRadius:12, overflow:'hidden', transition:'all .2s', cursor:'pointer' }}
+            onClick={() => setApplied(a.id)}>
+            <div style={{ height:90, background:`linear-gradient(135deg, ${a.accent}22, ${a.accent}08)`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:36, position:'relative' }}>
+              {a.icon}
+              {'custom' in a && <div style={{ position:'absolute', top:6, right:6, background:C.gold, color:'#000', borderRadius:5, padding:'2px 6px', fontSize:8, fontWeight:800 }}>CUSTOM</div>}
+              {applied === a.id && <div style={{ position:'absolute', top:6, left:6, background:C.emerald, color:'#000', borderRadius:5, padding:'2px 6px', fontSize:8, fontWeight:800 }}>✓ APPLIED</div>}
+            </div>
+            <div style={{ padding:'10px 12px' }}>
+              <div style={{ fontWeight:700, fontSize:12, color:C.snow, marginBottom:4 }}>{a.name}</div>
+              <div style={{ display:'flex', flexWrap:'wrap', gap:4 }}>
+                {a.tags.map(t => (
+                  <span key={t} style={{ background:C.bg3, border:`1px solid ${C.border}`, color:C.dim, borderRadius:4, padding:'2px 6px', fontSize:9, fontFamily:"'IBM Plex Mono'" }}>{t}</span>
+                ))}
+              </div>
+              <div style={{ display:'flex', gap:6, marginTop:10 }}>
+                <button className="sw-inline" onClick={e => { e.stopPropagation(); setApplied(a.id); }} style={{ flex:1, background:applied===a.id?C.emerald:C.gold, color:'#000', border:'none', borderRadius:7, padding:'6px', fontSize:10, fontWeight:800, cursor:'pointer' }}>
+                  {applied===a.id?'✓ APPLIED':'APPLY'}
+                </button>
+                <button className="sw-inline" onClick={e => { e.stopPropagation(); navigator.clipboard?.writeText(a.name); }} style={{ background:'transparent', border:`1px solid ${C.border}`, color:C.ghost, borderRadius:7, padding:'6px 8px', fontSize:10, cursor:'pointer' }} title="Copy name">
+                  📋
+                </button>
+              </div>
+            </div>
+          </div>
+        ))}
+        {filtered.length === 0 && (
+          <div style={{ gridColumn:'1/-1', textAlign:'center', color:C.dim, padding:40, fontSize:13 }}>
+            No {tab} match "{search}" — try uploading one.
+          </div>
+        )}
+      </div>
+
+      {applied && (
+        <div style={{ marginTop:16, background:`${C.emerald}10`, border:`1px solid ${C.emerald}33`, borderRadius:10, padding:'12px 16px', fontSize:11, color:C.emerald, display:'flex', alignItems:'center', gap:8 }}>
+          ✓ Applied: <strong>{[...LIBRARY_ASSETS, ...customAssets].find(a => a.id === applied)?.name}</strong> — head to Studio to preview in your stream.
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// SCENES
+// ═══════════════════════════════════════════════════════════════════════════════
+
+type SceneLayout = '1' | '2' | '3' | '4' | '6' | '9';
+
+interface Scene {
+  id: string;
+  name: string;
+  layout: SceneLayout;
+  active: boolean;
+  bg: string;
+  sourceCount: number;
+}
+
+const SCENE_INIT: Scene[] = [
+  { id:'s1', name:'Opening Shot',   layout:'1', active:true,  bg:C.bg3,         sourceCount:1 },
+  { id:'s2', name:'Full Panel',     layout:'3', active:false, bg:'#0a1a2e',     sourceCount:3 },
+  { id:'s3', name:'Battle Mode',    layout:'2', active:false, bg:'#1a0000',     sourceCount:2 },
+  { id:'s4', name:'Outro Screen',   layout:'1', active:false, bg:'#0a000a',     sourceCount:1 },
+];
+
+const LAYOUT_ICONS: Record<SceneLayout, string> = {
+  '1':'⬛','2':'◼◼','3':'◼◼ ◼','4':'◼◼◼◼','6':'6-Grid','9':'9-Grid',
+};
+
+export function ScenesPage() {
+  const [scenes, setScenes] = useState<Scene[]>(SCENE_INIT);
+  const [creating, setCreating] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [newLayout, setNewLayout] = useState<SceneLayout>('1');
+  const [editId, setEditId] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+  const isLive = false;
+
+  const switchScene = (id: string) => {
+    setScenes(ss => ss.map(s => ({ ...s, active: s.id === id })));
+  };
+
+  const createScene = () => {
+    if (!newName.trim()) return;
+    setScenes(ss => [...ss, {
+      id: 'sc_' + Date.now(),
+      name: newName.trim(),
+      layout: newLayout,
+      active: false,
+      bg: C.bg3,
+      sourceCount: parseInt(newLayout),
+    }]);
+    setNewName(''); setCreating(false);
+  };
+
+  const deleteScene = (id: string) => {
+    if (scenes.length <= 1) return;
+    setScenes(ss => {
+      const remaining = ss.filter(s => s.id !== id);
+      if (ss.find(s => s.id === id)?.active && remaining.length > 0) {
+        remaining[0].active = true;
+      }
+      return remaining;
+    });
+  };
+
+  const saveEditName = (id: string) => {
+    if (!editName.trim()) return;
+    setScenes(ss => ss.map(s => s.id === id ? { ...s, name: editName.trim() } : s));
+    setEditId(null);
+  };
+
+  const active = scenes.find(s => s.active);
+
+  return (
+    <div style={{ animation:'fadeUp .35s ease', display:'grid', gridTemplateColumns:'1fr 300px', gap:16 }}>
+      <div>
+        <div style={{ display:'flex', alignItems:'center', gap:12, marginBottom:16 }}>
+          <div>
+            <div style={{ fontFamily:"'Bebas Neue'", fontSize:24, letterSpacing:'.08em', color:C.violet }}>🎬 SCENES</div>
+            <div style={{ fontSize:10, color:C.ghost, fontFamily:"'IBM Plex Mono'" }}>OBS-style scene switching · {scenes.length} scenes</div>
+          </div>
+          <div style={{ marginLeft:'auto' }}>
+            <Btn onClick={() => setCreating(c => !c)}>+ NEW SCENE</Btn>
+          </div>
+        </div>
+
+        {creating && (
+          <div style={{ background:`${C.violet}10`, border:`1px solid ${C.violet}33`, borderRadius:12, padding:14, marginBottom:14 }}>
+            <Lbl color={C.violet}>NEW SCENE</Lbl>
+            <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
+              <Inp value={newName} onChange={e => setNewName(e.target.value)} placeholder="Scene name (e.g. 'Intermission')" />
+              <div>
+                <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'", fontWeight:700, marginBottom:6 }}>LAYOUT</div>
+                <div style={{ display:'flex', gap:6 }}>
+                  {(['1','2','3','4','6','9'] as SceneLayout[]).map(l => (
+                    <button key={l} className="sw-inline" onClick={() => setNewLayout(l)} style={{ background:newLayout===l?`${C.violet}22`:'transparent', border:`1px solid ${newLayout===l?C.violet:C.border}`, color:newLayout===l?C.violet:C.ghost, borderRadius:7, padding:'6px 12px', fontSize:11, fontWeight:700, cursor:'pointer' }}>{l}</button>
+                  ))}
+                </div>
+              </div>
+              <div style={{ display:'flex', gap:8 }}>
+                <Btn variant="gold" onClick={createScene}>CREATE</Btn>
+                <Btn onClick={() => setCreating(false)}>CANCEL</Btn>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
+          {scenes.map((s, idx) => (
+            <div key={s.id} style={{ background:C.bg2, border:`1px solid ${s.active?C.violet+'66':C.border}`, borderLeft:`3px solid ${s.active?C.violet:C.border}`, borderRadius:10, padding:14, transition:'all .2s' }}>
+              <div style={{ display:'flex', alignItems:'center', gap:10 }}>
+                <div style={{ width:48, height:34, borderRadius:7, background:s.bg, border:`1px solid ${C.border}`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:10, color:C.ghost, fontWeight:700, fontFamily:"'IBM Plex Mono'" }}>
+                  {s.layout}P
+                </div>
+                <div style={{ flex:1 }}>
+                  {editId === s.id ? (
+                    <div style={{ display:'flex', gap:6, alignItems:'center' }}>
+                      <Inp value={editName} onChange={e => setEditName(e.target.value)} placeholder="Scene name" />
+                      <button className="sw-inline" onClick={() => saveEditName(s.id)} style={{ background:C.emerald, border:'none', color:'#000', borderRadius:7, padding:'6px 10px', fontSize:11, fontWeight:800, cursor:'pointer' }}>✓</button>
+                      <button className="sw-inline" onClick={() => setEditId(null)} style={{ background:'transparent', border:`1px solid ${C.border}`, color:C.ghost, borderRadius:7, padding:'6px 10px', fontSize:11, cursor:'pointer' }}>✕</button>
+                    </div>
+                  ) : (
+                    <>
+                      <div style={{ fontWeight:700, fontSize:13, display:'flex', alignItems:'center', gap:8 }}>
+                        {s.name}
+                        {s.active && <Badge color={C.violet}>ACTIVE</Badge>}
+                        {isLive && s.active && <Badge color={C.crimson}><LiveDot size={5}/>LIVE</Badge>}
+                      </div>
+                      <div style={{ fontSize:10, color:C.dim }}>
+                        {LAYOUT_ICONS[s.layout]} · {s.sourceCount} source{s.sourceCount !== 1 ? 's' : ''} · Scene {idx + 1}
+                      </div>
+                    </>
+                  )}
+                </div>
+                <div style={{ display:'flex', gap:6 }}>
+                  <button className="sw-inline" onClick={() => { setEditId(s.id); setEditName(s.name); }} style={{ background:'transparent', border:`1px solid ${C.border}`, color:C.ghost, borderRadius:7, padding:'5px 8px', fontSize:12, cursor:'pointer' }}>✏️</button>
+                  {!s.active && (
+                    <button className="sw-inline" onClick={() => deleteScene(s.id)} style={{ background:'transparent', border:`1px solid ${C.border}`, color:C.crimson, borderRadius:7, padding:'5px 8px', fontSize:12, cursor:'pointer' }}>🗑</button>
+                  )}
+                  {!s.active && (
+                    <Btn variant="gold" onClick={() => switchScene(s.id)}>CUT TO</Btn>
+                  )}
+                  {s.active && (
+                    <div style={{ background:`${C.violet}18`, border:`1px solid ${C.violet}44`, color:C.violet, borderRadius:7, padding:'5px 14px', fontSize:10, fontWeight:800 }}>ON AIR</div>
+                  )}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Active scene preview */}
+      <div>
+        <Card>
+          <Lbl color={C.violet}>ACTIVE SCENE</Lbl>
+          {active && (
+            <>
+              <div style={{ background:active.bg, borderRadius:10, aspectRatio:'16/9', display:'flex', alignItems:'center', justifyContent:'center', marginBottom:12, border:`1px solid ${C.border}`, position:'relative' }}>
+                <div style={{ color:C.ghost, fontSize:12, fontWeight:700 }}>{active.layout}-panel</div>
+                {isLive && (
+                  <div style={{ position:'absolute', top:8, right:8 }}>
+                    <Badge color={C.crimson}><LiveDot size={5}/>LIVE</Badge>
+                  </div>
+                )}
+              </div>
+              <div style={{ fontWeight:700, fontSize:14, color:C.snow, marginBottom:4 }}>{active.name}</div>
+              <div style={{ fontSize:11, color:C.dim, marginBottom:12 }}>{active.sourceCount} source{active.sourceCount !== 1 ? 's' : ''} · {active.layout}-panel layout</div>
+              <Divider />
+              <div style={{ fontSize:10, color:C.ghost, marginTop:10 }}>Quick cut to scene: press number key or click CUT TO on any scene above.</div>
+            </>
+          )}
+        </Card>
+        <Card style={{ marginTop:12 }}>
+          <Lbl>SCENE TIPS</Lbl>
+          {[
+            'Cut between scenes mid-stream — no dead air',
+            'Use 1-panel for intros/outros',
+            'Layout mirrors your Live Panel grid',
+            'Rename scenes for quick identification',
+          ].map(tip => (
+            <div key={tip} style={{ display:'flex', gap:8, alignItems:'flex-start', padding:'6px 0', borderBottom:`1px solid ${C.border}`, fontSize:11, color:C.ghost }}>
+              <span style={{ color:C.violet, marginTop:1 }}>›</span>
+              {tip}
+            </div>
+          ))}
+        </Card>
+      </div>
     </div>
   );
 }

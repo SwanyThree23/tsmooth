@@ -93,6 +93,8 @@ export const PAGES = [
   { id:"streamkey",     icon:"🔑", label:"STREAM KEY" },
   { id:"paywall",       icon:"🔒", label:"PAYWALL" },
   { id:"profile",       icon:"👤", label:"PROFILE" },
+  { id:"medialibrary",  icon:"🖼", label:"MEDIA LIBRARY" },
+  { id:"scenes",        icon:"🎬", label:"SCENES" },
 ];
 
 export const TICKER = "🔴 Washington Classic 2026 · Jamar's Sports Bar · $1,000 Prize Pool | ⚡ 90/10 Creator Split | 🎲 Cali Bones × VibeN'Bones LIVE | 🛡 Guardian AI moderation ACTIVE | 🌍 Multilingual chat — 12 languages | ⚔️ PK BATTLE: SwanyThree vs CaliBones_23 | 💰 $2,340 tipped tonight";
