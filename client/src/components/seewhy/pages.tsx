@@ -910,7 +910,7 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
         <Card style={{ marginTop:14, padding:13 }}>
           <Lbl>GUEST INVITE</Lbl>
           <div style={{ display:'flex', gap:8, alignItems:'center' }}>
-            <div style={{ flex:1, background:C.bg3, borderRadius:8, padding:'8px 12px', fontFamily:"'IBM Plex Mono'", fontSize:11, color:C.gold }}>https://seewhy.live/join/sw-live-001{isPrivate?' 🔒':''}</div>
+            <div style={{ flex:1, background:C.bg3, borderRadius:8, padding:'8px 12px', fontFamily:"'IBM Plex Mono'", fontSize:11, color:C.gold }}>{`https://seewhylive.online/join/${localStorage.getItem('sw-stream-key') ?? 'your-key'}`}{isPrivate?' 🔒':''}</div>
             <Btn size="sm" variant="ghost" onClick={() => setShowShare(true)}>📤</Btn>
           </div>
         </Card>
@@ -2042,17 +2042,9 @@ export function AnalyticsPage({ tipTotal }: { tipTotal:number }) {
 // ─── Golden Wall ─────────────────────────────────────────────────────────────
 interface GoldenEntry { id:number; user:string; amount:number; message:string; ts:string; type:'tip'|'gift'; tier:'Fan'|'Supporter'|'Ride or Die'; }
 const TIER_COLOR = { 'Fan':C.sky, 'Supporter':C.amber, 'Ride or Die':C.accent } as const;
-const DEMO_ENTRIES: GoldenEntry[] = [
-  { id:1, user:'@crunchtime99', amount:2000, message:'Let\'s gooo! 🔥🔥', ts:'2:14 PM', type:'tip', tier:'Supporter' },
-  { id:2, user:'@jaybird_live', amount:500,  message:'Keep doing your thing!', ts:'2:15 PM', type:'tip', tier:'Fan' },
-  { id:3, user:'@queenb_x',    amount:5000, message:'Ride or Die for life 👑', ts:'2:16 PM', type:'gift', tier:'Ride or Die' },
-  { id:4, user:'@lowkey_fan',  amount:1000, message:'First time donating — love the stream', ts:'2:17 PM', type:'tip', tier:'Fan' },
-  { id:5, user:'@drip_official', amount:3500, message:'💎💎 worth every penny', ts:'2:18 PM', type:'gift', tier:'Supporter' },
-];
-
 export function GoldenWallPage() {
   const streamId = localStorage.getItem('activeStreamId') || 'demo';
-  const [entries, setEntries] = useState<GoldenEntry[]>(streamId === 'demo' ? DEMO_ENTRIES : []);
+  const [entries, setEntries] = useState<GoldenEntry[]>([]);
   const [streamGoalCents, setStreamGoalCents] = useState(100000);
   const [goalEditing, setGoalEditing] = useState(false);
   const [goalInputValue, setGoalInputValue] = useState('1000');
@@ -2220,15 +2212,7 @@ export function AuraPage() {
 
   useEffect(() => {
     const token = localStorage.getItem('token');
-    if (!token || streamId === 'demo') {
-      setLog([
-        { id:1, mode:'HYPE', text:"Welcome everyone to the stream! Let's make some NOISE! 🔥", ts:'2:00 PM', trigger:'stream_start' },
-        { id:2, mode:'HYPE', text:"Someone just tipped — the generosity in this chat is UNREAL!", ts:'2:04 PM', trigger:'tip_received' },
-        { id:3, mode:'HYPE', text:"New viewer in the building! Let's show them what this community is about!", ts:'2:09 PM', trigger:'new_viewer' },
-      ]);
-      setCallCount(7);
-      return;
-    }
+    if (!token || streamId === 'demo') return;
     fetch(`/api/aura/log/${streamId}`, { headers: { Authorization: `Bearer ${token}` } })
       .then(r => r.json())
       .then(d => {
@@ -2777,11 +2761,6 @@ const ARCHETYPE_COLORS: Record<string,string> = {
   'Host/Creator':C.gold, 'Villain':C.crimson, 'Hero':C.emerald, 'Comic Relief':C.amber,
   'Sidekick':C.sky, 'Mentor':C.violet, 'Wild Card':C.rose, 'Mystery':C.ghost, 'Rival':C.burgundy,
 };
-const DEMO_CHARS: Character[] = [
-  { id:'c1', name:'SwanyThree', archetype:'Host/Creator', description:'Founder & CEO of DOMINO Entertainment — charismatic, competitive, always has a plan.', s3_key:null, photo_url:null, created_at:'' },
-  { id:'c2', name:'CaliBones_23', archetype:'Rival', description:'West Coast challenger. Bone roller extraordinaire. Never backs down from a PK battle.', s3_key:null, photo_url:null, created_at:'' },
-  { id:'c3', name:'DominoKing', archetype:'Mentor', description:'Elder statesman of the dice game. Quiet, calculated, always three moves ahead.', s3_key:null, photo_url:null, created_at:'' },
-];
 
 export function CharacterBiblePage() {
   const [characters, setCharacters] = useState<Character[]>([]);
@@ -2798,11 +2777,11 @@ export function CharacterBiblePage() {
 
   useEffect(() => {
     const token = localStorage.getItem('token');
-    if (!token) { setCharacters(DEMO_CHARS); setLoading(false); return; }
+    if (!token) { setLoading(false); return; }
     fetch('/api/character-bible', { headers: { Authorization: `Bearer ${token}` } })
       .then(r => r.json())
-      .then(d => { if (d.success) setCharacters(d.data as Character[]); else setCharacters(DEMO_CHARS); })
-      .catch(() => setCharacters(DEMO_CHARS))
+      .then(d => { if (d.success) setCharacters(d.data as Character[]); })
+      .catch(() => {})
       .finally(() => setLoading(false));
   }, []);
 
@@ -3363,7 +3342,11 @@ export function SubscribersPage() {
             {msgTarget===s.id && (
               <div style={{ marginTop:10, display:'flex', gap:8 }}>
                 <input value={msgText} onChange={e=>setMsgText(e.target.value)} placeholder={`Message ${s.user}…`} style={{ flex:1, background:C.bg3, border:`1px solid ${C.border}`, borderRadius:7, padding:'7px 12px', color:C.snow, fontSize:12, outline:'none' }} />
-                <Btn size="sm" variant="violet" onClick={()=>{ setMsgTarget(null); setMsgText(''); }}>Send</Btn>
+                <Btn size="sm" variant="violet" onClick={()=>{
+                  if (!msgText.trim()) return;
+                  if (token) fetch('/api/subscriptions/message', { method:'POST', headers:{ 'Content-Type':'application/json', Authorization:`Bearer ${token}` }, body: JSON.stringify({ subscriberId: String(s.id), message: msgText.trim() }) }).catch(()=>{});
+                  setMsgTarget(null); setMsgText('');
+                }}>Send</Btn>
               </div>
             )}
           </div>
@@ -6306,7 +6289,7 @@ export function StreamOverlayPage() {
             {widgets.filter(w => w.enabled).map(w => (
               <div key={w.id} onClick={() => setSelectedId(w.id)} style={{ ...posStyle(w.pos), cursor:'pointer', background:selectedId===w.id?`${C.violet}22`:'transparent', borderRadius:5, padding:'2px 6px', border:`1px dashed ${selectedId===w.id?C.violet:'transparent'}`, transition:'border-color .15s' }}>
                 {w.type==='text' && <div style={{ fontSize:14, fontWeight:700, color:w.color, fontFamily:"'DM Sans'", textShadow:'0 1px 6px #000c' }}>{w.text}</div>}
-                {w.type==='viewers' && <div style={{ fontSize:12, color:w.color, fontFamily:"'IBM Plex Mono'", fontWeight:700, textShadow:'0 1px 6px #000c' }}>👁 890</div>}
+                {w.type==='viewers' && <div style={{ fontSize:12, color:w.color, fontFamily:"'IBM Plex Mono'", fontWeight:700, textShadow:'0 1px 6px #000c' }}>👁 —</div>}
                 {w.type==='goal' && (
                   <div style={{ background:'rgba(0,0,0,0.7)', borderRadius:8, padding:'6px 12px', backdropFilter:'blur(4px)', minWidth:160 }}>
                     <div style={{ fontSize:9, color:C.amber, fontWeight:700, marginBottom:4 }}>🎯 {w.text}</div>
