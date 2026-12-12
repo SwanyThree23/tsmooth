@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useParams } from 'react-router-dom';
-import { C } from './design';
+import { C, LANGUAGES } from './design';
 
 interface ChatMsg { id: string; user: string; content: string; ts: string; }
 
@@ -12,6 +12,11 @@ export default function WatchPage() {
   const [msg, setMsg] = useState('');
   const [name, setName] = useState(() => { try { return localStorage.getItem('sw-watch-name') || ''; } catch { return ''; } });
   const [nameSet, setNameSet] = useState(false);
+  const [captionLang, setCaptionLang] = useState(() => {
+    const navLang = navigator.language?.split('-')[0] ?? 'en';
+    return LANGUAGES.find(l => l.code === navLang) ? navLang : 'en';
+  });
+  const [showLangPicker, setShowLangPicker] = useState(false);
   const chatRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -54,6 +59,23 @@ export default function WatchPage() {
           : <span style={{ background: C.bg3, borderRadius: 6, padding: '2px 8px', fontSize: 11, color: C.ghost }}>OFFLINE</span>
         }
         <span style={{ fontSize: 12, color: C.ghost, marginLeft: 'auto' }}>👁 {viewers.toLocaleString()}</span>
+        <div style={{ position:'relative' }}>
+          <button
+            onClick={() => setShowLangPicker(p => !p)}
+            style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:7, padding:'3px 10px', fontSize:10, color:C.ghost, cursor:'pointer', display:'flex', alignItems:'center', gap:4 }}
+          >
+            {LANGUAGES.find(l => l.code === captionLang)?.flag ?? '🌐'} CC
+          </button>
+          {showLangPicker && (
+            <div style={{ position:'absolute', top:'calc(100% + 6px)', right:0, background:C.bg2, border:`1px solid ${C.border}`, borderRadius:10, padding:8, zIndex:100, display:'grid', gridTemplateColumns:'1fr 1fr', gap:4, width:200 }}>
+              {LANGUAGES.map(l => (
+                <button key={l.code} onClick={() => { setCaptionLang(l.code); setShowLangPicker(false); }} style={{ background:captionLang===l.code?`${C.sky}22`:'transparent', border:`1px solid ${captionLang===l.code?C.sky:C.border}`, borderRadius:6, padding:'4px 8px', fontSize:10, color:captionLang===l.code?C.sky:C.ghost, cursor:'pointer', display:'flex', alignItems:'center', gap:4 }}>
+                  {l.flag} {l.code.toUpperCase()}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
 
       <div style={{ flex: 1, display: 'flex', gap: 0, minHeight: 0 }}>
