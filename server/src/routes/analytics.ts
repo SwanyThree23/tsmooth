@@ -64,12 +64,25 @@ router.get('/:streamId', authenticate, async (req: AuthRequest, res: Response, n
       topTier = r.rows[0]?.tier ?? null;
     } catch { /* degrade gracefully */ }
 
+    let subscriberCount = 0;
+    let subRevenueCents = 0;
+    try {
+      const r = await pool.query<{ cnt: string; rev: string }>(
+        `SELECT COUNT(*)::text AS cnt, COALESCE(SUM(amount_cents),0)::text AS rev
+         FROM viewer_subscriptions WHERE creator_user_id=$1 AND active=true`,
+        [req.user!.id]
+      );
+      subscriberCount = parseInt(r.rows[0]?.cnt ?? '0', 10);
+      subRevenueCents = parseInt(r.rows[0]?.rev ?? '0', 10);
+    } catch { /* degrade gracefully */ }
+
     res.json({
       success: true,
       data: {
-        revenue: { grossCents, platformCents, creatorCents, tipTotal, giftTotal },
+        revenue: { grossCents, platformCents, creatorCents, tipTotal, giftTotal, subRevenueCents },
         aura: { totalCalls: auraTotalCalls, byMode },
         wall: { entryCount, topTier },
+        subscriberCount,
       },
     });
   } catch (error) { next(error); }
