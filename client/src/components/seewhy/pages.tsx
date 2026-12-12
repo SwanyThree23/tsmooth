@@ -1246,6 +1246,8 @@ const FLYWHEEL = [
   { icon:'📤', title:'6. SHARE + LOOP',          desc:'Clips auto-export → new viewers', color:C.crimson },
 ];
 
+interface PayLinks { paypal:string; cashapp:string; venmo:string; zelle:string; chime:string; }
+
 export function MonetizePage({ tipTotal }: { totalRevenue:number; tipTotal:number }) {
   const [active, setActive] = useState(0);
   const tG = REV_DATA.reduce((a,r) => a+r.gross, 0);
@@ -1255,6 +1257,56 @@ export function MonetizePage({ tipTotal }: { totalRevenue:number; tipTotal:numbe
   const [goalAmountDollars, setGoalAmountDollars] = useState(500);
   const [goalRaisedCents, setGoalRaisedCents] = useState(21750);
   const [goalActive, setGoalActive] = useState(false);
+
+  const [stripeStatus, setStripeStatus] = useState<{ connected:boolean; chargesEnabled:boolean; payoutsEnabled:boolean } | null>(null);
+  const [stripeLoading, setStripeLoading] = useState(false);
+
+  const [payLinks, setPayLinks] = useState<PayLinks>(() => {
+    try { const s = localStorage.getItem('sw-pay-links'); return s ? JSON.parse(s) as PayLinks : { paypal:'', cashapp:'', venmo:'', zelle:'', chime:'' }; }
+    catch { return { paypal:'', cashapp:'', venmo:'', zelle:'', chime:'' }; }
+  });
+  const [editPayLinks, setEditPayLinks] = useState(false);
+  const [payLinkSaved, setPayLinkSaved] = useState(false);
+
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    if (!token) return;
+    fetch('/api/tips/connect/status', { headers: { Authorization:`Bearer ${token}` } })
+      .then(r => r.ok ? r.json() : null)
+      .then(d => { if (d?.success) setStripeStatus(d.data as typeof stripeStatus); })
+      .catch(() => {});
+  }, []);
+
+  const connectStripe = async () => {
+    const token = localStorage.getItem('token');
+    if (!token || stripeLoading) return;
+    setStripeLoading(true);
+    try {
+      const r = await fetch('/api/tips/connect/onboard', { method:'POST', headers:{ Authorization:`Bearer ${token}` } });
+      if (r.ok) { const d = await r.json() as { data?: { url?: string } }; if (d.data?.url) window.open(d.data.url, '_blank'); }
+    } catch {}
+    setStripeLoading(false);
+  };
+
+  const savePayLinks = () => {
+    try { localStorage.setItem('sw-pay-links', JSON.stringify(payLinks)); } catch {}
+    const token = localStorage.getItem('token');
+    if (token) {
+      fetch('/api/profile', { method:'PUT', headers:{ 'Content-Type':'application/json', Authorization:`Bearer ${token}` },
+        body: JSON.stringify({ paymentLinks: payLinks }) }).catch(() => {});
+    }
+    setPayLinkSaved(true); setTimeout(() => setPayLinkSaved(false), 2000);
+    setEditPayLinks(false);
+  };
+
+  const PAY_CFG = [
+    { key:'paypal' as const,  name:'PayPal',  icon:'🅿', color:'#003087', prefix:'paypal.me/'     },
+    { key:'cashapp' as const, name:'CashApp', icon:'$',  color:'#00C244', prefix:'cash.app/$'      },
+    { key:'venmo' as const,   name:'Venmo',   icon:'V',  color:'#3D95CE', prefix:'venmo.com/'      },
+    { key:'zelle' as const,   name:'Zelle',   icon:'Z',  color:'#6B1BE3', prefix:'zelle to: '      },
+    { key:'chime' as const,   name:'Chime',   icon:'🏦', color:'#1EC677', prefix:'chime.com/enroll/'},
+  ];
+
   return (
     <div style={{ animation:'fadeUp .35s ease' }}>
       <div style={{ fontFamily:"'Bebas Neue'", fontSize:24, letterSpacing:'.08em', color:C.gold, marginBottom:4 }}>💎 90/10 MONETIZATION FLYWHEEL</div>
@@ -1267,6 +1319,35 @@ export function MonetizePage({ tipTotal }: { totalRevenue:number; tipTotal:numbe
           </Card>
         ))}
       </div>
+      {/* Stripe Connect */}
+      <Card glow color={stripeStatus?.connected ? C.emerald : C.amber} style={{ marginBottom:0 }}>
+        <div style={{ display:'flex', alignItems:'center', gap:12, flexWrap:'wrap' }}>
+          <div style={{ flex:1, minWidth:200 }}>
+            <Lbl color={stripeStatus?.connected ? C.emerald : C.amber}>STRIPE CONNECT</Lbl>
+            {stripeStatus === null
+              ? <div style={{ fontSize:11, color:C.dim }}>Loading status…</div>
+              : stripeStatus.connected
+                ? (
+                  <div style={{ display:'flex', gap:10, flexWrap:'wrap', marginTop:6 }}>
+                    <Badge color={C.emerald}>✓ Connected</Badge>
+                    <Badge color={stripeStatus.chargesEnabled ? C.emerald : C.amber}>{stripeStatus.chargesEnabled ? '💳 Charges enabled' : '⏳ Charges pending'}</Badge>
+                    <Badge color={stripeStatus.payoutsEnabled ? C.emerald : C.amber}>{stripeStatus.payoutsEnabled ? '💸 Payouts active' : '⏳ Payouts pending'}</Badge>
+                  </div>
+                )
+                : <div style={{ fontSize:11, color:C.ghost, marginTop:4 }}>Connect your Stripe account to receive tips and subscription revenue via the 90/10 split.</div>
+            }
+          </div>
+          {!stripeStatus?.connected && (
+            <Btn variant="amber" onClick={connectStripe} disabled={stripeLoading}>
+              {stripeLoading ? '⏳ Connecting…' : '🔗 Connect Stripe'}
+            </Btn>
+          )}
+          {stripeStatus?.connected && !stripeStatus.payoutsEnabled && (
+            <Btn variant="ghost" size="sm" onClick={connectStripe}>Complete Verification →</Btn>
+          )}
+        </div>
+      </Card>
+
       <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:16, marginBottom:16 }}>
         <Card style={{ padding:16 }}>
           <Lbl>FLYWHEEL — 6-STAGE LOOP</Lbl>
@@ -1325,26 +1406,49 @@ export function MonetizePage({ tipTotal }: { totalRevenue:number; tipTotal:numbe
           ))}
         </Card>
       </div>
-      {/* Direct payment methods — zero fee */}
+      {/* Direct payment methods — zero fee (configurable) */}
       <Card glow color={C.emerald} style={{ marginTop:16, padding:16 }}>
-        <Lbl color={C.emerald}>DIRECT PAYMENTS — ZERO PLATFORM FEE</Lbl>
-        <div style={{ fontSize:11, color:C.ghost, marginBottom:14 }}>Send money directly to the creator. No middleman. No fee.</div>
-        <div style={{ display:'grid', gridTemplateColumns:'repeat(5,1fr)', gap:8 }}>
-          {[
-            { name:'PayPal',  icon:'🅿', color:'#003087', url:'https://paypal.me/SwanyThree' },
-            { name:'CashApp', icon:'$',  color:'#00C244', url:'https://cash.app/$SwanyThree' },
-            { name:'Venmo',   icon:'V',  color:'#3D95CE', url:'https://venmo.com/SwanyThree' },
-            { name:'Zelle',   icon:'Z',  color:'#6B1BE3', url:'https://zellepay.com' },
-            { name:'Chime',   icon:'🏦', color:'#1EC677', url:'https://chime.com' },
-          ].map(m => (
-            <button key={m.name} onClick={() => window.open(m.url, '_blank')} style={{ background:`${m.color}18`, border:`1px solid ${m.color}44`, borderRadius:10, padding:'12px 8px', cursor:'pointer', textAlign:'center', transition:'all .18s' }}>
-              <div style={{ fontSize:20, fontWeight:900, color:m.color, marginBottom:4, fontFamily:'monospace' }}>{m.icon}</div>
-              <div style={{ fontSize:9, color:C.ghost, fontWeight:600 }}>{m.name}</div>
-              <div style={{ fontSize:8, color:C.dim }}>0% fee</div>
-            </button>
-          ))}
+        <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:4 }}>
+          <Lbl color={C.emerald}>DIRECT PAYMENTS — ZERO PLATFORM FEE</Lbl>
+          <button onClick={() => setEditPayLinks(e => !e)} style={{ background:'transparent', border:`1px solid ${C.border}`, borderRadius:7, padding:'4px 10px', fontSize:10, color:C.ghost, cursor:'pointer' }}>{editPayLinks ? '✕ Close' : '✏ Edit Links'}</button>
         </div>
-        <div style={{ marginTop:12, fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'", textAlign:'center' }}>External payment apps. SeeWhy LIVE earns nothing from these transactions.</div>
+        <div style={{ fontSize:11, color:C.ghost, marginBottom:14 }}>Viewers send money directly to you — no middleman, no fee from SeeWhy.</div>
+        {editPayLinks ? (
+          <div>
+            {PAY_CFG.map(p => (
+              <div key={p.key} style={{ display:'flex', alignItems:'center', gap:8, marginBottom:8 }}>
+                <div style={{ width:28, fontSize:16, fontWeight:900, color:p.color, fontFamily:'monospace', textAlign:'center', flexShrink:0 }}>{p.icon}</div>
+                <div style={{ fontSize:9, color:C.dim, width:50, flexShrink:0, fontFamily:"'IBM Plex Mono'" }}>{p.name}</div>
+                <div style={{ display:'flex', alignItems:'center', flex:1, background:C.bg3, border:`1px solid ${C.border}`, borderRadius:7, overflow:'hidden' }}>
+                  <span style={{ padding:'0 8px', fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'", whiteSpace:'nowrap' }}>{p.prefix}</span>
+                  <input value={payLinks[p.key]} onChange={e => setPayLinks(pl => ({ ...pl, [p.key]: e.target.value }))} placeholder="your handle" style={{ flex:1, background:'transparent', border:'none', padding:'7px 8px 7px 0', fontSize:11, color:C.snow, outline:'none', fontFamily:"'IBM Plex Mono'" }} />
+                </div>
+              </div>
+            ))}
+            <div style={{ display:'flex', gap:8, marginTop:12 }}>
+              <Btn variant="emerald" size="sm" onClick={savePayLinks}>{payLinkSaved ? '✓ Saved' : '✓ Save Links'}</Btn>
+              <Btn variant="ghost" size="sm" onClick={() => setEditPayLinks(false)}>Cancel</Btn>
+            </div>
+          </div>
+        ) : (
+          <div style={{ display:'grid', gridTemplateColumns:'repeat(5,1fr)', gap:8 }}>
+            {PAY_CFG.map(m => {
+              const handle = payLinks[m.key];
+              const url = handle
+                ? (m.key==='cashapp' ? `https://cash.app/$${handle}` : m.key==='paypal' ? `https://paypal.me/${handle}` : m.key==='venmo' ? `https://venmo.com/${handle}` : '#')
+                : null;
+              return (
+                <button key={m.name} onClick={() => { if (url && url !== '#') window.open(url, '_blank'); else setEditPayLinks(true); }}
+                  style={{ background:`${m.color}18`, border:`1px solid ${handle?m.color+'44':C.border}`, borderRadius:10, padding:'12px 8px', cursor:'pointer', textAlign:'center', opacity:handle?1:0.5 }}>
+                  <div style={{ fontSize:20, fontWeight:900, color:m.color, marginBottom:4, fontFamily:'monospace' }}>{m.icon}</div>
+                  <div style={{ fontSize:9, color:C.ghost, fontWeight:600 }}>{m.name}</div>
+                  <div style={{ fontSize:8, color:handle?C.dim:C.amber }}>{handle ? '0% fee' : 'set up →'}</div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+        <div style={{ marginTop:12, fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'", textAlign:'center' }}>External payment apps — SeeWhy LIVE earns nothing from these transactions.</div>
       </Card>
       {/* Creator platform tiers */}
       <Card style={{ marginTop:16, padding:16 }}>
@@ -4311,6 +4415,15 @@ export function DashboardPage() {
   const [peakViewers, setPeakViewers] = useState(0);
   const [sessionSecs, setSessionSecs] = useState(0);
   const [dashIsLive, setDashIsLive] = useState(false);
+  const prevLiveRef = useRef(false);
+  const [lastSession, setLastSession] = useState<{ secs:number; peak:number; tipCents:number } | null>(null);
+
+  useEffect(() => {
+    if (prevLiveRef.current && !dashIsLive) {
+      setLastSession({ secs: sessionSecs, peak: peakViewers, tipCents: sessionTipCents });
+    }
+    prevLiveRef.current = dashIsLive;
+  }, [dashIsLive, sessionSecs, peakViewers, sessionTipCents]);
 
   useEffect(() => {
     const key = (() => { try { return localStorage.getItem('sw-stream-key'); } catch { return null; } })();
@@ -4371,6 +4484,30 @@ export function DashboardPage() {
         <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:'.08em', color:C.gold }}>🏠 HOME</div>
         <div style={{ fontSize:12, color:C.dim }}>Welcome back, {app?.username ?? 'Creator'}</div>
       </div>
+
+      {/* Session end recap */}
+      {lastSession && (
+        <div style={{ background:`linear-gradient(135deg,${C.gold}18,${C.bg2})`, border:`1px solid ${C.gold}44`, borderRadius:14, padding:'16px 20px', marginBottom:0, position:'relative' }}>
+          <button onClick={() => setLastSession(null)} style={{ position:'absolute', top:10, right:12, background:'transparent', border:'none', color:C.dim, fontSize:16, cursor:'pointer', lineHeight:1 }}>✕</button>
+          <div style={{ display:'flex', alignItems:'center', gap:10, marginBottom:10 }}>
+            <span style={{ fontSize:22 }}>🏆</span>
+            <div style={{ fontFamily:"'Bebas Neue'", fontSize:18, color:C.gold, letterSpacing:1 }}>SESSION RECAP</div>
+          </div>
+          <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:10 }}>
+            {[
+              { label:'Duration',  value: fmtSession(lastSession.secs), icon:'⏱' },
+              { label:'Peak Viewers', value: String(lastSession.peak),  icon:'👁' },
+              { label:'Tips Earned',  value: `$${(lastSession.tipCents/100).toFixed(2)}`, icon:'💰' },
+            ].map(s => (
+              <div key={s.label} style={{ background:C.bg3, borderRadius:10, padding:'10px 14px', textAlign:'center' }}>
+                <div style={{ fontSize:20, marginBottom:4 }}>{s.icon}</div>
+                <div style={{ fontSize:16, fontWeight:700, color:C.snow, fontFamily:"'Bebas Neue'", letterSpacing:.5 }}>{s.value}</div>
+                <div style={{ fontSize:9, color:C.dim, marginTop:2 }}>{s.label}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Stream status */}
       <div style={{ background: dashIsLive ? `linear-gradient(135deg,${C.crimson}18,${C.bg2})` : `linear-gradient(135deg,${C.bg2},${C.bg3})`, border:`1px solid ${dashIsLive ? C.crimson+'44' : C.border}`, borderRadius:14, padding:'16px 20px', display:'flex', alignItems:'center', justifyContent:'space-between', flexWrap:'wrap', gap:12 }}>
