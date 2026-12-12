@@ -1932,7 +1932,7 @@ export function AnalyticsPage({ tipTotal }: { tipTotal:number }) {
   const displayCreator = creatorCents > 0 ? `$${(creatorCents/100).toFixed(2)}` : `$${tC.toLocaleString()}`;
   const displayTips    = `$${(liveTipTotal/100).toFixed(2)}`;
   const displaySubs    = subscriberCount !== null ? String(subscriberCount) : '—';
-  const displaySubRev  = subRevenueCents > 0 ? `$${(subRevenueCents/100).toFixed(2)}` : '$1,240';
+  const displaySubRev  = subRevenueCents > 0 ? `$${(subRevenueCents/100).toFixed(2)}` : '—';
 
   return (
     <div style={{ animation:'fadeUp .35s ease' }}>
@@ -2048,6 +2048,7 @@ export function GoldenWallPage() {
   const [streamGoalCents, setStreamGoalCents] = useState(100000);
   const [goalEditing, setGoalEditing] = useState(false);
   const [goalInputValue, setGoalInputValue] = useState('1000');
+  const [goalId, setGoalId] = useState<string | null>(null);
 
   useEffect(() => {
     const token = localStorage.getItem('token');
@@ -2062,6 +2063,17 @@ export function GoldenWallPage() {
               tier: e.tier as 'Fan'|'Supporter'|'Ride or Die',
               ts: new Date(e.created_at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}),
             })));
+          }
+        })
+        .catch(() => {});
+      fetch('/api/goal', { headers: { Authorization: `Bearer ${token}` } })
+        .then(r => r.json())
+        .then(d => {
+          if (d.data) {
+            const g = d.data as { id: string; target_cents: number };
+            setGoalId(g.id);
+            setStreamGoalCents(g.target_cents);
+            setGoalInputValue(String(Math.floor(g.target_cents / 100)));
           }
         })
         .catch(() => {});
@@ -2110,7 +2122,24 @@ export function GoldenWallPage() {
             <div style={{ display:'flex', gap:6, alignItems:'center' }}>
               <span style={{ fontSize:12, color:C.ghost }}>$</span>
               <input type="number" value={goalInputValue} onChange={e => setGoalInputValue(e.target.value)} style={{ background:C.bg3, border:`1px solid ${C.gold}`, borderRadius:6, padding:'4px 8px', color:C.snow, fontSize:12, width:80, outline:'none' }} />
-              <button onClick={() => { const v = parseFloat(goalInputValue); if (v > 0) setStreamGoalCents(Math.floor(v * 100)); setGoalEditing(false); }} style={{ background:`${C.gold}22`, border:`1px solid ${C.gold}`, color:C.gold, borderRadius:6, padding:'4px 10px', fontSize:11, cursor:'pointer', fontWeight:700 }}>Set</button>
+              <button onClick={() => {
+                const v = parseFloat(goalInputValue);
+                if (v > 0) {
+                  const newCents = Math.floor(v * 100);
+                  setStreamGoalCents(newCents);
+                  const token = localStorage.getItem('token');
+                  if (token) {
+                    const method = goalId ? 'PUT' : 'POST';
+                    const url = goalId ? `/api/goal/${goalId}` : '/api/goal';
+                    fetch(url, {
+                      method,
+                      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                      body: JSON.stringify({ targetCents: newCents }),
+                    }).then(r => r.json()).then(d => { if (d.data?.id && !goalId) setGoalId(d.data.id as string); }).catch(() => {});
+                  }
+                }
+                setGoalEditing(false);
+              }} style={{ background:`${C.gold}22`, border:`1px solid ${C.gold}`, color:C.gold, borderRadius:6, padding:'4px 10px', fontSize:11, cursor:'pointer', fontWeight:700 }}>Set</button>
             </div>
           )}
         </div>
@@ -3931,11 +3960,18 @@ const ALERT_PREVIEWS: Record<Exclude<AlertKey,'pk'>, { icon:string; title:string
 export function OBSAlertsPage() {
   const streamKey = localStorage.getItem('sw-stream-key') ?? 'DEMO-KEY-XXXX';
   const alertUrl = `https://seewhylive.online/alerts/${streamKey}`;
-  const [alertTypes, setAlertTypes] = useState<Record<AlertKey, boolean>>({ tip:true, follow:true, sub:true, raid:true, pk:false });
-  const [duration, setDuration] = useState(5);
+  const [alertTypes, setAlertTypes] = useState<Record<AlertKey, boolean>>(() => {
+    try { const s = localStorage.getItem('sw-obs-alert-types'); return s ? (JSON.parse(s) as Record<AlertKey,boolean>) : { tip:true, follow:true, sub:true, raid:true, pk:false }; } catch { return { tip:true, follow:true, sub:true, raid:true, pk:false }; }
+  });
+  const [duration, setDuration] = useState(() => {
+    try { return parseInt(localStorage.getItem('sw-obs-alert-dur') || '5', 10); } catch { return 5; }
+  });
   const [preview, setPreview] = useState<Exclude<AlertKey,'pk'>|null>(null);
   const [copied, setCopied] = useState(false);
   const [testSent, setTestSent] = useState<Exclude<AlertKey,'pk'>|null>(null);
+
+  useEffect(() => { try { localStorage.setItem('sw-obs-alert-types', JSON.stringify(alertTypes)); } catch {} }, [alertTypes]);
+  useEffect(() => { try { localStorage.setItem('sw-obs-alert-dur', String(duration)); } catch {} }, [duration]);
 
   const testAlert = (key: Exclude<AlertKey,'pk'>) => {
     setPreview(key);
@@ -5355,6 +5391,7 @@ export function PaywallPage() {
   const [rules, setRules] = useState<Record<string, PwTier>>({ live:'free', vods:'fan', posts:'fan', audio:'supporter', clips:'rideordie' });
   const [preview, setPreview] = useState<number>(30);
   const [saved, setSaved] = useState(false);
+  const [subRevCents, setSubRevCents] = useState<number | null>(null);
 
   useEffect(() => {
     const token = localStorage.getItem('token');
@@ -5364,6 +5401,16 @@ export function PaywallPage() {
       .then(d => {
         if (d.success && d.data?.paywall_rules) {
           setRules(d.data.paywall_rules as Record<string, PwTier>);
+        }
+      })
+      .catch(() => {});
+    fetch('/api/subscriptions', { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.json())
+      .then(d => {
+        if (d.success && Array.isArray(d.data)) {
+          const subs = d.data as { monthlyCents: number; active: boolean }[];
+          const mrr = subs.filter(s => s.active).reduce((acc, s) => acc + s.monthlyCents, 0);
+          setSubRevCents(mrr);
         }
       })
       .catch(() => {});
@@ -5387,7 +5434,7 @@ export function PaywallPage() {
   const tierFor = (key: string) => PW_TIERS.find(t => t.key===rules[key]);
 
   const gatedCount = Object.values(rules).filter(v => v !== 'free').length;
-  const potentialMRR = 500 * 5 + 200 * 10 + 50 * 20;
+  const potentialMRR = subRevCents;
 
   return (
     <div style={{ display:'flex', flexDirection:'column', gap:20, animation:'fadeUp .35s ease' }}>
@@ -5399,7 +5446,7 @@ export function PaywallPage() {
       <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fill,minmax(140px,1fr))', gap:10 }}>
         {[
           { label:'Gated content types', value:`${gatedCount} / ${PW_CONTENT.length}`, color:C.violet },
-          { label:'Potential MRR',        value:`$${(potentialMRR/100).toFixed(0)}`,    color:C.gold   },
+          { label:'Subscription MRR',       value: potentialMRR !== null ? `$${(potentialMRR/100).toFixed(0)}` : '—', color:C.gold },
           { label:'Creator keep',         value:'90%',                                  color:C.emerald},
         ].map(s => (
           <div key={s.label} style={{ background:C.bg2, border:`1px solid ${s.color}22`, borderRadius:12, padding:'14px 16px' }}>
