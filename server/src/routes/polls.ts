@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import type { Server as IOServer } from 'socket.io';
 import { Pool } from 'pg';
 import { authenticate, AuthRequest } from '../middleware/auth';
 
@@ -64,6 +65,19 @@ router.post('/:streamKey/:id/vote', async (req: Request, res: Response) => {
       `INSERT INTO poll_votes(poll_id, viewer_id, option_idx) VALUES($1,$2,$3) ON CONFLICT(poll_id,viewer_id) DO NOTHING`,
       [id, viewerId ?? req.ip ?? 'anon', optionIdx]
     );
+    const { streamKey } = req.params;
+    const io = req.app.get('io') as IOServer | undefined;
+    if (io) io.to(`stream:${streamKey}`).emit('poll:vote', { optionIdx });
+    res.json({ ok: true });
+  } catch {
+    res.status(500).json({ error: 'DB error' }); return;
+  }
+});
+
+router.patch('/:streamKey/close', authenticate, async (req: AuthRequest, res: Response) => {
+  const { streamKey } = req.params;
+  try {
+    await pool.query(`UPDATE stream_polls SET closed=true WHERE stream_key=$1 AND closed=false`, [streamKey]);
     res.json({ ok: true });
   } catch {
     res.status(500).json({ error: 'DB error' }); return;

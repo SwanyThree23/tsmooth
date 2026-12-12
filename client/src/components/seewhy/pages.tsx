@@ -505,7 +505,7 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
   // Tick every 2s to refresh green room join-time display
   useEffect(() => { const iv = setInterval(() => setTick(t => t + 1), 2000); return () => clearInterval(iv); }, []);
 
-  // Load Q&A and listen for real-time stage/raid/qa events
+  // Load Q&A, active poll, and listen for real-time stage/raid/qa/poll events
   useEffect(() => {
     const key = localStorage.getItem('sw-stream-key');
     const token = localStorage.getItem('token');
@@ -517,6 +517,18 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
         .then((d: { data: Array<{ id:string; display_name:string; question:string; answered:boolean; pinned:boolean }> }) => {
           if (d.data?.length) {
             setQaItems(d.data.map(q => ({ id: String(q.id), user: q.display_name, question: q.question, answered: q.answered, pinned: q.pinned })));
+          }
+        })
+        .catch(() => {});
+
+      fetch(`/api/polls/${encodeURIComponent(key)}`, { headers: { Authorization: `Bearer ${token}` } })
+        .then(r => r.json())
+        .then((d: { data: { question: string; options: string[]; counts: number[] } | null }) => {
+          if (d.data) {
+            setPollQ(d.data.question);
+            setPollOpts(opts => opts.map((o, i) => d.data!.options[i] ?? o));
+            setPollVotes(d.data.counts);
+            setPollActive(true);
           }
         })
         .catch(() => {});
@@ -533,13 +545,18 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
     const onQaNew = (e: { id:string; user:string; question:string }) => {
       setQaItems(qs => [{ id: String(e.id), user: e.user, question: e.question, answered: false, pinned: false }, ...qs].slice(0, 50));
     };
+    const onPollVote = (e: { optionIdx: number }) => {
+      setPollVotes(vs => vs.map((v, i) => i === e.optionIdx ? v + 1 : v));
+    };
     socketService.on('stage:request', onRequest);
     socketService.on('raid:incoming', onRaidIn);
     socketService.on('qa:new', onQaNew);
+    socketService.on('poll:vote', onPollVote);
     return () => {
       socketService.off('stage:request', onRequest);
       socketService.off('raid:incoming', onRaidIn);
       socketService.off('qa:new', onQaNew);
+      socketService.off('poll:vote', onPollVote);
     };
   }, []);
 
