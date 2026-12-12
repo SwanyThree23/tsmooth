@@ -51,6 +51,7 @@ import chatCommandsRoutes from './routes/chatcommands';
 import qaRoutes from './routes/qa';
 import pollsRoutes from './routes/polls';
 import reelsRoutes from './routes/reels';
+import raidsRoutes from './routes/raids';
 
 import { errorHandler } from './middleware/errorHandler';
 
@@ -167,6 +168,11 @@ io.on('connection', (socket) => {
   socket.on('stream:status', (data) => { io.emit('stream:status', data); });
   socket.on('viewer:count', (data) => { io.emit('viewer:count', data); });
 
+  // Raid: host sends raid → relay to target room
+  socket.on('raid:send', (data: { toStreamKey?: string; from?: string; viewerCount?: number; message?: string }) => {
+    if (data.toStreamKey) socket.to(`stream:${data.toStreamKey}`).emit('raid:incoming', { from: data.from, viewerCount: data.viewerCount, message: data.message, ts: new Date() });
+  });
+
   // Tip events - broadcast to room
   socket.on('tip:sent', (data) => {
     if (data.roomId) socket.to(data.roomId).emit('tip:received', data);
@@ -222,6 +228,7 @@ app.use('/api/chat-commands', chatCommandsRoutes);
 app.use('/api/qa', qaRoutes);
 app.use('/api/polls', pollsRoutes);
 app.use('/api/reels', reelsRoutes);
+app.use('/api/raids', raidsRoutes);
 
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString(), version: '2.0.0' });

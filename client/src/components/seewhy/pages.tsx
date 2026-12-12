@@ -427,6 +427,11 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
   const [pollOpts, setPollOpts] = useState(['', '', '', '']);
   const [pollActive, setPollActive] = useState(false);
   const [pollVotes, setPollVotes] = useState([0, 0, 0, 0]);
+  const [raidTarget, setRaidTarget] = useState('');
+  const [raidViewerPct, setRaidViewerPct] = useState(100);
+  const [raidSending, setRaidSending] = useState(false);
+  const [raidSent, setRaidSent] = useState(false);
+  const [incomingRaids, setIncomingRaids] = useState<{ from:string; viewerCount:number; message:string|null; ts:string }[]>([]);
 
   useEffect(() => {
     if (!pollActive) return;
@@ -513,8 +518,29 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
       setStageRequests(r => [...r, { id: e.requestId || Date.now().toString(), name: e.name, topic: e.topic || 'Wants to join stage', requestedAt: Date.now() }]);
     };
     socketService.on('stage:request', onRequest);
-    return () => { socketService.off('stage:request', onRequest); };
+    const onRaidIn = (e: { from: string; viewerCount: number; message: string | null; ts: string }) => {
+      setIncomingRaids(rs => [e, ...rs].slice(0, 5));
+    };
+    socketService.on('raid:incoming', onRaidIn);
+    return () => { socketService.off('stage:request', onRequest); socketService.off('raid:incoming', onRaidIn); };
   }, []);
+
+  const sendRaid = async () => {
+    if (!raidTarget.trim() || raidSending) return;
+    setRaidSending(true);
+    const token = localStorage.getItem('token');
+    const raidViewerCount = Math.round(viewers * raidViewerPct / 100);
+    try {
+      await fetch('/api/raids/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({ toStreamKey: raidTarget.trim(), viewerCount: raidViewerCount }),
+      });
+      setRaidSent(true);
+      setTimeout(() => { setRaidSent(false); setRaidTarget(''); }, 3000);
+    } catch {}
+    setRaidSending(false);
+  };
 
   // Poll RTMP ingest status from stream key stored by Studio
   useEffect(() => {
@@ -885,6 +911,41 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
                 }
                 setPollActive(true);
               }} style={{ marginTop:4 }}>🗳 Launch Poll</Btn>
+            </div>
+          )}
+        </Card>
+
+        <Card style={{ padding:13 }}>
+          <Lbl>⚔️ RAID</Lbl>
+          {incomingRaids.length > 0 && (
+            <div style={{ marginBottom:10 }}>
+              {incomingRaids.map((r, i) => (
+                <div key={i} style={{ background:`${C.crimson}0A`, border:`1px solid ${C.crimson}33`, borderRadius:9, padding:'8px 10px', marginBottom:6, display:'flex', justifyContent:'space-between', alignItems:'center' }}>
+                  <div>
+                    <div style={{ fontSize:11, color:C.crimson, fontWeight:700 }}>⚔️ {r.from} raided!</div>
+                    <div style={{ fontSize:10, color:C.ghost }}>{r.viewerCount} viewers · {r.message ?? ''}</div>
+                  </div>
+                  <span style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'" }}>{new Date(r.ts).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          {raidSent ? (
+            <div style={{ textAlign:'center', padding:'12px 0', fontSize:13, color:C.emerald, fontWeight:700 }}>⚔️ Raid sent! Godspeed.</div>
+          ) : (
+            <div style={{ marginTop:8 }}>
+              <div style={{ fontSize:10, color:C.dim, fontFamily:"'IBM Plex Mono'", marginBottom:6 }}>TARGET STREAM KEY</div>
+              <Inp value={raidTarget} onChange={e => setRaidTarget(e.target.value)} placeholder="their-stream-key" style={{ marginBottom:10 }} />
+              <div style={{ fontSize:10, color:C.dim, fontFamily:"'IBM Plex Mono'", marginBottom:6 }}>VIEWERS TO SEND · {raidViewerPct}% ({Math.round(viewers * raidViewerPct / 100)} viewers)</div>
+              <div style={{ display:'flex', gap:5, marginBottom:10 }}>
+                {[25, 50, 75, 100].map(p => (
+                  <button key={p} onClick={() => setRaidViewerPct(p)} style={{ flex:1, background:raidViewerPct===p?`${C.crimson}22`:C.bg3, border:`1px solid ${raidViewerPct===p?C.crimson:C.border}`, borderRadius:7, padding:'6px 0', fontSize:11, fontWeight:700, color:raidViewerPct===p?C.crimson:C.ghost, cursor:'pointer' }}>{p}%</button>
+                ))}
+              </div>
+              <Btn variant="burgundy" full size="sm" disabled={!raidTarget.trim() || raidSending || !isLive} onClick={sendRaid}>
+                {raidSending ? '⏳ Sending…' : '⚔️ Send Raid'}
+              </Btn>
+              {!isLive && <div style={{ fontSize:9, color:C.amber, textAlign:'center', marginTop:4 }}>Go live first to raid</div>}
             </div>
           )}
         </Card>
@@ -4245,16 +4306,56 @@ export function DashboardPage() {
   const [dashStreamKey] = useState(() => { try { return !!localStorage.getItem('sw-stream-key'); } catch { return false; } });
   const activeBdrop = BACKDROPS.find(b => b.id === dashBackdropId) ?? null;
 
+  const [liveViewers, setLiveViewers] = useState(0);
+  const [sessionTipCents, setSessionTipCents] = useState(0);
+  const [peakViewers, setPeakViewers] = useState(0);
+  const [sessionSecs, setSessionSecs] = useState(0);
+  const [dashIsLive, setDashIsLive] = useState(false);
+
+  useEffect(() => {
+    const key = (() => { try { return localStorage.getItem('sw-stream-key'); } catch { return null; } })();
+    if (!key) return;
+    const es = new EventSource(`/api/ingest/watch/${encodeURIComponent(key)}`);
+    es.onmessage = (e) => {
+      try {
+        const d = JSON.parse(e.data as string) as { live?: boolean; viewers?: number };
+        if (d.live !== undefined) setDashIsLive(d.live);
+        if (d.viewers !== undefined) {
+          setLiveViewers(d.viewers);
+          setPeakViewers(p => Math.max(p, d.viewers ?? 0));
+        }
+      } catch {}
+    };
+    const socket = socketService.connect();
+    socket.emit('room:join', `stream:${key}`);
+    const onTip = (data: { amountCents?: number }) => {
+      if (data.amountCents) setSessionTipCents(c => c + data.amountCents!);
+    };
+    socketService.on('tip:received', onTip);
+    return () => { es.close(); socketService.off('tip:received', onTip); };
+  }, []);
+
+  useEffect(() => {
+    if (!dashIsLive) return;
+    const iv = setInterval(() => setSessionSecs(s => s + 1), 1000);
+    return () => clearInterval(iv);
+  }, [dashIsLive]);
+
+  const fmtSession = (s: number) => {
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+    return h > 0 ? `${h}h ${String(m).padStart(2,'0')}m` : `${String(m).padStart(2,'0')}:${String(sec).padStart(2,'0')}`;
+  };
+
   const fmtCD = (s: number) => {
     const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
     return d > 0 ? `${d}d ${h}h ${m}m` : `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;
   };
 
   const DASH_STATS = [
-    { label:"Today's Revenue", value:`$${(totalRevenue/100).toFixed(2)}`, icon:'💰', color:C.gold    },
-    { label:'Live Viewers',    value:'47',                                 icon:'👁',  color:C.emerald },
-    { label:'New Subs',        value:'3',                                  icon:'🎁',  color:C.violet  },
-    { label:'New Followers',   value:'12',                                 icon:'👋',  color:C.sky     },
+    { label: dashIsLive ? "Session Tips"   : "Today's Revenue", value: dashIsLive ? `$${(sessionTipCents/100).toFixed(2)}` : `$${(totalRevenue/100).toFixed(2)}`, icon:'💰', color:C.gold    },
+    { label: dashIsLive ? 'Live Viewers'   : 'Live Viewers',    value: dashIsLive ? String(liveViewers)                    : '0',                                   icon:'👁',  color:C.emerald },
+    { label: dashIsLive ? 'Peak Viewers'   : 'New Subs',        value: dashIsLive ? String(peakViewers)                   : '0',                                   icon: dashIsLive ? '📈' : '🎁', color:C.violet  },
+    { label: dashIsLive ? 'On Air'         : 'Next Stream',     value: dashIsLive ? fmtSession(sessionSecs)               : fmtCD(countdown),                     icon: dashIsLive ? '⏱' : '📅', color:C.sky     },
   ];
 
   const QUICK = [
@@ -4272,20 +4373,19 @@ export function DashboardPage() {
       </div>
 
       {/* Stream status */}
-      <div style={{ background:`linear-gradient(135deg,${C.bg2},${C.bg3})`, border:`1px solid ${C.border}`, borderRadius:14, padding:'16px 20px', display:'flex', alignItems:'center', justifyContent:'space-between', flexWrap:'wrap', gap:12 }}>
+      <div style={{ background: dashIsLive ? `linear-gradient(135deg,${C.crimson}18,${C.bg2})` : `linear-gradient(135deg,${C.bg2},${C.bg3})`, border:`1px solid ${dashIsLive ? C.crimson+'44' : C.border}`, borderRadius:14, padding:'16px 20px', display:'flex', alignItems:'center', justifyContent:'space-between', flexWrap:'wrap', gap:12 }}>
         <div style={{ display:'flex', alignItems:'center', gap:12 }}>
-          <div style={{ width:12, height:12, borderRadius:99, background:C.dim }} />
+          <div style={{ width:12, height:12, borderRadius:99, background: dashIsLive ? C.crimson : C.dim, boxShadow: dashIsLive ? `0 0 8px ${C.crimson}` : 'none', animation: dashIsLive ? 'livePulse 1.4s ease infinite' : 'none' }} />
           <div>
-            <div style={{ fontSize:16, fontFamily:"'Bebas Neue'", color:C.ghost, letterSpacing:1 }}>OFFLINE</div>
+            <div style={{ fontSize:16, fontFamily:"'Bebas Neue'", color: dashIsLive ? C.crimson : C.ghost, letterSpacing:1 }}>{dashIsLive ? '● LIVE NOW' : 'OFFLINE'}</div>
             <div style={{ fontSize:10, color:C.dim }}>
-              Head to PANEL to start streaming ·{' '}
-              <button className="sw-inline" onClick={() => app?.navigate?.('streamkey')} style={{ background:'transparent', border:'none', color:C.sky, fontSize:10, cursor:'pointer', padding:0, textDecoration:'underline' }}>
-                🔑 RTMP key →
-              </button>
+              {dashIsLive
+                ? <span style={{ color:C.ghost }}>{liveViewers.toLocaleString()} viewers · {fmtSession(sessionSecs)} on air</span>
+                : <>Head to PANEL to start streaming ·{' '}<button className="sw-inline" onClick={() => app?.navigate?.('streamkey')} style={{ background:'transparent', border:'none', color:C.sky, fontSize:10, cursor:'pointer', padding:0, textDecoration:'underline' }}>🔑 RTMP key →</button></>}
             </div>
           </div>
         </div>
-        <Btn variant="gold" size="sm" onClick={() => app?.navigate?.('panel')}>🎬 Go Live</Btn>
+        <Btn variant={dashIsLive ? 'burgundy' : 'gold'} size="sm" onClick={() => app?.navigate?.('panel')}>{dashIsLive ? '📡 Manage' : '🎬 Go Live'}</Btn>
       </div>
 
       {/* Go Live pre-flight checklist */}
