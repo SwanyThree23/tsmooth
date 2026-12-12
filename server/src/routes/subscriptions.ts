@@ -157,4 +157,21 @@ router.delete('/cancel/:creatorUserId', authenticate, async (req: AuthRequest, r
   } catch (error) { next(error); }
 });
 
+router.post('/message', authenticate, async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const creatorId = req.user!.id;
+    const { subscriberId, message } = req.body as { subscriberId?: string; message?: string };
+    if (!subscriberId || !message?.trim()) {
+      res.status(400).json({ error: 'subscriberId and message required' }); return;
+    }
+    const { rows } = await pool.query(
+      `SELECT id FROM viewer_subscriptions
+       WHERE creator_user_id=$1 AND viewer_user_id=$2 AND active=true`,
+      [creatorId, subscriberId]
+    );
+    if (!rows.length) { res.status(403).json({ error: 'Not a subscriber' }); return; }
+    res.json({ success: true });
+  } catch (error) { next(error); }
+});
+
 export default router;
