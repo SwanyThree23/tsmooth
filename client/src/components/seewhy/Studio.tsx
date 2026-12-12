@@ -587,6 +587,22 @@ export function StudioPage() {
       if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.error || 'Failed to start stream'); }
       setIsLive(true);
 
+      // Create stream session so analytics/golden-wall/aura have an integer ID
+      if (token && streamKey) {
+        fetch('/api/sessions/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ streamKey }),
+        })
+          .then(r => r.json())
+          .then((d: { success: boolean; data?: { id: number } }) => {
+            if (d.success && d.data?.id) {
+              try { localStorage.setItem('activeStreamId', String(d.data.id)); } catch {}
+            }
+          })
+          .catch(() => {});
+      }
+
       // Start host recording session
       if (previewStream && token) {
         const recRes = await fetch('/api/recordings', {
@@ -778,7 +794,15 @@ export function StudioPage() {
             <div style={{ background: `${C.crimson}18`, border: `1px solid ${C.crimson}44`, borderRadius: 7, padding: '7px 12px', fontSize: 11, color: '#fca5a5', marginBottom: 8 }}>{goLiveError}</div>
           )}
           {isLive ? (
-            <Btn variant="burgundy" size="lg" full onClick={() => { setIsLive(false); stopHostRec(); setRecSessionId(null); }}>⏹ END STREAM{hostRecording ? ' ● REC' : ''}</Btn>
+            <Btn variant="burgundy" size="lg" full onClick={() => {
+              setIsLive(false); stopHostRec(); setRecSessionId(null);
+              const token = localStorage.getItem('token');
+              const sid = localStorage.getItem('activeStreamId');
+              if (token && sid) {
+                fetch('/api/sessions/end', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ sessionId: parseInt(sid, 10) }) }).catch(() => {});
+                try { localStorage.removeItem('activeStreamId'); } catch {}
+              }
+            }}>⏹ END STREAM{hostRecording ? ' ● REC' : ''}</Btn>
           ) : (
             <Btn variant={canGoLive ? 'emerald' : 'ghost'} size="lg" full disabled={!canGoLive} onClick={goLive}>
               {allChecked && !previewStream ? '🎥 Camera required' : allChecked ? '🔴 GO LIVE' : `Complete checklist (${Object.values(checklist).filter(Boolean).length}/4)`}

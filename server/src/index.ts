@@ -53,6 +53,7 @@ import pollsRoutes from './routes/polls';
 import reelsRoutes from './routes/reels';
 import raidsRoutes from './routes/raids';
 import brandKitRoutes from './routes/brandkit';
+import sessionsRoutes from './routes/sessions';
 
 import { errorHandler } from './middleware/errorHandler';
 
@@ -231,6 +232,7 @@ app.use('/api/polls', pollsRoutes);
 app.use('/api/reels', reelsRoutes);
 app.use('/api/raids', raidsRoutes);
 app.use('/api/brand-kit', brandKitRoutes);
+app.use('/api/sessions', sessionsRoutes);
 
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString(), version: '2.0.0' });
