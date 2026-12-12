@@ -52,11 +52,26 @@ export function TopNav({ page, setPage, isLive, setIsLive }: {
 // ═══════════════════════════════════════════════════════════════════════════════
 // WATCH PARTY
 // ═══════════════════════════════════════════════════════════════════════════════
-const YT_VIDEOS = [
+type YTVideoItem = { id: string; title: string; channel: string; live: boolean };
+
+const YT_VIDEOS: YTVideoItem[] = [
   { id:'dQw4w9WgXcQ', title:'Washington Classic 2026 — LIVE', channel:'DOMINO Entertainment', live:true },
   { id:'9bZkp7q19f0', title:'Cali Bones × VibeN\'Bones Championship', channel:'DOMINO Entertainment', live:false },
   { id:'jNQXAC9IVRw', title:'AIverse Podcast — AI Tools 2026', channel:'AIverse', live:false },
 ];
+
+function extractYTId(input: string): string | null {
+  const clean = input.trim();
+  const patterns = [
+    /(?:youtube\.com\/watch\?.*v=|youtu\.be\/|youtube\.com\/embed\/)([A-Za-z0-9_-]{11})/,
+    /^([A-Za-z0-9_-]{11})$/,
+  ];
+  for (const p of patterns) {
+    const m = clean.match(p);
+    if (m) return m[1];
+  }
+  return null;
+}
 
 interface TwistOption { label: string; votes: number; }
 interface TwistPoll { question: string; options: TwistOption[]; open: boolean; winner: string | null; }
@@ -80,11 +95,31 @@ export function WatchPartyPage() {
   const [twistBurst, setTwistBurst] = useState(false);
   const [scrubTime, setScrubTime] = useState(0);
   const [duration, setDuration] = useState(0);
+  const [customQueue, setCustomQueue] = useState<YTVideoItem[]>(() => {
+    try { const raw = localStorage.getItem('sw-party-queue'); return raw ? (JSON.parse(raw) as YTVideoItem[]) : []; } catch { return []; }
+  });
+  const [addUrl, setAddUrl] = useState('');
   const ytPlayerRef = useRef<YTPlayer | null>(null);
   const scrubIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const viewers = useViewers();
   const partyRoom = `watchparty:${activeVideo.id}`;
   const fmtVideoTime = (s: number) => `${String(Math.floor(s/60)).padStart(2,'0')}:${String(Math.floor(s%60)).padStart(2,'0')}`;
+  const videoQueue = [...YT_VIDEOS, ...customQueue];
+
+  useEffect(() => { try { localStorage.setItem('sw-party-queue', JSON.stringify(customQueue)); } catch {} }, [customQueue]);
+
+  const addCustomVideo = () => {
+    const id = extractYTId(addUrl);
+    if (!id) return;
+    if (videoQueue.some(v => v.id === id)) { setAddUrl(''); return; }
+    setCustomQueue(q => [...q, { id, title: `YouTube ${id}`, channel: 'Custom', live: false }]);
+    setAddUrl('');
+  };
+
+  const removeCustomVideo = (id: string) => {
+    setCustomQueue(q => q.filter(v => v.id !== id));
+    if (activeVideo.id === id) setActiveVideo(YT_VIDEOS[0]);
+  };
 
   useEffect(() => {
     setScrubTime(0);
@@ -292,17 +327,24 @@ export function WatchPartyPage() {
 
         <Card style={{ padding:14 }}>
           <Lbl>QUEUE</Lbl>
-          {YT_VIDEOS.map(v => (
-            <div key={v.id} onClick={() => setActiveVideo(v)} style={{ display:'flex', alignItems:'center', gap:12, padding:'9px 11px', borderRadius:9, border:`1px solid ${activeVideo.id===v.id?C.gold:C.border}`, background:activeVideo.id===v.id?C.goldSoft:'transparent', cursor:'pointer', marginBottom:6, transition:'all .18s' }}>
-              <div style={{ width:60, aspectRatio:'16/9', background:C.bg3, borderRadius:6, display:'flex', alignItems:'center', justifyContent:'center', fontSize:18, flexShrink:0 }}>{v.live?'🔴':'▶'}</div>
-              <div style={{ flex:1, minWidth:0 }}>
+          {videoQueue.map(v => (
+            <div key={v.id} style={{ display:'flex', alignItems:'center', gap:12, padding:'9px 11px', borderRadius:9, border:`1px solid ${activeVideo.id===v.id?C.gold:C.border}`, background:activeVideo.id===v.id?C.goldSoft:'transparent', marginBottom:6, transition:'all .18s' }}>
+              <div onClick={() => setActiveVideo(v)} style={{ width:60, aspectRatio:'16/9', background:C.bg3, borderRadius:6, display:'flex', alignItems:'center', justifyContent:'center', fontSize:18, flexShrink:0, cursor:'pointer' }}>{v.live?'🔴':'▶'}</div>
+              <div onClick={() => setActiveVideo(v)} style={{ flex:1, minWidth:0, cursor:'pointer' }}>
                 <div style={{ fontSize:12, fontWeight:600, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{v.title}</div>
                 <div style={{ fontSize:10, color:C.ghost }}>{v.channel}</div>
               </div>
               {v.live && <Badge color={C.crimson}><LiveDot size={5}/>LIVE</Badge>}
               {activeVideo.id===v.id && <Badge color={C.gold}>NOW</Badge>}
+              {v.channel === 'Custom' && (
+                <button onClick={() => removeCustomVideo(v.id)} style={{ background:'none', border:'none', color:C.ghost, cursor:'pointer', fontSize:14, padding:'0 4px', flexShrink:0 }}>✕</button>
+              )}
             </div>
           ))}
+          <div style={{ display:'flex', gap:6, marginTop:8 }}>
+            <Inp value={addUrl} onChange={e => setAddUrl(e.target.value)} onKeyDown={e => e.key==='Enter' && addCustomVideo()} placeholder="YouTube URL or video ID" style={{ flex:1, fontSize:11 }} />
+            <Btn size="sm" onClick={addCustomVideo}>+ ADD</Btn>
+          </div>
         </Card>
       </div>
       <div style={{ position:'sticky', top:90 }}><Chat height={620} /></div>
@@ -1878,6 +1920,8 @@ export function AnalyticsPage({ tipTotal }: { tipTotal:number }) {
   const [grossCents, setGrossCents] = useState(0);
   const [creatorCents, setCreatorCents] = useState(0);
   const [liveTipTotal, setLiveTipTotal] = useState(tipTotal);
+  const [subRevenueCents, setSubRevenueCents] = useState(0);
+  const [subscriberCount, setSubscriberCount] = useState<number|null>(null);
 
   useEffect(() => {
     const token = localStorage.getItem('token');
@@ -1890,6 +1934,8 @@ export function AnalyticsPage({ tipTotal }: { tipTotal:number }) {
           setGrossCents(d.data.revenue.grossCents);
           setCreatorCents(d.data.revenue.creatorCents);
           setLiveTipTotal(d.data.revenue.tipTotal);
+          if (d.data.revenue.subRevenueCents !== undefined) setSubRevenueCents(d.data.revenue.subRevenueCents);
+          if (d.data.subscriberCount !== undefined) setSubscriberCount(d.data.subscriberCount as number);
         }
       })
       .catch(() => {});
@@ -1900,13 +1946,15 @@ export function AnalyticsPage({ tipTotal }: { tipTotal:number }) {
   const displayGross   = grossCents   > 0 ? `$${(grossCents/100).toFixed(2)}`   : `$${tG.toLocaleString()}`;
   const displayCreator = creatorCents > 0 ? `$${(creatorCents/100).toFixed(2)}` : `$${tC.toLocaleString()}`;
   const displayTips    = `$${(liveTipTotal/100).toFixed(2)}`;
+  const displaySubs    = subscriberCount !== null ? String(subscriberCount) : '—';
+  const displaySubRev  = subRevenueCents > 0 ? `$${(subRevenueCents/100).toFixed(2)}` : '$1,240';
 
   return (
     <div style={{ animation:'fadeUp .35s ease' }}>
       <div style={{ fontFamily:"'Bebas Neue'", fontSize:24, letterSpacing:'.08em', color:C.gold, marginBottom:4 }}>📊 ANALYTICS DASHBOARD</div>
       <div style={{ fontSize:10, color:C.ghost, fontFamily:"'IBM Plex Mono'", marginBottom:16 }}>Real-time · 90/10 enforced</div>
       <div style={{ display:'grid', gridTemplateColumns:'repeat(4,1fr)', gap:10, marginBottom:16 }}>
-        {[['GROSS',displayGross,C.gold],['CREATOR',displayCreator,C.emerald],['PEAK','890',C.sky],['TIPS',displayTips,C.amber]].map(([l,v,c]) => (
+        {[['GROSS',displayGross,C.gold],['CREATOR',displayCreator,C.emerald],['SUBS',displaySubs,C.sky],['TIPS',displayTips,C.amber]].map(([l,v,c]) => (
           <Card key={String(l)} style={{ padding:14 }}>
             <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, color:String(c) }}>{v}</div>
             <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'", fontWeight:700 }}>{l}</div>
@@ -1943,7 +1991,7 @@ export function AnalyticsPage({ tipTotal }: { tipTotal:number }) {
         </Card>
       </div>
       <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:16, marginBottom:16 }}>
-        <Card><Lbl>MONETIZATION</Lbl>{[['Tips',`$${(tipTotal/100).toFixed(2)}`,C.amber],['Subscriptions','$1,240',C.violet],['Pay-per-view','$595',C.gold]].map(([k,v,c]) => <MV key={String(k)} label={String(k)} value={String(v)} color={String(c)} />)}</Card>
+        <Card><Lbl>MONETIZATION</Lbl>{[['Tips',`$${(tipTotal/100).toFixed(2)}`,C.amber],['Subscriptions',displaySubRev,C.violet],['Pay-per-view','$595',C.gold]].map(([k,v,c]) => <MV key={String(k)} label={String(k)} value={String(v)} color={String(c)} />)}</Card>
         <Card><Lbl>CHAT ENGAGEMENT</Lbl>{[['Msgs/hr','1,240',C.sky],['Languages','6',C.violet],['Translations','840',C.emerald],['Tip-click rate','4.2%',C.amber]].map(([k,v,c]) => <MV key={String(k)} label={String(k)} value={String(v)} color={String(c)} />)}</Card>
         <Card><Lbl>STREAM QUALITY</Lbl>{[['Bitrate','2,500 kbps',C.emerald],['FPS','60',C.emerald],['CPU','38%',C.sky],['Buffer','98%',C.emerald]].map(([k,v,c]) => <MV key={String(k)} label={String(k)} value={String(v)} color={String(c)} />)}</Card>
       </div>
@@ -3408,25 +3456,16 @@ interface RoomListener {
 
 const ROOM_COLORS = [C.gold, C.sky, C.violet, C.emerald, C.rose, C.amber, C.cyan];
 
-const INIT_SPEAKERS: RoomSpeaker[] = [
-  { id:1, name:'SwanyThree',   role:'HOST',    muted:false, speaking:true,  level:0.7, color:C.gold },
-  { id:2, name:'@jaybird_live',role:'SPEAKER', muted:false, speaking:false, level:0,   color:C.sky },
-  { id:3, name:'@queenb_x',   role:'CO-HOST', muted:true,  speaking:false, level:0,   color:C.violet },
-];
-
-const INIT_LISTENERS: RoomListener[] = [
-  { id:4, name:'@crunchtime99', raised:true  },
-  { id:5, name:'@lowkey_fan',   raised:false },
-  { id:6, name:'@drip_official',raised:true  },
-  { id:7, name:'@west_coast_K', raised:false },
-  { id:8, name:'@vibe_check99', raised:false },
-  { id:9, name:'@oldschool_D',  raised:false },
-];
 
 export function AudioRoomPage() {
+  const app = useApp();
   const [roomActive, setRoomActive] = useState(false);
-  const [roomTitle, setRoomTitle] = useState('');
-  const [roomTopic, setRoomTopic] = useState('');
+  const [roomTitle, setRoomTitle] = useState(() => {
+    try { return localStorage.getItem('sw-audioroom-title') || ''; } catch { return ''; }
+  });
+  const [roomTopic, setRoomTopic] = useState(() => {
+    try { return localStorage.getItem('sw-audioroom-topic') || ''; } catch { return ''; }
+  });
   const [myRole, setMyRole] = useState<'HOST'|'SPEAKER'|'LISTENER'>('HOST');
   const [muted, setMuted] = useState(false);
   const [speakers, setSpeakers] = useState<RoomSpeaker[]>([]);
@@ -3434,8 +3473,11 @@ export function AudioRoomPage() {
   const [reactions, setReactions] = useState<{ id:number; emoji:string; x:number }[]>([]);
   const [raised, setRaised] = useState(false);
   const [selectedSpeaker, setSelectedSpeaker] = useState<number|null>(null);
-  const [listenerCount] = useState(24);
+  const [listenerCount] = useState(0);
   const [roomId] = useState(() => `room_${Date.now()}`);
+
+  useEffect(() => { try { localStorage.setItem('sw-audioroom-title', roomTitle); } catch {} }, [roomTitle]);
+  useEffect(() => { try { localStorage.setItem('sw-audioroom-topic', roomTopic); } catch {} }, [roomTopic]);
 
   useEffect(() => {
     if (!roomActive) return;
@@ -3466,8 +3508,9 @@ export function AudioRoomPage() {
 
   const startRoom = () => {
     if (!roomTitle.trim()) return;
-    setSpeakers(INIT_SPEAKERS);
-    setListeners(INIT_LISTENERS);
+    const hostName = app?.username || 'Host';
+    setSpeakers([{ id: Date.now(), name: hostName, role: 'HOST', muted: false, speaking: false, level: 0, color: C.gold }]);
+    setListeners([]);
     setRoomActive(true);
     setMyRole('HOST');
     setMuted(false);
