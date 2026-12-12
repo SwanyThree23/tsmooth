@@ -3054,7 +3054,7 @@ export function SchedulePage() {
     if (!token) return;
     fetch('/api/schedule', { headers: { Authorization:`Bearer ${token}` } })
       .then(r => r.json())
-      .then(d => { if (d.success && d.data.length > 0) setStreams(d.data.map((s: { id:string; title:string; description:string; start_time:string; duration_mins:number; platforms:string[]; tier:string; registered_count:number }) => ({ id:s.id, title:s.title, description:s.description, start:new Date(s.start_time), durationMins:s.duration_mins, platforms:s.platforms, tier:s.tier as 'public'|'members'|'private', registered:s.registered_count }))); })
+      .then(d => { if (d.success && Array.isArray(d.data)) setStreams(d.data.map((s: { id:string; title:string; description:string; start_time:string; duration_mins:number; platforms:string[]; tier:string; registered_count:number }) => ({ id:s.id, title:s.title, description:s.description, start:new Date(s.start_time), durationMins:s.duration_mins, platforms:s.platforms, tier:s.tier as 'public'|'members'|'private', registered:s.registered_count }))); })
       .catch(() => {});
   }, [token]);
 
@@ -3270,7 +3270,7 @@ export function SubscribersPage() {
     if (!token) return;
     fetch('/api/subscriptions', { headers: { Authorization:`Bearer ${token}` } })
       .then(r => r.json())
-      .then(d => { if (d.success && d.data.length > 0) setSubs(d.data); })
+      .then(d => { if (d.success && Array.isArray(d.data)) setSubs(d.data); })
       .catch(() => {});
   }, [token]);
 
@@ -3756,7 +3756,7 @@ export function ClipsPage() {
     fetch('/api/clips', { headers: { Authorization: `Bearer ${token}` } })
       .then(r => r.json())
       .then(d => {
-        if (d.success && d.data.length > 0) {
+        if (d.success && Array.isArray(d.data)) {
           setClips(d.data.map((c: { id: number; title: string; stream_title: string; stream_date: string; duration_secs: number; in_pct: number; out_pct: number; published: boolean; pinned?: boolean }) => ({
             id: String(c.id), title: c.title, streamTitle: c.stream_title,
             streamDate: new Date(c.stream_date).toLocaleDateString(),
@@ -4239,7 +4239,7 @@ const DEMO_NOTIFS: NotifItem[] = [
 ];
 
 export function NotificationsPage() {
-  const [notifs, setNotifs] = useState<NotifItem[]>(DEMO_NOTIFS);
+  const [notifs, setNotifs] = useState<NotifItem[]>([]);
   const [filter, setFilter] = useState<NotifType|'all'>('all');
   const [socketLive, setSocketLive] = useState(false);
 
@@ -5155,7 +5155,7 @@ export function RecordingsPage() {
     fetch(`/api/recordings?streamKey=${encodeURIComponent(key)}`, { headers: { Authorization: `Bearer ${token}` } })
       .then(r => r.ok ? r.json() : null)
       .then((d: { data: Array<{ id:string; started_at:string; ended_at:string|null; chunk_count:number; total_bytes:number; retain_until:string|null }> } | null) => {
-        if (!d?.data?.length) return;
+        if (!d?.data) return;
         const now = Date.now();
         setRecordings(d.data.map(r => ({
           id: r.id,
