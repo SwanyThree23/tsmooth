@@ -1976,8 +1976,8 @@ export function AnalyticsPage({ tipTotal }: { tipTotal:number }) {
         </Card>
       </div>
       <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:16, marginBottom:16 }}>
-        <Card><Lbl>MONETIZATION</Lbl>{[['Tips',`$${(tipTotal/100).toFixed(2)}`,C.amber],['Subscriptions',displaySubRev,C.violet],['Pay-per-view','$595',C.gold]].map(([k,v,c]) => <MV key={String(k)} label={String(k)} value={String(v)} color={String(c)} />)}</Card>
-        <Card><Lbl>CHAT ENGAGEMENT</Lbl>{[['Msgs/hr','1,240',C.sky],['Languages','6',C.violet],['Translations','840',C.emerald],['Tip-click rate','4.2%',C.amber]].map(([k,v,c]) => <MV key={String(k)} label={String(k)} value={String(v)} color={String(c)} />)}</Card>
+        <Card><Lbl>MONETIZATION</Lbl>{[['Tips',`$${(tipTotal/100).toFixed(2)}`,C.amber],['Subscriptions',displaySubRev,C.violet],['Pay-per-view','—',C.gold]].map(([k,v,c]) => <MV key={String(k)} label={String(k)} value={String(v)} color={String(c)} />)}</Card>
+        <Card><Lbl>CHAT ENGAGEMENT</Lbl>{[['Msgs/hr','—',C.sky],['Languages','—',C.violet],['Translations','—',C.emerald],['Tip-click rate','—',C.amber]].map(([k,v,c]) => <MV key={String(k)} label={String(k)} value={String(v)} color={String(c)} />)}</Card>
         <Card><Lbl>STREAM QUALITY</Lbl>{[['Bitrate','2,500 kbps',C.emerald],['FPS','60',C.emerald],['CPU','38%',C.sky],['Buffer','98%',C.emerald]].map(([k,v,c]) => <MV key={String(k)} label={String(k)} value={String(v)} color={String(c)} />)}</Card>
       </div>
 
@@ -5921,7 +5921,7 @@ export function ScenesPage() {
   const [newLayout, setNewLayout] = useState<SceneLayout>('1');
   const [editId, setEditId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
-  const isLive = false;
+  const isLive = !!localStorage.getItem('activeStreamId');
 
   useEffect(() => {
     try { localStorage.setItem('sw-scenes', JSON.stringify(scenes)); } catch {}
