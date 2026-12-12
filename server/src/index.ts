@@ -49,6 +49,8 @@ import aiBgRoutes from './routes/aibg';
 import goalRoutes from './routes/goal';
 import chatCommandsRoutes from './routes/chatcommands';
 import qaRoutes from './routes/qa';
+import pollsRoutes from './routes/polls';
+import reelsRoutes from './routes/reels';
 
 import { errorHandler } from './middleware/errorHandler';
 
@@ -150,6 +152,17 @@ io.on('connection', (socket) => {
     if (data.roomId) socket.to(data.roomId).emit('qa:question', data);
   });
 
+  // Polls: host launches → relay to all viewers; vote tallies → relay to host
+  socket.on('poll:launch', (data: { roomId?: string; pollId?: string; question?: string; options?: string[] }) => {
+    if (data.roomId) socket.to(data.roomId).emit('poll:launch', data);
+  });
+  socket.on('poll:vote', (data: { roomId?: string; pollId?: string; counts?: number[] }) => {
+    if (data.roomId) socket.to(data.roomId).emit('poll:results', data);
+  });
+  socket.on('poll:close', (data: { roomId?: string; pollId?: string }) => {
+    if (data.roomId) socket.to(data.roomId).emit('poll:close', data);
+  });
+
   // Streaming events
   socket.on('stream:status', (data) => { io.emit('stream:status', data); });
   socket.on('viewer:count', (data) => { io.emit('viewer:count', data); });
@@ -207,6 +220,8 @@ app.use('/api/ai/background', aiBgRoutes);
 app.use('/api/goal', goalRoutes);
 app.use('/api/chat-commands', chatCommandsRoutes);
 app.use('/api/qa', qaRoutes);
+app.use('/api/polls', pollsRoutes);
+app.use('/api/reels', reelsRoutes);
 
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString(), version: '2.0.0' });

@@ -30,6 +30,37 @@ export default function WatchPage() {
   const [qaQuestion, setQaQuestion] = useState('');
   const [qaSent, setQaSent] = useState(false);
   const [qaError, setQaError] = useState('');
+  const [activePoll, setActivePoll] = useState<{ id:string; question:string; options:string[]; counts:number[] } | null>(null);
+  const [myVote, setMyVote] = useState<number|null>(null);
+
+  useEffect(() => {
+    if (!streamKey) return;
+    const fetchPoll = async () => {
+      try {
+        const r = await fetch(`/api/polls/${encodeURIComponent(streamKey)}`);
+        if (r.ok) { const d = await r.json() as { data: typeof activePoll }; setActivePoll(d.data); }
+      } catch {}
+    };
+    fetchPoll();
+    const iv = setInterval(fetchPoll, 10000);
+    return () => clearInterval(iv);
+  }, [streamKey]);
+
+  const castVote = async (optIdx: number) => {
+    if (!activePoll || myVote !== null || !streamKey) return;
+    setMyVote(optIdx);
+    const viewerId = (() => { try { return localStorage.getItem('sw-viewer-id') || `v-${Math.random().toString(36).slice(2)}`; } catch { return 'anon'; } })();
+    try { localStorage.setItem('sw-viewer-id', viewerId); } catch {}
+    try {
+      await fetch(`/api/polls/${encodeURIComponent(streamKey)}/${activePoll.id}/vote`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ optionIdx: optIdx, viewerId }),
+      });
+      const r = await fetch(`/api/polls/${encodeURIComponent(streamKey)}`);
+      if (r.ok) { const d = await r.json() as { data: typeof activePoll }; setActivePoll(d.data); }
+    } catch {}
+  };
+
   const submitQuestion = async () => {
     if (!qaQuestion.trim() || !nameSet || !streamKey) return;
     setQaError('');
@@ -144,6 +175,45 @@ export default function WatchPage() {
             <div style={{ fontSize: 15, fontWeight: 700, color: C.snow }}>{streamKey}</div>
             <div style={{ fontSize: 11, color: C.ghost, marginTop: 4 }}>SeeWhy LIVE · seewhylive.online</div>
           </div>
+          {/* Live Poll */}
+          {activePoll && (
+            <div style={{ margin: '0 18px 14px', background: '#1A1830', border: `1px solid #2E2940`, borderRadius: 10, padding: 14 }}>
+              <div style={{ fontSize: 10, fontWeight: 700, color: '#9591AA', letterSpacing: '.1em', fontFamily: "'IBM Plex Mono'", marginBottom: 10 }}>🗳 LIVE POLL</div>
+              <div style={{ fontSize: 12, fontWeight: 700, color: '#F4F2FF', marginBottom: 10, lineHeight: 1.4 }}>{activePoll.question}</div>
+              {myVote === null ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {activePoll.options.map((opt, i) => (
+                    <button key={i} onClick={() => castVote(i)} style={{ background: '#12111F', border: `1px solid #2E2940`, borderRadius: 7, padding: '8px 12px', color: '#F4F2FF', fontSize: 12, cursor: 'pointer', textAlign: 'left' }}>
+                      {opt}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {activePoll.options.map((opt, i) => {
+                    const total = activePoll.counts.reduce((a, v) => a + v, 0);
+                    const pct = total > 0 ? Math.round(activePoll.counts[i] / total * 100) : 0;
+                    const isMyVote = i === myVote;
+                    return (
+                      <div key={i}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 3 }}>
+                          <span style={{ fontSize: 11, color: isMyVote ? '#F5C842' : '#9591AA' }}>{isMyVote ? '✓ ' : ''}{opt}</span>
+                          <span style={{ fontSize: 10, color: '#F5C842', fontFamily: "'IBM Plex Mono'", fontWeight: 700 }}>{pct}%</span>
+                        </div>
+                        <div style={{ background: '#12111F', borderRadius: 4, height: 6 }}>
+                          <div style={{ width: `${pct}%`, height: '100%', background: isMyVote ? '#F5C842' : '#38C4F5', borderRadius: 4, transition: 'width .4s ease' }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                  <div style={{ fontSize: 9, color: '#9591AA', textAlign: 'center', marginTop: 4 }}>
+                    {activePoll.counts.reduce((a, v) => a + v, 0)} votes
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Q&A section */}
           <div style={{ margin: '0 18px 18px', background: '#1A1830', border: `1px solid #2E2940`, borderRadius: 10, padding: 14 }}>
             <div style={{ fontSize: 10, fontWeight: 700, color: '#9591AA', letterSpacing: '.1em', fontFamily: "'IBM Plex Mono'", marginBottom: 10 }}>🙋 ASK THE HOST</div>

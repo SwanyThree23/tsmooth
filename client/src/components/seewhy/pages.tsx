@@ -423,6 +423,20 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
     { id:'qa1', user:'VibeCheck_K', question:'Who is favored to win the second match tonight?', answered:false, pinned:false },
     { id:'qa2', user:'DominoFan99', question:'What do the numbers on the tiles mean?', answered:false, pinned:true },
   ]);
+  const [pollQ, setPollQ] = useState('');
+  const [pollOpts, setPollOpts] = useState(['', '', '', '']);
+  const [pollActive, setPollActive] = useState(false);
+  const [pollVotes, setPollVotes] = useState([0, 0, 0, 0]);
+
+  useEffect(() => {
+    if (!pollActive) return;
+    const activeOptCount = pollOpts.filter(o => o.trim()).length;
+    const iv = setInterval(() => {
+      setPollVotes(vs => vs.map((v, i) => i < activeOptCount ? v + Math.floor(Math.random() * 3) : v));
+    }, 1800);
+    return () => clearInterval(iv);
+  }, [pollActive, pollOpts]);
+
   const selectBackdrop = (id: string) => {
     setActiveBackdrop(id);
     setBackdropSynced(false);
@@ -821,6 +835,58 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
             <div style={{ flex:1, background:C.bg3, borderRadius:8, padding:'8px 12px', fontFamily:"'IBM Plex Mono'", fontSize:11, color:C.gold }}>https://seewhy.live/join/sw-live-001{isPrivate?' 🔒':''}</div>
             <Btn size="sm" variant="ghost" onClick={() => setShowShare(true)}>📤</Btn>
           </div>
+        </Card>
+
+        <Card style={{ padding:13 }}>
+          <Lbl>🗳 VIEWER POLL</Lbl>
+          {pollActive ? (
+            <div style={{ marginTop:8 }}>
+              <div style={{ fontSize:11, color:C.snow, marginBottom:10, fontWeight:600 }}>{pollQ}</div>
+              {pollOpts.filter(o => o.trim()).map((opt, i) => {
+                const total = pollVotes.reduce((a,v) => a+v, 0);
+                const pct = total > 0 ? Math.round(pollVotes[i] / total * 100) : 0;
+                return (
+                  <div key={i} style={{ marginBottom:8 }}>
+                    <div style={{ display:'flex', justifyContent:'space-between', marginBottom:3 }}>
+                      <span style={{ fontSize:10, color:C.ghost }}>{opt}</span>
+                      <span style={{ fontSize:10, color:C.amber, fontFamily:"'IBM Plex Mono'", fontWeight:700 }}>{pollVotes[i]} · {pct}%</span>
+                    </div>
+                    <div style={{ background:C.bg3, borderRadius:4, height:8 }}>
+                      <div style={{ width:`${pct}%`, height:'100%', background:C.amber, borderRadius:4, transition:'width .4s ease' }} />
+                    </div>
+                  </div>
+                );
+              })}
+              <div style={{ fontSize:9, color:C.dim, textAlign:'center', marginBottom:8 }}>{pollVotes.reduce((a,v)=>a+v,0)} total votes</div>
+              <Btn variant="ghost" full size="sm" onClick={() => {
+                const token = localStorage.getItem('token');
+                const streamKey = localStorage.getItem('sw-stream-key');
+                if (token && streamKey) {
+                  fetch(`/api/polls/${encodeURIComponent(streamKey)}/close`, { method:'PATCH', headers:{ Authorization:`Bearer ${token}` } }).catch(()=>{});
+                }
+                setPollActive(false); setPollVotes([0,0,0,0]); setPollQ(''); setPollOpts(['','','','']);
+              }}>✕ Close Poll</Btn>
+            </div>
+          ) : (
+            <div style={{ marginTop:8 }}>
+              <Inp value={pollQ} onChange={e => setPollQ(e.target.value)} placeholder="Poll question…" style={{ marginBottom:8 }} />
+              {pollOpts.map((opt, i) => (
+                <Inp key={i} value={opt} onChange={e => setPollOpts(os => os.map((o,j) => j===i?e.target.value:o))} placeholder={`Option ${i+1}${i >= 2?' (optional)':''}`} style={{ marginBottom:6 }} />
+              ))}
+              <Btn variant="amber" full size="sm" disabled={!pollQ.trim() || pollOpts.filter(o=>o.trim()).length < 2} onClick={() => {
+                const token = localStorage.getItem('token');
+                const streamKey = localStorage.getItem('sw-stream-key');
+                if (token && streamKey) {
+                  fetch(`/api/polls/${encodeURIComponent(streamKey)}`, {
+                    method:'POST',
+                    headers:{ 'Content-Type':'application/json', Authorization:`Bearer ${token}` },
+                    body: JSON.stringify({ question: pollQ.trim(), options: pollOpts.filter(o => o.trim()) }),
+                  }).catch(()=>{});
+                }
+                setPollActive(true);
+              }} style={{ marginTop:4 }}>🗳 Launch Poll</Btn>
+            </div>
+          )}
         </Card>
       </div>
       <div style={{ display:'flex', flexDirection:'column', gap:14 }}>
@@ -2916,6 +2982,53 @@ export function SubscribersPage() {
         ))}
       </div>
 
+      {/* Subscriber Milestones */}
+      {(() => {
+        const MILESTONES = [
+          { count:10,    icon:'🌱', label:'Seedling',   desc:'First 10 fans'    },
+          { count:50,    icon:'🌿', label:'Growing',    desc:'50 community'      },
+          { count:100,   icon:'💫', label:'Influencer', desc:'100 subscribers'  },
+          { count:500,   icon:'🏆', label:'Creator',    desc:'500 strong'        },
+          { count:1000,  icon:'💎', label:'Elite',      desc:'1K milestone'     },
+          { count:5000,  icon:'👑', label:'Royalty',    desc:'5K fans'           },
+          { count:10000, icon:'🌟', label:'Icon',       desc:'10K legend'        },
+        ];
+        const total = activeSubs.length;
+        const nextMilestone = MILESTONES.find(m => m.count > total);
+        return (
+          <Card>
+            <div style={{ display:'flex', alignItems:'center', gap:10, marginBottom:14 }}>
+              <Lbl>SUBSCRIBER MILESTONES</Lbl>
+              {nextMilestone && <span style={{ fontSize:9, color:C.amber, fontFamily:"'IBM Plex Mono'" }}>Next: {nextMilestone.label} @ {nextMilestone.count} · {nextMilestone.count - total} to go</span>}
+            </div>
+            <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
+              {MILESTONES.map(m => {
+                const unlocked = total >= m.count;
+                return (
+                  <div key={m.count} title={m.desc} style={{ display:'flex', flexDirection:'column', alignItems:'center', gap:4, padding:'10px 12px', background:unlocked?`${C.gold}14`:C.bg3, border:`1px solid ${unlocked?C.gold+'44':C.border}`, borderRadius:10, minWidth:68, flex:'0 0 auto', opacity:unlocked?1:0.5, transition:'all .2s' }}>
+                    <span style={{ fontSize:22, filter:unlocked?'none':'grayscale(1)' }}>{m.icon}</span>
+                    <div style={{ fontSize:9, fontWeight:700, color:unlocked?C.gold:C.dim, fontFamily:"'IBM Plex Mono'", textAlign:'center' }}>{m.label}</div>
+                    <div style={{ fontSize:8, color:C.dim, textAlign:'center' }}>{m.count >= 1000 ? `${m.count/1000}K` : m.count}</div>
+                    {unlocked && <div style={{ width:8, height:8, borderRadius:99, background:C.emerald }} />}
+                  </div>
+                );
+              })}
+            </div>
+            {nextMilestone && (
+              <div style={{ marginTop:12 }}>
+                <div style={{ display:'flex', justifyContent:'space-between', marginBottom:4 }}>
+                  <span style={{ fontSize:9, color:C.dim }}>Progress to {nextMilestone.label}</span>
+                  <span style={{ fontSize:9, color:C.amber, fontFamily:"'IBM Plex Mono'" }}>{total} / {nextMilestone.count}</span>
+                </div>
+                <div style={{ background:C.bg3, borderRadius:4, height:7, overflow:'hidden' }}>
+                  <div style={{ width:`${Math.min(100, (total / nextMilestone.count) * 100).toFixed(1)}%`, height:'100%', background:`linear-gradient(90deg, ${C.gold}, ${C.amber})`, borderRadius:4, transition:'width .6s ease' }} />
+                </div>
+              </div>
+            )}
+          </Card>
+        );
+      })()}
+
       {/* Filters */}
       <div style={{ display:'flex', gap:8, alignItems:'center', flexWrap:'wrap' }}>
         <div style={{ display:'flex', gap:4 }}>
@@ -3295,6 +3408,10 @@ export function ClipsPage() {
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [previewPlaying, setPreviewPlaying] = useState(false);
   const [autoHighlightsOpen, setAutoHighlightsOpen] = useState(false);
+  const [reelIds, setReelIds] = useState<string[]>([]);
+  const [showReelBuilder, setShowReelBuilder] = useState(false);
+  const [reelName, setReelName] = useState('');
+  const [reelSaved, setReelSaved] = useState(false);
 
   useEffect(() => {
     if (!token) return;
@@ -3447,6 +3564,7 @@ export function ClipsPage() {
                   <Btn size="sm" variant="ghost" onClick={() => setEditing(isEditing ? null : clip.id)}>✂ {isEditing ? 'Done' : 'Trim'}</Btn>
                   {!clip.published && <Btn size="sm" variant="emerald" onClick={() => updateClip(clip.id, { published: true })}>▶ Publish</Btn>}
                   <Btn size="sm" variant="ghost" onClick={() => navigator.clipboard.writeText(`https://seewhylive.online/clip/${clip.id}`)}>📤 Share</Btn>
+                  <button className="sw-inline" onClick={() => setReelIds(ids => ids.includes(clip.id) ? ids.filter(i=>i!==clip.id) : [...ids, clip.id])} style={{ background:reelIds.includes(clip.id)?`${C.amber}22`:C.bg3, border:`1px solid ${reelIds.includes(clip.id)?C.amber:C.border}`, color:reelIds.includes(clip.id)?C.amber:C.ghost, borderRadius:7, padding:'4px 9px', fontSize:11, cursor:'pointer', fontWeight:700 }}>{reelIds.includes(clip.id)?'🎞 ✓':'🎞'}</button>
                   <Btn size="sm" variant="ghost" style={{ color:C.crimson }} onClick={() => {
                     setClips(cs => cs.filter(c => c.id !== clip.id));
                     if (token) fetch(`/api/clips/${clip.id}`, { method:'DELETE', headers:{ Authorization:`Bearer ${token}` } }).catch(()=>{});
@@ -3464,6 +3582,56 @@ export function ClipsPage() {
           <div style={{ fontSize:14, color:C.ghost, marginBottom:6 }}>No clips yet</div>
           <div style={{ fontSize:11, color:C.dim }}>Mark moments using ✂ AI MOMENTS in the AURA page during your next stream</div>
         </div>
+      )}
+
+      {/* Reel builder */}
+      {reelIds.length > 0 && (
+        <Card style={{ border:`1px solid ${C.amber}44`, background:`${C.amber}06` }}>
+          <div style={{ display:'flex', alignItems:'center', gap:10, marginBottom:showReelBuilder?12:0 }}>
+            <span style={{ fontSize:16 }}>🎞</span>
+            <div style={{ flex:1 }}>
+              <div style={{ fontSize:12, fontWeight:700, color:C.amber }}>Highlight Reel — {reelIds.length} clip{reelIds.length>1?'s':''}</div>
+              {!showReelBuilder && <div style={{ fontSize:10, color:C.dim }}>Click Build Reel to arrange and save</div>}
+            </div>
+            <Btn size="sm" variant="amber" onClick={() => setShowReelBuilder(r => !r)}>{showReelBuilder ? '✕ Collapse' : '🎬 Build Reel'}</Btn>
+            <button className="sw-inline" onClick={() => { setReelIds([]); setShowReelBuilder(false); setReelName(''); }} style={{ background:'transparent', border:'none', color:C.dim, cursor:'pointer', fontSize:14, padding:'0 4px' }}>✕</button>
+          </div>
+          {showReelBuilder && (
+            <>
+              <Inp value={reelName} onChange={e => setReelName(e.target.value)} placeholder="Name your reel…" style={{ marginBottom:12 }} />
+              <div style={{ display:'flex', flexDirection:'column', gap:6, marginBottom:12 }}>
+                {reelIds.map((rid, idx) => {
+                  const clip = clips.find(c => c.id === rid);
+                  if (!clip) return null;
+                  return (
+                    <div key={rid} style={{ display:'flex', alignItems:'center', gap:8, background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'8px 12px' }}>
+                      <span style={{ fontSize:12, color:C.dim, fontFamily:"'IBM Plex Mono'", width:18, flexShrink:0 }}>{idx+1}</span>
+                      <span style={{ flex:1, fontSize:12, color:C.snow, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{clip.title}</span>
+                      <span style={{ fontSize:10, color:C.dim }}>{(() => { const t = Math.round(clip.durationSecs*(clip.outPct-clip.inPct)/100); return `${Math.floor(t/60)}:${String(t%60).padStart(2,'0')}`; })()}</span>
+                      <div style={{ display:'flex', gap:3, flexShrink:0 }}>
+                        <button className="sw-inline" disabled={idx===0} onClick={() => setReelIds(ids => { const a=[...ids]; [a[idx-1],a[idx]]=[a[idx],a[idx-1]]; return a; })} style={{ background:'transparent', border:`1px solid ${C.border}`, borderRadius:5, padding:'2px 6px', fontSize:10, color:C.ghost, cursor:'pointer', opacity:idx===0?0.3:1 }}>↑</button>
+                        <button className="sw-inline" disabled={idx===reelIds.length-1} onClick={() => setReelIds(ids => { const a=[...ids]; [a[idx],a[idx+1]]=[a[idx+1],a[idx]]; return a; })} style={{ background:'transparent', border:`1px solid ${C.border}`, borderRadius:5, padding:'2px 6px', fontSize:10, color:C.ghost, cursor:'pointer', opacity:idx===reelIds.length-1?0.3:1 }}>↓</button>
+                        <button className="sw-inline" onClick={() => setReelIds(ids => ids.filter(i=>i!==rid))} style={{ background:'transparent', border:`1px solid ${C.border}`, borderRadius:5, padding:'2px 6px', fontSize:10, color:C.crimson, cursor:'pointer' }}>✕</button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <div style={{ display:'flex', gap:8 }}>
+                <Btn variant="amber" full disabled={!reelName.trim()} onClick={() => {
+                  const totalSecs = reelIds.reduce((sum, rid) => { const c = clips.find(x=>x.id===rid); return sum + (c ? Math.round(c.durationSecs*(c.outPct-c.inPct)/100) : 0); }, 0);
+                  if (token) {
+                    fetch('/api/reels', { method:'POST', headers:{ 'Content-Type':'application/json', Authorization:`Bearer ${token}` }, body: JSON.stringify({ title: reelName.trim(), clipIds: reelIds }) }).catch(()=>{});
+                  }
+                  try { localStorage.setItem('sw-reels', JSON.stringify([...(JSON.parse(localStorage.getItem('sw-reels')||'[]') as unknown[]), { name: reelName.trim(), clipIds: reelIds, totalSecs, savedAt: Date.now() }])); } catch {}
+                  setReelSaved(true); setTimeout(() => { setReelSaved(false); setShowReelBuilder(false); setReelIds([]); setReelName(''); }, 2000);
+                }}>
+                  {reelSaved ? '✓ Reel Saved!' : `💾 Save Reel (${reelIds.length} clips)`}
+                </Btn>
+              </div>
+            </>
+          )}
+        </Card>
       )}
     </div>
   );
