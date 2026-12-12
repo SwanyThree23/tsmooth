@@ -44,6 +44,36 @@ router.get('/tiers', async (req: Request, res: Response, next: NextFunction) => 
   } catch (error) { next(error); }
 });
 
+router.get('/', authenticate, async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const userId = req.user!.id;
+    const { rows } = await pool.query(
+      `SELECT vs.id,
+              COALESCE(u.display_name, u.username) AS "user",
+              vs.tier,
+              vs.created_at AS since,
+              vs.amount_cents AS monthly_cents,
+              vs.amount_cents AS ltv,
+              vs.active
+       FROM viewer_subscriptions vs
+       JOIN users u ON u.id = vs.viewer_user_id
+       WHERE vs.creator_user_id = $1
+       ORDER BY vs.created_at DESC`,
+      [userId]
+    );
+    const data = rows.map(r => ({
+      id: r.id,
+      user: r.user as string,
+      tier: r.tier as 'Fan' | 'Supporter' | 'Ride or Die',
+      since: (r.since as Date).toISOString(),
+      monthlyCents: parseInt(r.monthly_cents as string, 10),
+      ltv: parseInt(r.ltv as string, 10),
+      active: r.active as boolean,
+    }));
+    res.json({ success: true, data });
+  } catch (err) { next(err); }
+});
+
 router.get('/my', authenticate, async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const viewerId = req.user!.id;
