@@ -42,7 +42,7 @@ router.post('/rotate', async (req: AuthRequest, res: Response, next: NextFunctio
   } catch (err) { next(err); }
 });
 
-router.get('/test', async (req: AuthRequest, res: Response, next: NextFunction) => {
+router.get('/test', async (_req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const start = Date.now();
     let mediaMtxOk = false;

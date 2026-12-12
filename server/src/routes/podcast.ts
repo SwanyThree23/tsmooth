@@ -105,8 +105,8 @@ Format the script as a natural conversation with clear speaker labels. Make it e
       throw createError('Failed to generate script', 500);
     }
 
-    const scriptData = await scriptResponse.json();
-    const script = scriptData.choices[0]?.message?.content || '';
+    const scriptData = await scriptResponse.json() as { choices?: { message?: { content?: string } }[] };
+    const script = scriptData.choices?.[0]?.message?.content || '';
 
     res.json({
       success: true,

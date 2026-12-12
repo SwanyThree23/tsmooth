@@ -51,12 +51,12 @@ router.post('/chat', async (req: AuthRequest, res: Response, next: NextFunction)
       throw createError(`OpenRouter API error: ${error}`, response.status);
     }
 
-    const data = await response.json();
+    const data = await response.json() as { choices?: { message?: { content?: string } }[]; usage?: unknown };
 
     res.json({
       success: true,
       data: {
-        message: data.choices[0]?.message?.content || 'No response',
+        message: data.choices?.[0]?.message?.content || 'No response',
         usage: data.usage,
       },
     });
@@ -280,8 +280,9 @@ router.post('/whisper/transcribe', async (req: AuthRequest, res: Response, next:
         throw createError(`Whisper API error: ${err}`, response.status);
       }
 
-      const data = await response.json();
-      return res.json({ success: true, data: { text: data.text, language: data.language } });
+      const data = await response.json() as { text?: string; language?: string };
+      res.json({ success: true, data: { text: data.text, language: data.language } });
+      return;
     }
 
     // Option B: Use OpenRouter with a transcription-capable model
@@ -302,11 +303,12 @@ router.post('/whisper/transcribe', async (req: AuthRequest, res: Response, next:
           }],
         }),
       });
-      const data = await response.json();
-      return res.json({
+      const data = await response.json() as { choices?: { message?: { content?: string } }[] };
+      res.json({
         success: true,
         data: { text: data.choices?.[0]?.message?.content || 'Transcription unavailable', language: language || 'en' },
       });
+      return;
     }
 
     throw createError('No transcription service configured. Set OPENAI_API_KEY or OPENROUTER_API_KEY.', 500);

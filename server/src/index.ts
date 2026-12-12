@@ -234,12 +234,12 @@ app.use('/api/raids', raidsRoutes);
 app.use('/api/brand-kit', brandKitRoutes);
 app.use('/api/sessions', sessionsRoutes);
 
-app.get('/api/health', (req, res) => {
+app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString(), version: '2.0.0' });
 });
 
 if (process.env.NODE_ENV === 'production') {
-  app.get('*', (req, res) => {
+  app.get('*', (_req, res) => {
     res.sendFile(path.join(__dirname, '../public/index.html'));
   });
 }

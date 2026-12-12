@@ -76,7 +76,7 @@ router.post('/', authenticate, async (req: AuthRequest, res: Response, next: Nex
 });
 
 // List watch parties
-router.get('/', authenticate, async (req: AuthRequest, res: Response, next: NextFunction) => {
+router.get('/', authenticate, async (_req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const parties = await prisma.watchParty.findMany({
       where: { isLive: true },
@@ -125,11 +125,11 @@ router.post('/:roomCode/join', authenticate, async (req: AuthRequest, res: Respo
       throw createError('Watch party is full', 400);
     }
 
-    const existing = party.members.find(m => m.userId === req.user!.id);
+    const existing = party.members.find((m: { userId: string; role: string }) => m.userId === req.user!.id);
     if (existing) {
-      // Re-generate token for existing member
       const token = getLiveKitToken(party.roomCode, req.user!.email, existing.role === 'host');
-      return res.json({ success: true, data: { ...party, liveKitToken: token, liveKitUrl: process.env.LIVEKIT_URL } });
+      res.json({ success: true, data: { ...party, liveKitToken: token, liveKitUrl: process.env.LIVEKIT_URL } });
+      return;
     }
 
     const token = getLiveKitToken(party.roomCode, req.user!.email, false);
