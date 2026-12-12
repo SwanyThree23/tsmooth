@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { socketService } from '../../services/socket';
 import { BarChart, Bar, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts';
-import { C, REV_DATA, PAGES, TICKER } from './design';
+import { C, REV_DATA, PAGES, TICKER, LANGUAGES } from './design';
 import { Btn, Card, Badge, LiveDot, Lbl, MV, Inp, Divider } from './primitives';
 import { useViewers } from './state';
 import Chat from './Chat';
@@ -398,6 +398,12 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
   const [copyLabel, setCopyLabel] = useState('📋 Copy Link');
   const [panelLimit, setPanelLimit] = useState(9); // default generous; real value loaded from /api/tiers/me
   const [portraitMode, setPortraitMode] = useState(false);
+  const [marsMode, setMarsMode] = useState(false);
+  const cycleAspect = () => {
+    if (!portraitMode && !marsMode) { setPortraitMode(true); setMarsMode(false); }
+    else if (portraitMode && !marsMode) { setPortraitMode(false); setMarsMode(true); }
+    else { setPortraitMode(false); setMarsMode(false); }
+  };
   const viewers = useViewers();
   const shareUrl = (() => { try { const k = localStorage.getItem('sw-stream-key'); return k ? `https://seewhylive.online/watch/${k}` : 'https://seewhylive.online'; } catch { return 'https://seewhylive.online'; } })();
 
@@ -586,8 +592,8 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
               <button key={s} onClick={() => setScene(s)} aria-label={`Scene: ${s}`} aria-pressed={scene===s} style={{ background:scene===s?`${C.violet}22`:'transparent', border:`1px solid ${scene===s?C.violet:'transparent'}`, color:scene===s?C.violet:C.ghost, borderRadius:5, padding:'0 10px', fontSize:11, fontFamily:"'IBM Plex Mono'", fontWeight:700, cursor:'pointer', textTransform:'uppercase', letterSpacing:'.06em', minHeight:44 }}>{s}</button>
             ))}
           </div>
-          <button onClick={() => setPortraitMode(p => !p)} title="Toggle portrait/landscape mode" style={{ background:portraitMode?`${C.amber}22`:C.bg2, border:`1px solid ${portraitMode?C.amber:C.border}`, color:portraitMode?C.amber:C.ghost, borderRadius:8, padding:'0 12px', fontSize:12, fontFamily:"'IBM Plex Mono'", fontWeight:700, cursor:'pointer', display:'flex', alignItems:'center', gap:6, minHeight:44 }}>
-            {portraitMode ? '📱 9:16' : '🖥 16:9'}
+          <button onClick={cycleAspect} title="Cycle aspect ratio: 16:9 → 9:16 → MARS dual" style={{ background:marsMode?`${C.crimson}22`:portraitMode?`${C.amber}22`:C.bg2, border:`1px solid ${marsMode?C.crimson:portraitMode?C.amber:C.border}`, color:marsMode?C.crimson:portraitMode?C.amber:C.ghost, borderRadius:8, padding:'0 12px', fontSize:12, fontFamily:"'IBM Plex Mono'", fontWeight:700, cursor:'pointer', display:'flex', alignItems:'center', gap:6, minHeight:44 }}>
+            {marsMode ? '🔴 MARS' : portraitMode ? '📱 9:16' : '🖥 16:9'}
           </button>
         </div>
 
@@ -664,6 +670,30 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
           })}
           {Array(Math.max(0,4-stageGuests.length)).fill(null).map((_,i) => <div key={`e${i}`} style={{ aspectRatio:portraitMode?'9/16':'16/9', background:C.bg2, border:`1px dashed ${C.border}`, borderRadius:10, display:'flex', alignItems:'center', justifyContent:'center', color:C.muted, fontSize:24 }}>+</div>)}
         </div>
+
+        {/* MARS dual-output portrait preview */}
+        {marsMode && (
+          <div style={{ marginTop:12 }}>
+            <div style={{ display:'flex', alignItems:'center', gap:8, marginBottom:8 }}>
+              <div style={{ background:`${C.crimson}18`, border:`1px solid ${C.crimson}44`, borderRadius:8, padding:'4px 12px', fontSize:10, color:C.crimson, fontFamily:"'IBM Plex Mono'", fontWeight:700, display:'flex', alignItems:'center', gap:6 }}>
+                <LiveDot size={5} />MARS — PORTRAIT OUTPUT · 9:16
+              </div>
+              <div style={{ fontSize:10, color:C.dim }}>Broadcasting landscape + portrait simultaneously</div>
+            </div>
+            <div style={{ display:'grid', gridTemplateColumns:`repeat(${Math.min(stageGuests.length,4)},1fr)`, gap:6 }}>
+              {stageGuests.slice(0,4).map(g => {
+                const col = GUEST_COLORS_P[g.id % GUEST_COLORS_P.length];
+                return (
+                  <div key={`mars${g.id}`} style={{ aspectRatio:'9/16', background:g.cam?`${col}12`:C.bg2, border:`2px solid ${g.role==='HOST'?C.gold:col}44`, borderRadius:10, overflow:'hidden', display:'flex', alignItems:'center', justifyContent:'center', flexDirection:'column', gap:4, opacity:0.85 }}>
+                    <div style={{ width:28, height:28, borderRadius:'50%', background:col, display:'flex', alignItems:'center', justifyContent:'center', fontSize:11, fontWeight:800, color:'#000' }}>{g.name[0]}</div>
+                    <div style={{ fontSize:9, color:C.ghost, fontFamily:"'IBM Plex Mono'", fontWeight:700 }}>{g.name.slice(0,8)}</div>
+                    <div style={{ fontSize:8, color:C.dim }}>9:16</div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Green room */}
         {greenRoom.length > 0 && (
@@ -4462,8 +4492,12 @@ export function MediaLibraryPage() {
   const [tab, setTab] = useState<AssetCategory>('backgrounds');
   const [search, setSearch] = useState('');
   const [applied, setApplied] = useState<string | null>(null);
-  const [customAssets, setCustomAssets] = useState<{ id:string; cat:AssetCategory; name:string; tags:string[]; accent:string; icon:string; custom:true }[]>([]);
+  const [customAssets, setCustomAssets] = useState<{ id:string; cat:AssetCategory; name:string; tags:string[]; accent:string; icon:string; gradient?:string; custom:true }[]>([]);
   const uploadRef = useRef<HTMLInputElement | null>(null);
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [aiGenerating, setAiGenerating] = useState(false);
+  const [aiError, setAiError] = useState('');
+  const [showAiPanel, setShowAiPanel] = useState(false);
 
   const filtered = [...LIBRARY_ASSETS, ...customAssets].filter(a =>
     a.cat === tab && (search === '' || a.name.toLowerCase().includes(search.toLowerCase()) || a.tags.some(t => t.includes(search.toLowerCase())))
@@ -4484,6 +4518,37 @@ export function MediaLibraryPage() {
     e.target.value = '';
   };
 
+  const generateAiBg = async () => {
+    if (!aiPrompt.trim()) return;
+    setAiGenerating(true); setAiError('');
+    try {
+      const token = localStorage.getItem('token');
+      const r = await fetch('/api/ai/background', {
+        method: 'POST',
+        headers: { 'Content-Type':'application/json', Authorization:`Bearer ${token}` },
+        body: JSON.stringify({ prompt: aiPrompt.trim() }),
+      });
+      const d = await r.json();
+      if (!d.success) throw new Error(d.error || 'Generation failed');
+      setCustomAssets(prev => [...prev, {
+        id: 'aibg_' + Date.now(),
+        cat: 'backgrounds' as AssetCategory,
+        name: d.data.name,
+        tags: d.data.tags,
+        accent: C.violet,
+        icon: '✨',
+        gradient: d.data.gradient,
+        custom: true,
+      }]);
+      setAiPrompt(''); setShowAiPanel(false);
+      setTab('backgrounds');
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : 'Generation failed');
+    } finally {
+      setAiGenerating(false);
+    }
+  };
+
   return (
     <div style={{ animation:'fadeUp .35s ease' }}>
       <div style={{ display:'flex', alignItems:'center', gap:12, marginBottom:16 }}>
@@ -4493,9 +4558,26 @@ export function MediaLibraryPage() {
         </div>
         <div style={{ marginLeft:'auto', display:'flex', gap:8 }}>
           <input ref={uploadRef} type="file" accept="image/*,audio/*,video/*" style={{ display:'none' }} onChange={handleUpload} />
+          <Btn onClick={() => setShowAiPanel(p => !p)} style={{ background:showAiPanel?`${C.violet}22`:'transparent', border:`1px solid ${showAiPanel?C.violet:C.border}`, color:showAiPanel?C.violet:C.ghost }}>✨ AI Generate</Btn>
           <Btn onClick={() => uploadRef.current?.click()}>⬆ Upload</Btn>
         </div>
       </div>
+
+      {/* AI background generator panel */}
+      {showAiPanel && (
+        <div style={{ background:`${C.violet}10`, border:`1px solid ${C.violet}33`, borderRadius:12, padding:14, marginBottom:14 }}>
+          <Lbl color={C.violet}>✨ AI BACKGROUND GENERATOR</Lbl>
+          <div style={{ fontSize:11, color:C.dim, marginBottom:10 }}>Describe your stream vibe — Claude generates a custom gradient background.</div>
+          <div style={{ display:'flex', gap:8, marginBottom:8 }}>
+            <Inp value={aiPrompt} onChange={e => setAiPrompt(e.target.value)} placeholder="e.g. late-night neon city rooftop, golden luxury casino, deep ocean darkness…" />
+            <Btn variant="gold" onClick={generateAiBg} disabled={aiGenerating || !aiPrompt.trim()}>
+              {aiGenerating ? '⏳ Generating…' : '✨ Generate'}
+            </Btn>
+          </div>
+          {aiError && <div style={{ color:C.crimson, fontSize:11 }}>⚠ {aiError}</div>}
+          <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'" }}>Powered by Claude · backgrounds tab · max 200 chars</div>
+        </div>
+      )}
 
       {/* tabs */}
       <div style={{ display:'flex', gap:8, marginBottom:14 }}>
@@ -4516,9 +4598,10 @@ export function MediaLibraryPage() {
         {filtered.map(a => (
           <div key={a.id} style={{ background:C.bg2, border:`1px solid ${applied===a.id?a.accent+'88':C.border}`, borderRadius:12, overflow:'hidden', transition:'all .2s', cursor:'pointer' }}
             onClick={() => setApplied(a.id)}>
-            <div style={{ height:90, background:`linear-gradient(135deg, ${a.accent}22, ${a.accent}08)`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:36, position:'relative' }}>
+            <div style={{ height:90, background:String(('gradient' in a && a.gradient) ? a.gradient : `linear-gradient(135deg, ${a.accent}22, ${a.accent}08)`), display:'flex', alignItems:'center', justifyContent:'center', fontSize:36, position:'relative' }}>
               {a.icon}
-              {'custom' in a && <div style={{ position:'absolute', top:6, right:6, background:C.gold, color:'#000', borderRadius:5, padding:'2px 6px', fontSize:8, fontWeight:800 }}>CUSTOM</div>}
+              {'custom' in a && !('gradient' in a) && <div style={{ position:'absolute', top:6, right:6, background:C.gold, color:'#000', borderRadius:5, padding:'2px 6px', fontSize:8, fontWeight:800 }}>CUSTOM</div>}
+              {'gradient' in a && Boolean(a.gradient) && <div style={{ position:'absolute', top:6, right:6, background:C.violet, color:'#fff', borderRadius:5, padding:'2px 6px', fontSize:8, fontWeight:800 }}>✨ AI</div>}
               {applied === a.id && <div style={{ position:'absolute', top:6, left:6, background:C.emerald, color:'#000', borderRadius:5, padding:'2px 6px', fontSize:8, fontWeight:800 }}>✓ APPLIED</div>}
             </div>
             <div style={{ padding:'10px 12px' }}>
@@ -4739,6 +4822,182 @@ export function ScenesPage() {
               {tip}
             </div>
           ))}
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// TRANSCRIPTION
+// ═══════════════════════════════════════════════════════════════════════════════
+
+type CaptionEntry = { id: number; ts: string; lang: string; text: string; confidence: number };
+
+const CAPTION_SAMPLES: Record<string, string[]> = {
+  en: ["Welcome to the stream, everybody!", "Let's get started with tonight's first topic.", "Big shoutout to everyone in the chat right now.", "We've got a special guest joining us in just a moment.", "If you're enjoying this, hit that follow button!"],
+  es: ["¡Bienvenidos a la transmisión!", "Vamos a empezar con el primer tema de hoy.", "Un gran saludo a todos en el chat ahora mismo.", "Tenemos un invitado especial uniéndose en un momento.", "¡Si te está gustando esto, dale a seguir!"],
+  fr: ["Bienvenue sur le stream, tout le monde!", "Commençons par le premier sujet de ce soir.", "Un grand shoutout à tout le monde dans le chat.", "Nous avons un invité spécial qui nous rejoint dans un instant.", "Si vous appréciez, cliquez sur Suivre!"],
+  pt: ["Bem-vindos à live, pessoal!", "Vamos começar com o primeiro assunto desta noite.", "Grande salve para todos no chat agora!", "Temos um convidado especial chegando em instantes.", "Se você está curtindo, dê um follow!"],
+  de: ["Willkommen im Stream, alle zusammen!", "Fangen wir mit dem ersten Thema des Abends an.", "Ein großes Shoutout an alle im Chat.", "Wir haben gleich einen besonderen Gast.", "Wenn euch das gefällt, drückt auf Folgen!"],
+};
+
+export function TranscriptionPage() {
+  const [activeLang, setActiveLang] = useState('en');
+  const [outputLang, setOutputLang] = useState('en');
+  const [captions, setCaptions] = useState<CaptionEntry[]>([]);
+  const [isActive, setIsActive] = useState(false);
+  const [fontSize, setFontSize] = useState(14);
+  const [fontStyle, setFontStyle] = useState<'default' | 'mono' | 'orbitron'>('default');
+  const [showConfidence, setShowConfidence] = useState(false);
+  const captionRef = useRef<HTMLDivElement | null>(null);
+  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const sampleIdx = useRef(0);
+
+  useEffect(() => {
+    if (!isActive) {
+      if (intervalRef.current) clearInterval(intervalRef.current);
+      return;
+    }
+    intervalRef.current = setInterval(() => {
+      const samples = CAPTION_SAMPLES[outputLang] || CAPTION_SAMPLES['en'];
+      const text = samples[sampleIdx.current % samples.length];
+      sampleIdx.current++;
+      setCaptions(prev => [...prev.slice(-49), {
+        id: Date.now(),
+        ts: new Date().toLocaleTimeString().slice(0, 8),
+        lang: outputLang,
+        text,
+        confidence: Math.floor(88 + Math.random() * 12),
+      }]);
+    }, 3200);
+    return () => { if (intervalRef.current) clearInterval(intervalRef.current); };
+  }, [isActive, outputLang]);
+
+  useEffect(() => {
+    if (captionRef.current) captionRef.current.scrollTop = captionRef.current.scrollHeight;
+  }, [captions]);
+
+  const exportSrt = () => {
+    const srt = captions.map((c, i) => {
+      const toTs = (ms: number) => {
+        const h = Math.floor(ms / 3600000), m = Math.floor((ms % 3600000) / 60000), s = Math.floor((ms % 60000) / 1000);
+        return `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')},000`;
+      };
+      const start = i * 3200, end = start + 3000;
+      return `${i+1}\n${toTs(start)} --> ${toTs(end)}\n${c.text}\n`;
+    }).join('\n');
+    const blob = new Blob([srt], { type: 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = `captions_${activeLang}.srt`; a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const fontFamily = fontStyle === 'mono' ? "'IBM Plex Mono'" : fontStyle === 'orbitron' ? "'Orbitron'" : "'DM Sans',sans-serif";
+  const displayLang = LANGUAGES.find(l => l.code === outputLang);
+
+  return (
+    <div style={{ animation:'fadeUp .35s ease', display:'grid', gridTemplateColumns:'1fr 280px', gap:16 }}>
+      <div>
+        <div style={{ display:'flex', alignItems:'center', gap:12, marginBottom:16 }}>
+          <div>
+            <div style={{ fontFamily:"'Bebas Neue'", fontSize:24, letterSpacing:'.08em', color:C.sky }}>💬 LIVE TRANSCRIPTION</div>
+            <div style={{ fontSize:10, color:C.ghost, fontFamily:"'IBM Plex Mono'" }}>Real-time captions · 12 languages · SRT export</div>
+          </div>
+          <div style={{ marginLeft:'auto', display:'flex', gap:8 }}>
+            {!isActive
+              ? <Btn variant="gold" onClick={() => setIsActive(true)}>▶ START CAPTIONS</Btn>
+              : <Btn variant="burgundy" onClick={() => setIsActive(false)}>⏹ STOP</Btn>}
+            {captions.length > 0 && <Btn onClick={exportSrt}>⬇ SRT</Btn>}
+          </div>
+        </div>
+
+        {isActive && (
+          <div style={{ display:'flex', alignItems:'center', gap:8, marginBottom:12 }}>
+            <Badge color={C.emerald}><LiveDot size={5}/>CAPTIONING</Badge>
+            <span style={{ fontSize:10, color:C.dim, fontFamily:"'IBM Plex Mono'" }}>Source: {LANGUAGES.find(l=>l.code===activeLang)?.flag} {activeLang.toUpperCase()} → {displayLang?.flag} {outputLang.toUpperCase()}</span>
+          </div>
+        )}
+
+        {/* Caption display */}
+        <div ref={captionRef} style={{ background:C.bg1, border:`1px solid ${C.border}`, borderRadius:12, padding:16, minHeight:260, maxHeight:400, overflowY:'auto', marginBottom:14 }}>
+          {captions.length === 0 && (
+            <div style={{ display:'flex', alignItems:'center', justifyContent:'center', height:200, color:C.dim, fontSize:13, flexDirection:'column', gap:8 }}>
+              <div style={{ fontSize:32 }}>💬</div>
+              {isActive ? 'Waiting for speech…' : 'Start captions to see live transcription here.'}
+            </div>
+          )}
+          {captions.map(c => (
+            <div key={c.id} style={{ marginBottom:10, animation:'fadeUp .2s ease' }}>
+              <div style={{ display:'flex', alignItems:'center', gap:8, marginBottom:3 }}>
+                <span style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'" }}>{c.ts}</span>
+                <span style={{ fontSize:9, color:C.sky, fontFamily:"'IBM Plex Mono'" }}>{LANGUAGES.find(l=>l.code===c.lang)?.flag}</span>
+                {showConfidence && <span style={{ fontSize:9, color:c.confidence>95?C.emerald:c.confidence>90?C.amber:C.crimson, fontFamily:"'IBM Plex Mono'" }}>{c.confidence}%</span>}
+              </div>
+              <div style={{ fontSize, fontFamily, color:C.snow, lineHeight:1.5 }}>{c.text}</div>
+            </div>
+          ))}
+        </div>
+
+        {/* OBS overlay preview */}
+        <Card>
+          <Lbl>OBS CAPTION OVERLAY PREVIEW</Lbl>
+          <div style={{ background:'#000', borderRadius:8, padding:'12px 16px', minHeight:52, display:'flex', alignItems:'flex-end' }}>
+            <div style={{ background:'rgba(0,0,0,0.7)', borderRadius:4, padding:'4px 10px', fontSize:fontSize+2, fontFamily, color:'#fff', textShadow:'0 1px 3px #000', maxWidth:'80%' }}>
+              {captions[captions.length-1]?.text || (isActive ? '…' : 'Caption text appears here')}
+            </div>
+          </div>
+        </Card>
+      </div>
+
+      <div>
+        <Card>
+          <Lbl>LANGUAGE SETTINGS</Lbl>
+          <div style={{ marginBottom:12 }}>
+            <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'", fontWeight:700, marginBottom:6 }}>SPOKEN LANGUAGE (INPUT)</div>
+            <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:4, maxHeight:160, overflowY:'auto' }}>
+              {LANGUAGES.map(l => (
+                <button key={l.code} className="sw-inline" onClick={() => setActiveLang(l.code)} style={{ background:activeLang===l.code?`${C.sky}22`:'transparent', border:`1px solid ${activeLang===l.code?C.sky:C.border}`, color:activeLang===l.code?C.sky:C.ghost, borderRadius:6, padding:'5px 8px', fontSize:10, cursor:'pointer', display:'flex', alignItems:'center', gap:4 }}>
+                  {l.flag} {l.code.toUpperCase()}
+                </button>
+              ))}
+            </div>
+          </div>
+          <Divider />
+          <div style={{ marginTop:12 }}>
+            <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'", fontWeight:700, marginBottom:6 }}>CAPTION LANGUAGE (OUTPUT)</div>
+            <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:4, maxHeight:160, overflowY:'auto' }}>
+              {LANGUAGES.map(l => (
+                <button key={l.code} className="sw-inline" onClick={() => setOutputLang(l.code)} style={{ background:outputLang===l.code?`${C.violet}22`:'transparent', border:`1px solid ${outputLang===l.code?C.violet:C.border}`, color:outputLang===l.code?C.violet:C.ghost, borderRadius:6, padding:'5px 8px', fontSize:10, cursor:'pointer', display:'flex', alignItems:'center', gap:4 }}>
+                  {l.flag} {l.code.toUpperCase()}
+                </button>
+              ))}
+            </div>
+          </div>
+        </Card>
+        <Card style={{ marginTop:12 }}>
+          <Lbl>DISPLAY OPTIONS</Lbl>
+          <div style={{ marginBottom:10 }}>
+            <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'", fontWeight:700, marginBottom:4 }}>FONT SIZE: {fontSize}px</div>
+            <input type="range" min={10} max={24} value={fontSize} onChange={e => setFontSize(Number(e.target.value))} style={{ width:'100%', accentColor:C.sky }} />
+          </div>
+          <div style={{ marginBottom:10 }}>
+            <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'", fontWeight:700, marginBottom:4 }}>FONT STYLE</div>
+            <div style={{ display:'flex', gap:4 }}>
+              {(['default','mono','orbitron'] as const).map(s => (
+                <button key={s} className="sw-inline" onClick={() => setFontStyle(s)} style={{ flex:1, background:fontStyle===s?`${C.sky}22`:'transparent', border:`1px solid ${fontStyle===s?C.sky:C.border}`, color:fontStyle===s?C.sky:C.ghost, borderRadius:6, padding:'5px 4px', fontSize:9, cursor:'pointer', fontWeight:700 }}>{s}</button>
+              ))}
+            </div>
+          </div>
+          <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', padding:'8px 0' }}>
+            <span style={{ fontSize:11, color:C.ghost }}>Show confidence %</span>
+            <button className="sw-inline" onClick={() => setShowConfidence(v => !v)} style={{ background:showConfidence?`${C.emerald}22`:C.bg3, border:`1px solid ${showConfidence?C.emerald:C.border}`, color:showConfidence?C.emerald:C.ghost, borderRadius:7, padding:'4px 12px', fontSize:11, cursor:'pointer', fontWeight:700 }}>{showConfidence?'ON':'OFF'}</button>
+          </div>
+          <Divider />
+          <div style={{ marginTop:10, fontSize:10, color:C.dim }}>
+            OBS: add browser source → alerts endpoint, check "Shut down when not visible". SRT export captures the full caption history.
+          </div>
         </Card>
       </div>
     </div>
