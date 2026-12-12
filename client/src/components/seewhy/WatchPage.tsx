@@ -32,6 +32,8 @@ export default function WatchPage() {
   const [qaError, setQaError] = useState('');
   const [activePoll, setActivePoll] = useState<{ id:string; question:string; options:string[]; counts:number[] } | null>(null);
   const [myVote, setMyVote] = useState<number|null>(null);
+  const [showShare, setShowShare] = useState(false);
+  const [shareCopied, setShareCopied] = useState(false);
 
   useEffect(() => {
     if (!streamKey) return;
@@ -113,6 +115,7 @@ export default function WatchPage() {
 
   return (
     <div style={{ minHeight: '100vh', background: C.bg0, color: C.snow, fontFamily: "'DM Sans',sans-serif", display: 'flex', flexDirection: 'column' }}>
+      <style>{`@keyframes slideUp{from{transform:translateY(100%);opacity:0}to{transform:translateY(0);opacity:1}}`}</style>
       {/* Header */}
       <div style={{ background: C.bg1, borderBottom: `1px solid ${C.border}`, padding: '12px 20px', display: 'flex', alignItems: 'center', gap: 12 }}>
         <div style={{ fontSize: 16, fontWeight: 800, color: C.gold }}>SeeWhy LIVE</div>
@@ -145,7 +148,54 @@ export default function WatchPage() {
             </div>
           )}
         </div>
+        <button
+          onClick={() => setShowShare(s => !s)}
+          style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:7, padding:'3px 10px', fontSize:10, color:C.ghost, cursor:'pointer', display:'flex', alignItems:'center', gap:4 }}
+        >
+          ↗ Share
+        </button>
       </div>
+
+      {showShare && (() => {
+        const shareUrl = `https://seewhylive.online/watch/${streamKey ?? ''}`;
+        const shareText = `Watch live on SeeWhy LIVE 🎥 ${shareUrl}`;
+        const platforms = [
+          { label:'Instagram',  icon:'📸', href:null, color:'#E1306C' },
+          { label:'TikTok',     icon:'◈',  href:`https://www.tiktok.com/`, color:'#69C9D0' },
+          { label:'X / Twitter',icon:'✕',  href:`https://twitter.com/intent/tweet?text=${encodeURIComponent(shareText)}`, color:'#1DA1F2' },
+          { label:'Facebook',   icon:'ƒ',  href:`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(shareUrl)}`, color:'#1877F2' },
+          { label:'WhatsApp',   icon:'◎',  href:`https://wa.me/?text=${encodeURIComponent(shareText)}`, color:'#25D366' },
+          { label:'YouTube',    icon:'▶',  href:`https://youtube.com/`, color:'#FF0000' },
+          { label:'Snapchat',   icon:'👻', href:null, color:'#FFFC00' },
+        ];
+        const copyLink = async () => {
+          try { await navigator.clipboard.writeText(shareUrl); setShareCopied(true); setTimeout(() => setShareCopied(false), 2000); } catch {}
+        };
+        return (
+          <div style={{ position:'fixed', inset:0, background:'rgba(0,0,0,0.6)', zIndex:200, display:'flex', alignItems:'flex-end', justifyContent:'center' }} onClick={() => setShowShare(false)}>
+            <div onClick={e => e.stopPropagation()} style={{ background:'#1A1826', border:`1px solid #2E2940`, borderRadius:'18px 18px 0 0', padding:'20px 20px 32px', width:'100%', maxWidth:500, animation:'slideUp .25s ease' }}>
+              <div style={{ width:36, height:4, background:'#2E2940', borderRadius:99, margin:'0 auto 18px' }} />
+              <div style={{ fontSize:14, fontWeight:700, color:'#F5F4FA', marginBottom:16, textAlign:'center' }}>Share this stream</div>
+              <div style={{ display:'grid', gridTemplateColumns:'repeat(4,1fr)', gap:12, marginBottom:20 }}>
+                {platforms.map(p => (
+                  <a key={p.label} href={p.href ?? '#'} target={p.href ? '_blank' : undefined} rel="noopener noreferrer"
+                     onClick={p.href ? undefined : (e) => e.preventDefault()}
+                     style={{ display:'flex', flexDirection:'column', alignItems:'center', gap:6, padding:'10px 4px', background:`${p.color}14`, border:`1px solid ${p.color}33`, borderRadius:12, textDecoration:'none', cursor:'pointer' }}>
+                    <span style={{ fontSize:22 }}>{p.icon}</span>
+                    <span style={{ fontSize:9, color:'#9591AA', fontWeight:600 }}>{p.label.split(' ')[0]}</span>
+                  </a>
+                ))}
+              </div>
+              <div style={{ display:'flex', gap:8, alignItems:'center', background:'#13111E', border:`1px solid #2E2940`, borderRadius:10, padding:'10px 14px' }}>
+                <span style={{ flex:1, fontSize:11, color:'#38C4F5', fontFamily:"'IBM Plex Mono'", overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{shareUrl}</span>
+                <button onClick={copyLink} style={{ background:shareCopied?'rgba(74,222,128,0.14)':'rgba(255,255,255,0.08)', border:`1px solid ${shareCopied?'#4ADE80':'#2E2940'}`, borderRadius:7, padding:'5px 12px', fontSize:11, color:shareCopied?'#4ADE80':'#9591AA', cursor:'pointer', fontWeight:700, flexShrink:0 }}>
+                  {shareCopied ? '✓ Copied' : '📋 Copy'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       <div style={{ flex: 1, display: 'flex', gap: 0, minHeight: 0 }}>
         {/* Player */}
