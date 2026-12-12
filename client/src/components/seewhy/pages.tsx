@@ -468,24 +468,6 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
   const viewers = useViewers();
   const shareUrl = (() => { try { const k = localStorage.getItem('sw-stream-key'); return k ? `https://seewhylive.online/watch/${k}` : 'https://seewhylive.online'; } catch { return 'https://seewhylive.online'; } })();
 
-  // Poll RTMP ingest status from stream key stored by Studio
-  useEffect(() => {
-    const token = localStorage.getItem('token');
-    const key = localStorage.getItem('sw-stream-key');
-    if (!token || !key) return;
-    const check = async () => {
-      try {
-        const res = await fetch(`/api/ingest/status?key=${encodeURIComponent(key)}`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (res.ok) { const { data } = await res.json(); setRtmpLive(data.live ?? false); }
-      } catch { /* ignore */ }
-    };
-    check();
-    const iv = setInterval(check, 3000);
-    return () => clearInterval(iv);
-  }, []);
-
   // Fetch tier limits
   useEffect(() => {
     const token = localStorage.getItem('token');
@@ -594,24 +576,25 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
     setRaidSending(false);
   };
 
-  // Poll RTMP ingest status from stream key stored by Studio
+  // Poll RTMP ingest status and real stage bitrate
   useEffect(() => {
     const token = localStorage.getItem('token');
     const key = localStorage.getItem('sw-stream-key');
     if (!token || !key) return;
     const check = async () => {
       try {
-        const res = await fetch(`/api/ingest/status?key=${encodeURIComponent(key)}`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (res.ok) { const { data } = await res.json(); setRtmpLive(data.live ?? false); }
+        const [statusRes, statsRes] = await Promise.all([
+          fetch(`/api/ingest/status?key=${encodeURIComponent(key)}`, { headers: { Authorization: `Bearer ${token}` } }),
+          fetch(`/api/ingest/stats/${encodeURIComponent(key)}`, { headers: { Authorization: `Bearer ${token}` } }),
+        ]);
+        if (statusRes.ok) { const { data } = await statusRes.json(); setRtmpLive(data.live ?? false); }
+        if (statsRes.ok) { const { data } = await statsRes.json(); if (data.bitrate > 0) setBitrateSim(data.bitrate); }
       } catch { /* ignore */ }
     };
     check();
     const iv = setInterval(check, 3000);
     return () => clearInterval(iv);
   }, []);
-
 
   // Tick every 2s to refresh green room join-time display
   useEffect(() => { const iv = setInterval(() => setTick(t => t + 1), 2000); return () => clearInterval(iv); }, []);
@@ -621,11 +604,8 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
       setGuests(gs => gs.map(g => ({
         ...g,
         speaking: g.cam && !g.muted && Math.random() > 0.75,
-        bitrate: g.cam ? Math.floor(350 + Math.random() * 550) : 0,
-        latency: g.cam ? Math.floor(30 + Math.random() * 140) : 0,
         audioLevel: g.cam && !g.muted ? Math.random() * 0.7 + 0.05 : 0,
       })));
-      setBitrateSim(b => Math.max(3800, Math.min(6500, b + Math.floor(Math.random() * 400 - 200))));
     }, 2500);
     return () => clearInterval(iv);
   }, []);
@@ -1763,7 +1743,7 @@ export function DestinationsPage() {
         headers: { Authorization: `Bearer ${token}` },
       }).catch(() => {});
     }
-    setDests(ds => ds.map(d => d.id===id?{...d,enabled:!d.enabled,bitrate:!d.enabled?2400:0,health:!d.enabled?97:0,viewers:!d.enabled?Math.floor(Math.random()*200+20):0}:d));
+    setDests(ds => ds.map(d => d.id===id?{...d,enabled:!d.enabled,bitrate:0,health:0,viewers:0}:d));
   };
 
   const addDest = () => {
@@ -1913,7 +1893,7 @@ const GEO_DATA = [
 ];
 
 export function AnalyticsPage({ tipTotal }: { tipTotal:number }) {
-  const [hist] = useState(() => Array(24).fill(null).map((_,i) => ({ h:i, v:Math.floor(50+Math.random()*300+(i>18?200:0)) })));
+  const [hist] = useState<{ h: number; v: number }[]>(() => Array(24).fill(null).map((_,i) => ({ h:i, v:0 })));
   const [grossCents, setGrossCents] = useState(0);
   const [creatorCents, setCreatorCents] = useState(0);
   const [liveTipTotal, setLiveTipTotal] = useState(tipTotal);
