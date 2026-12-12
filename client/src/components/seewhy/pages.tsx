@@ -4577,16 +4577,34 @@ export function GiftShopPage() {
 // DASHBOARD PAGE
 // ═══════════════════════════════════════════════════════════════════════════════
 
-const NEXT_STREAM_MS = new Date('2026-12-13T14:00:00').getTime();
-
 export function DashboardPage() {
   const app = useApp();
   const totalRevenue = app?.totalRevenue ?? 0;
-  const [countdown, setCountdown] = useState(() => Math.max(0, Math.floor((NEXT_STREAM_MS - Date.now()) / 1000)));
+  const [nextStream, setNextStream] = useState<{ title: string; startMs: number } | null>(null);
+  const [countdown, setCountdown] = useState(0);
+  const nextStreamMsRef = useRef(0);
+
   useEffect(() => {
-    const id = setInterval(() => setCountdown(Math.max(0, Math.floor((NEXT_STREAM_MS - Date.now()) / 1000))), 1000);
-    return () => clearInterval(id);
+    const token = localStorage.getItem('token');
+    if (!token) return;
+    fetch('/api/schedule', { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.json())
+      .then((d: { data?: Array<{ title: string; start_time: string }> }) => {
+        const upcoming = (d.data ?? []).filter(s => new Date(s.start_time).getTime() > Date.now());
+        if (upcoming.length > 0) {
+          const ms = new Date(upcoming[0].start_time).getTime();
+          nextStreamMsRef.current = ms;
+          setNextStream({ title: upcoming[0].title, startMs: ms });
+          setCountdown(Math.max(0, Math.floor((ms - Date.now()) / 1000)));
+        }
+      }).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (!nextStream) return;
+    const id = setInterval(() => setCountdown(Math.max(0, Math.floor((nextStreamMsRef.current - Date.now()) / 1000))), 1000);
+    return () => clearInterval(id);
+  }, [nextStream]);
   const [dashBackdropId] = useState<string | null>(() => {
     try { return localStorage.getItem('sw-active-backdrop'); } catch { return null; }
   });
@@ -4600,6 +4618,7 @@ export function DashboardPage() {
   const [dashIsLive, setDashIsLive] = useState(false);
   const prevLiveRef = useRef(false);
   const [lastSession, setLastSession] = useState<{ secs:number; peak:number; tipCents:number } | null>(null);
+  const [recentActivity, setRecentActivity] = useState<NotifItem[]>(DEMO_NOTIFS.slice(0, 5));
 
   useEffect(() => {
     if (prevLiveRef.current && !dashIsLive) {
@@ -4624,8 +4643,16 @@ export function DashboardPage() {
     };
     const socket = socketService.connect();
     socket.emit('room:join', `stream:${key}`);
-    const onTip = (data: { amountCents?: number }) => {
+    const onTip = (data: { amountCents?: number; user?: string }) => {
       if (data.amountCents) setSessionTipCents(c => c + data.amountCents!);
+      setRecentActivity(prev => [{
+        id: `rt-${Date.now()}`,
+        type: 'tip',
+        user: data.user || 'Someone',
+        detail: `tipped $${((data.amountCents ?? 0) / 100).toFixed(2)}`,
+        ts: 'just now',
+        read: false,
+      }, ...prev.slice(0, 4)]);
     };
     socketService.on('tip:received', onTip);
     return () => { es.close(); socketService.off('tip:received', onTip); };
@@ -4775,19 +4802,21 @@ export function DashboardPage() {
       </Card>
 
       {/* Next stream */}
-      <Card>
-        <Lbl>NEXT SCHEDULED STREAM</Lbl>
-        <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', flexWrap:'wrap', gap:10 }}>
-          <div>
-            <div style={{ fontSize:14, fontWeight:700, color:C.snow, marginBottom:3 }}>Washington Classic 2027</div>
-            <div style={{ fontSize:11, color:C.dim }}>📅 Dec 13, 2026 · 2:00 PM</div>
+      {nextStream && (
+        <Card>
+          <Lbl>NEXT SCHEDULED STREAM</Lbl>
+          <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', flexWrap:'wrap', gap:10 }}>
+            <div>
+              <div style={{ fontSize:14, fontWeight:700, color:C.snow, marginBottom:3 }}>{nextStream.title}</div>
+              <div style={{ fontSize:11, color:C.dim }}>📅 {new Date(nextStream.startMs).toLocaleDateString('en-US', { month:'short', day:'numeric', year:'numeric' })} · {new Date(nextStream.startMs).toLocaleTimeString('en-US', { hour:'numeric', minute:'2-digit' })}</div>
+            </div>
+            <div style={{ textAlign:'right' }}>
+              <div style={{ fontFamily:"'Orbitron'", fontSize:20, fontWeight:700, color:C.gold }}>{fmtCD(countdown)}</div>
+              <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'" }}>TIME REMAINING</div>
+            </div>
           </div>
-          <div style={{ textAlign:'right' }}>
-            <div style={{ fontFamily:"'Orbitron'", fontSize:20, fontWeight:700, color:C.gold }}>{fmtCD(countdown)}</div>
-            <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'" }}>TIME REMAINING</div>
-          </div>
-        </div>
-      </Card>
+        </Card>
+      )}
 
       {/* Recent activity */}
       <Card>
@@ -4796,7 +4825,7 @@ export function DashboardPage() {
           <Btn variant="ghost" size="sm" onClick={() => app?.navigate?.('notifications')}>See all →</Btn>
         </div>
         <div style={{ display:'flex', flexDirection:'column', gap:6 }}>
-          {DEMO_NOTIFS.slice(0,5).map(n => {
+          {recentActivity.map(n => {
             const meta = NOTIF_META[n.type];
             return (
               <div key={n.id} style={{ display:'flex', alignItems:'center', gap:10, padding:'9px 12px', background:n.read?C.bg3:`${meta.color}0A`, border:`1px solid ${n.read?C.border:meta.color+'22'}`, borderRadius:9 }}>
@@ -6207,14 +6236,25 @@ interface OverlayWidget {
   pos: 'tl' | 'tr' | 'bl' | 'br' | 'bc';
 }
 
+const OVERLAY_DEFAULTS: OverlayWidget[] = [
+  { id:'w1', type:'text',      label:'Stream Title',     enabled:true,  text:'Washington Classic 2026', color:C.snow,    pos:'tl' },
+  { id:'w2', type:'viewers',   label:'Viewer Count',     enabled:true,  text:'',                        color:C.emerald, pos:'tr' },
+  { id:'w3', type:'goal',      label:'Tip Goal Bar',     enabled:false, text:'New Rig Fund',             color:C.amber,   pos:'bl' },
+  { id:'w4', type:'alerts',    label:'Tip Alert',        enabled:true,  text:'',                        color:C.gold,    pos:'bc' },
+  { id:'w5', type:'countdown', label:'Countdown Timer',  enabled:false, text:'',                        color:C.sky,     pos:'br' },
+];
+
 export function StreamOverlayPage() {
-  const [widgets, setWidgets] = useState<OverlayWidget[]>([
-    { id:'w1', type:'text',      label:'Stream Title',     enabled:true,  text:'Washington Classic 2026', color:C.snow,    pos:'tl' },
-    { id:'w2', type:'viewers',   label:'Viewer Count',     enabled:true,  text:'',                        color:C.emerald, pos:'tr' },
-    { id:'w3', type:'goal',      label:'Tip Goal Bar',     enabled:false, text:'New Rig Fund',             color:C.amber,   pos:'bl' },
-    { id:'w4', type:'alerts',    label:'Tip Alert',        enabled:true,  text:'',                        color:C.gold,    pos:'bc' },
-    { id:'w5', type:'countdown', label:'Countdown Timer',  enabled:false, text:'',                        color:C.sky,     pos:'br' },
-  ]);
+  const [widgets, setWidgets] = useState<OverlayWidget[]>(() => {
+    try {
+      const raw = localStorage.getItem('sw-overlay-widgets');
+      return raw ? (JSON.parse(raw) as OverlayWidget[]) : OVERLAY_DEFAULTS;
+    } catch { return OVERLAY_DEFAULTS; }
+  });
+
+  useEffect(() => {
+    try { localStorage.setItem('sw-overlay-widgets', JSON.stringify(widgets)); } catch {}
+  }, [widgets]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [obsUrlCopied, setObsUrlCopied] = useState(false);
   const streamKey = (() => { try { return localStorage.getItem('sw-stream-key') || 'your-stream-key'; } catch { return 'your-stream-key'; } })();
