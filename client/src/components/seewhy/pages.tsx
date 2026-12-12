@@ -397,6 +397,7 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
   ]);
   const [copyLabel, setCopyLabel] = useState('📋 Copy Link');
   const [panelLimit, setPanelLimit] = useState(9); // default generous; real value loaded from /api/tiers/me
+  const [portraitMode, setPortraitMode] = useState(false);
   const viewers = useViewers();
   const shareUrl = (() => { try { const k = localStorage.getItem('sw-stream-key'); return k ? `https://seewhylive.online/watch/${k}` : 'https://seewhylive.online'; } catch { return 'https://seewhylive.online'; } })();
 
@@ -585,6 +586,9 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
               <button key={s} onClick={() => setScene(s)} aria-label={`Scene: ${s}`} aria-pressed={scene===s} style={{ background:scene===s?`${C.violet}22`:'transparent', border:`1px solid ${scene===s?C.violet:'transparent'}`, color:scene===s?C.violet:C.ghost, borderRadius:5, padding:'0 10px', fontSize:11, fontFamily:"'IBM Plex Mono'", fontWeight:700, cursor:'pointer', textTransform:'uppercase', letterSpacing:'.06em', minHeight:44 }}>{s}</button>
             ))}
           </div>
+          <button onClick={() => setPortraitMode(p => !p)} title="Toggle portrait/landscape mode" style={{ background:portraitMode?`${C.amber}22`:C.bg2, border:`1px solid ${portraitMode?C.amber:C.border}`, color:portraitMode?C.amber:C.ghost, borderRadius:8, padding:'0 12px', fontSize:12, fontFamily:"'IBM Plex Mono'", fontWeight:700, cursor:'pointer', display:'flex', alignItems:'center', gap:6, minHeight:44 }}>
+            {portraitMode ? '📱 9:16' : '🖥 16:9'}
+          </button>
         </div>
 
         {/* Stage grid */}
@@ -596,7 +600,7 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
             const isHost = g.role === 'HOST';
             const toggleExpand = () => { setSpotlight(g.id); setExpandedId(e => e === g.id ? null : g.id); };
             return (
-              <div key={g.id} className="sw-guest-tile" onClick={toggleExpand} style={{ position:'relative', background:audioMode?`${col}08`:g.cam?`${col}12`:C.bg2, border:`2px solid ${isHost?C.gold:g.speaking?C.emerald:isExpanded?C.gold:spotlight===g.id?C.goldDim:C.border}`, borderRadius:layout==='cinema'?0:10, overflow:'hidden', aspectRatio:isExpanded?'21/9':'16/9', animation:g.speaking?'speak 1.5s ease infinite':isExpanded?'goldWall .3s ease':undefined, cursor:'pointer', zIndex:isBig||isExpanded?2:1, gridColumn:isBig?'1/-1':isExpanded?'1/-1':undefined, opacity:g.status==='backstage'?0.4:1, boxShadow:isHost?`0 0 18px ${C.goldGlow}`:undefined, transition:'all .25s' }}>
+              <div key={g.id} className="sw-guest-tile" onClick={toggleExpand} style={{ position:'relative', background:audioMode?`${col}08`:g.cam?`${col}12`:C.bg2, border:`2px solid ${isHost?C.gold:g.speaking?C.emerald:isExpanded?C.gold:spotlight===g.id?C.goldDim:C.border}`, borderRadius:layout==='cinema'?0:10, overflow:'hidden', aspectRatio:isExpanded?'21/9':portraitMode?'9/16':'16/9', animation:g.speaking?'speak 1.5s ease infinite':isExpanded?'goldWall .3s ease':undefined, cursor:'pointer', zIndex:isBig||isExpanded?2:1, gridColumn:isBig?'1/-1':isExpanded?'1/-1':undefined, opacity:g.status==='backstage'?0.4:1, boxShadow:isHost?`0 0 18px ${C.goldGlow}`:undefined, transition:'all .25s' }}>
                 <div style={{ width:'100%', height:'100%', display:'flex', alignItems:'center', justifyContent:'center', flexDirection:'column', gap:6 }}>
                   {audioMode ? (
                     // Audio-only mode: show waveform bars instead of camera
@@ -658,7 +662,7 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
               </div>
             );
           })}
-          {Array(Math.max(0,4-stageGuests.length)).fill(null).map((_,i) => <div key={`e${i}`} style={{ aspectRatio:'16/9', background:C.bg2, border:`1px dashed ${C.border}`, borderRadius:10, display:'flex', alignItems:'center', justifyContent:'center', color:C.muted, fontSize:24 }}>+</div>)}
+          {Array(Math.max(0,4-stageGuests.length)).fill(null).map((_,i) => <div key={`e${i}`} style={{ aspectRatio:portraitMode?'9/16':'16/9', background:C.bg2, border:`1px dashed ${C.border}`, borderRadius:10, display:'flex', alignItems:'center', justifyContent:'center', color:C.muted, fontSize:24 }}>+</div>)}
         </div>
 
         {/* Green room */}
