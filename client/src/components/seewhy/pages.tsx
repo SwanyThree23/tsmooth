@@ -1438,7 +1438,7 @@ export function MonetizePage({ tipTotal }: { totalRevenue:number; tipTotal:numbe
       <div style={{ fontFamily:"'Bebas Neue'", fontSize:24, letterSpacing:'.08em', color:C.gold, marginBottom:4 }}>💎 90/10 MONETIZATION FLYWHEEL</div>
       <div style={{ fontSize:10, color:C.ghost, fontFamily:"'IBM Plex Mono'", marginBottom:16 }}>Stripe Connect · 4-layer immutable enforcement · Math.floor always</div>
       <div style={{ display:'grid', gridTemplateColumns:'repeat(4,1fr)', gap:10, marginBottom:16 }}>
-        {[['7-DAY GROSS',`$${tG.toLocaleString()}`,C.gold],['CREATOR 90%',`$${tC.toLocaleString()}`,C.emerald],['PEAK VIEWERS','890',C.sky],['TIPS TONIGHT',`$${(tipTotal/100).toFixed(2)}`,C.amber]].map(([l,v,c]) => (
+        {[['7-DAY GROSS',`$${tG.toLocaleString()}`,C.gold],['CREATOR 90%',`$${tC.toLocaleString()}`,C.emerald],['PEAK VIEWERS','—',C.sky],['TIPS TONIGHT',`$${(tipTotal/100).toFixed(2)}`,C.amber]].map(([l,v,c]) => (
           <Card key={String(l)} style={{ padding:14, textAlign:'center' }}>
             <div style={{ fontFamily:"'Bebas Neue'", fontSize:26, color:String(c) }}>{v}</div>
             <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'", fontWeight:700, letterSpacing:'.08em' }}>{l}</div>
@@ -4270,11 +4270,11 @@ const SOCIAL_PLATFORMS = [
 
 export function SettingsPage() {
   const [settingsTab, setSettingsTab] = useState<'profile'|'stream'|'socials'|'emails'>('profile');
-  const [displayName, setDisplayName] = useState('T-Smooth');
-  const [bio, setBio] = useState('Domino artist & entertainer. Home of the Washington Classic. Live every Friday.');
+  const [displayName, setDisplayName] = useState('');
+  const [bio, setBio] = useState('');
   const [avatarColor, setAvatarColor] = useState(C.gold);
   const [category, setCategory] = useState<typeof SETTING_CATEGORIES[number]>('Dominos');
-  const [streamTitle, setStreamTitle] = useState('🎲 {date} — {category} with T-Smooth');
+  const [streamTitle, setStreamTitle] = useState('');
   const [defaultPrivacy, setDefaultPrivacy] = useState<'public'|'members'|'private'>('public');
   const [socials, setSocials] = useState<Record<string,string>>({});
   const [emails, setEmails] = useState({ sub:true, tip:true, follow:false, raid:true, pk:true });
@@ -4295,6 +4295,18 @@ export function SettingsPage() {
         }
       })
       .catch(() => {});
+    fetch('/api/profile', { headers: { Authorization: `Bearer ${token2}` } })
+      .then(r => r.json())
+      .then(d => {
+        if (d.success && d.data) {
+          const p = d.data;
+          if (p.display_name) setDisplayName(p.display_name);
+          if (p.bio) setBio(p.bio);
+          if (p.avatar_color) setAvatarColor(p.avatar_color);
+          if (p.socials) setSocials(p.socials as Record<string,string>);
+        }
+      })
+      .catch(() => {});
   }, [token2]);
 
   const save = () => {
@@ -4303,6 +4315,11 @@ export function SettingsPage() {
         method: 'PUT',
         headers: { 'Content-Type':'application/json', Authorization: `Bearer ${token2}` },
         body: JSON.stringify({ streamTitleTpl: streamTitle, defaultPrivacy, emailTips: emails.tip, emailSubs: emails.sub, emailFollows: emails.follow, emailRaids: emails.raid, emailMilestones: emails.pk }),
+      }).catch(() => {});
+      fetch('/api/profile', {
+        method: 'PUT',
+        headers: { 'Content-Type':'application/json', Authorization: `Bearer ${token2}` },
+        body: JSON.stringify({ displayName, bio, avatarColor }),
       }).catch(() => {});
     }
     setSaved(true); setTimeout(() => setSaved(false), 2500);
@@ -6051,6 +6068,7 @@ export function TranscriptionPage() {
   const captionRef = useRef<HTMLDivElement | null>(null);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const sampleIdx = useRef(0);
+  const recognitionRef = useRef<{ stop(): void; start(): void } | null>(null);
 
   useEffect(() => {
     const navLang = navigator.language?.split('-')[0] ?? 'en';
@@ -6070,23 +6088,61 @@ export function TranscriptionPage() {
 
   useEffect(() => {
     if (!isActive) {
+      recognitionRef.current?.stop();
+      recognitionRef.current = null;
       if (intervalRef.current) clearInterval(intervalRef.current);
       return;
     }
-    intervalRef.current = setInterval(() => {
-      const samples = CAPTION_SAMPLES[outputLang] || CAPTION_SAMPLES['en'];
-      const text = samples[sampleIdx.current % samples.length];
-      sampleIdx.current++;
-      setCaptions(prev => [...prev.slice(-49), {
-        id: Date.now(),
-        ts: new Date().toLocaleTimeString().slice(0, 8),
-        lang: outputLang,
-        text,
-        confidence: Math.floor(88 + Math.random() * 12),
-      }]);
-    }, 3200);
-    return () => { if (intervalRef.current) clearInterval(intervalRef.current); };
-  }, [isActive, outputLang]);
+    type SRCtor = new() => {
+      continuous: boolean; interimResults: boolean; lang: string;
+      onresult: ((e: { results: { length: number; [i: number]: { isFinal: boolean; [j: number]: { transcript: string; confidence: number } } } }) => void) | null;
+      onerror: (() => void) | null;
+      onend: (() => void) | null;
+      start(): void; stop(): void;
+    };
+    const w = window as unknown as { SpeechRecognition?: SRCtor; webkitSpeechRecognition?: SRCtor };
+    const SpeechRec = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (SpeechRec) {
+      const rec = new SpeechRec();
+      rec.continuous = true;
+      rec.interimResults = false;
+      rec.lang = activeLang;
+      rec.onresult = (event) => {
+        const result = event.results[event.results.length - 1];
+        if (result.isFinal) {
+          setCaptions(prev => [...prev.slice(-49), {
+            id: Date.now(),
+            ts: new Date().toLocaleTimeString().slice(0, 8),
+            lang: outputLang,
+            text: result[0].transcript.trim(),
+            confidence: Math.floor(result[0].confidence * 100),
+          }]);
+        }
+      };
+      rec.onerror = () => {};
+      rec.onend = () => { if (recognitionRef.current) rec.start(); };
+      rec.start();
+      recognitionRef.current = rec;
+    } else {
+      intervalRef.current = setInterval(() => {
+        const samples = CAPTION_SAMPLES[outputLang] || CAPTION_SAMPLES['en'];
+        const text = samples[sampleIdx.current % samples.length];
+        sampleIdx.current++;
+        setCaptions(prev => [...prev.slice(-49), {
+          id: Date.now(),
+          ts: new Date().toLocaleTimeString().slice(0, 8),
+          lang: outputLang,
+          text,
+          confidence: Math.floor(88 + Math.random() * 12),
+        }]);
+      }, 3200);
+    }
+    return () => {
+      recognitionRef.current?.stop();
+      recognitionRef.current = null;
+      if (intervalRef.current) clearInterval(intervalRef.current);
+    };
+  }, [isActive, outputLang, activeLang]);
 
   useEffect(() => {
     if (captionRef.current) captionRef.current.scrollTop = captionRef.current.scrollHeight;
@@ -6243,10 +6299,26 @@ export function StreamOverlayPage() {
       return raw ? (JSON.parse(raw) as OverlayWidget[]) : OVERLAY_DEFAULTS;
     } catch { return OVERLAY_DEFAULTS; }
   });
+  const [goalRaisedCents, setGoalRaisedCents] = useState(0);
+  const [goalTargetCents, setGoalTargetCents] = useState(0);
 
   useEffect(() => {
     try { localStorage.setItem('sw-overlay-widgets', JSON.stringify(widgets)); } catch {}
   }, [widgets]);
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    if (!token) return;
+    fetch('/api/goal', { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.json())
+      .then(d => {
+        if (d.data) {
+          const g = d.data as { raised_cents: number; target_cents: number };
+          setGoalRaisedCents(g.raised_cents);
+          setGoalTargetCents(g.target_cents);
+        }
+      })
+      .catch(() => {});
+  }, []);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [obsUrlCopied, setObsUrlCopied] = useState(false);
   const streamKey = (() => { try { return localStorage.getItem('sw-stream-key') || 'your-stream-key'; } catch { return 'your-stream-key'; } })();
@@ -6294,9 +6366,11 @@ export function StreamOverlayPage() {
                   <div style={{ background:'rgba(0,0,0,0.7)', borderRadius:8, padding:'6px 12px', backdropFilter:'blur(4px)', minWidth:160 }}>
                     <div style={{ fontSize:9, color:C.amber, fontWeight:700, marginBottom:4 }}>🎯 {w.text}</div>
                     <div style={{ background:'rgba(255,255,255,0.1)', borderRadius:99, height:7, overflow:'hidden' }}>
-                      <div style={{ height:'100%', background:`linear-gradient(90deg,${C.amber},${C.gold})`, width:'43%', borderRadius:99 }} />
+                      <div style={{ height:'100%', background:`linear-gradient(90deg,${C.amber},${C.gold})`, width: goalTargetCents > 0 ? `${Math.min(100, Math.floor(goalRaisedCents / goalTargetCents * 100))}%` : '0%', borderRadius:99 }} />
                     </div>
-                    <div style={{ fontSize:8, color:C.ghost, marginTop:3 }}>$217 / $500 · 43%</div>
+                    <div style={{ fontSize:8, color:C.ghost, marginTop:3 }}>
+                      {goalTargetCents > 0 ? `$${(goalRaisedCents/100).toFixed(0)} / $${(goalTargetCents/100).toFixed(0)} · ${Math.min(100, Math.floor(goalRaisedCents / goalTargetCents * 100))}%` : 'No active goal'}
+                    </div>
                   </div>
                 )}
                 {w.type==='alerts' && <div style={{ fontSize:13, color:w.color, fontWeight:700, textShadow:`0 0 20px ${w.color}99`, fontFamily:"'Bebas Neue'", letterSpacing:'.06em' }}>💰 TIP: $5.00 — @viewer123</div>}
