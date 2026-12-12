@@ -1,0 +1,5 @@
+ALTER TABLE user_profiles
+  ADD COLUMN IF NOT EXISTS brand_kit JSONB DEFAULT NULL;
+
+ALTER TABLE user_settings
+  ADD COLUMN IF NOT EXISTS paywall_rules JSONB DEFAULT NULL;
