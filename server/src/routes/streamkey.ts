@@ -42,4 +42,18 @@ router.post('/rotate', async (req: AuthRequest, res: Response, next: NextFunctio
   } catch (err) { next(err); }
 });
 
+router.get('/test', async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const start = Date.now();
+    let mediaMtxOk = false;
+    try {
+      const r = await fetch((process.env.MEDIAMTX_API_URL || 'http://localhost:8889') + '/v3/paths/list', {
+        signal: AbortSignal.timeout(3000),
+      });
+      mediaMtxOk = r.ok;
+    } catch { /* unreachable */ }
+    res.json({ success: true, data: { reachable: mediaMtxOk, latencyMs: Date.now() - start } });
+  } catch (err) { next(err); }
+});
+
 export default router;

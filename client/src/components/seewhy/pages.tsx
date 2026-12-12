@@ -3071,14 +3071,14 @@ function MockWaveform({ seed }: { seed: string }) {
 
 interface Clip {
   id: string; title: string; streamTitle: string; streamDate: string;
-  durationSecs: number; inPct: number; outPct: number; published: boolean;
+  durationSecs: number; inPct: number; outPct: number; published: boolean; pinned: boolean;
 }
 
 const DEMO_CLIPS: Clip[] = [
-  { id:'cl1', title:'🔥 Hype peak at the domino throw', streamTitle:'Washington Classic 2026', streamDate:'Dec 10', durationSecs:45, inPct:12, outPct:88, published:false },
-  { id:'cl2', title:'💡 Strategy breakdown moment', streamTitle:'Members Q&A — Dec 8', streamDate:'Dec 8', durationSecs:92, inPct:5, outPct:72, published:true },
-  { id:'cl3', title:'😂 Crowd loses it on that play', streamTitle:'Washington Classic 2026', streamDate:'Dec 10', durationSecs:28, inPct:0, outPct:100, published:false },
-  { id:'cl4', title:'⚡ Plot twist — final round reveal', streamTitle:'Washington Classic 2026', streamDate:'Dec 10', durationSecs:65, inPct:20, outPct:95, published:false },
+  { id:'cl1', title:'🔥 Hype peak at the domino throw', streamTitle:'Washington Classic 2026', streamDate:'Dec 10', durationSecs:45, inPct:12, outPct:88, published:false, pinned:false },
+  { id:'cl2', title:'💡 Strategy breakdown moment', streamTitle:'Members Q&A — Dec 8', streamDate:'Dec 8', durationSecs:92, inPct:5, outPct:72, published:true, pinned:false },
+  { id:'cl3', title:'😂 Crowd loses it on that play', streamTitle:'Washington Classic 2026', streamDate:'Dec 10', durationSecs:28, inPct:0, outPct:100, published:false, pinned:false },
+  { id:'cl4', title:'⚡ Plot twist — final round reveal', streamTitle:'Washington Classic 2026', streamDate:'Dec 10', durationSecs:65, inPct:20, outPct:95, published:false, pinned:false },
 ];
 
 export function ClipsPage() {
@@ -3086,6 +3086,9 @@ export function ClipsPage() {
   const [clips, setClips] = useState<Clip[]>(DEMO_CLIPS);
   const [filter, setFilter] = useState<'all'|'drafts'|'published'>('all');
   const [editing, setEditing] = useState<string|null>(null);
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const [previewPlaying, setPreviewPlaying] = useState(false);
+  const [autoHighlightsOpen, setAutoHighlightsOpen] = useState(false);
 
   useEffect(() => {
     if (!token) return;
@@ -3093,10 +3096,10 @@ export function ClipsPage() {
       .then(r => r.json())
       .then(d => {
         if (d.success && d.data.length > 0) {
-          setClips(d.data.map((c: { id: number; title: string; stream_title: string; stream_date: string; duration_secs: number; in_pct: number; out_pct: number; published: boolean }) => ({
+          setClips(d.data.map((c: { id: number; title: string; stream_title: string; stream_date: string; duration_secs: number; in_pct: number; out_pct: number; published: boolean; pinned?: boolean }) => ({
             id: String(c.id), title: c.title, streamTitle: c.stream_title,
             streamDate: new Date(c.stream_date).toLocaleDateString(),
-            durationSecs: c.duration_secs, inPct: c.in_pct, outPct: c.out_pct, published: c.published,
+            durationSecs: c.duration_secs, inPct: c.in_pct, outPct: c.out_pct, published: c.published, pinned: c.pinned ?? false,
           })));
         }
       })
@@ -3114,9 +3117,9 @@ export function ClipsPage() {
     }).catch(() => {});
   };
   const fmtS = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-  const displayed = clips.filter(c =>
-    filter === 'all' || (filter === 'published' ? c.published : !c.published)
-  );
+  const displayed = clips
+    .filter(c => filter === 'all' || (filter === 'published' ? c.published : !c.published))
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned));
 
   return (
     <div style={{ display:'flex', flexDirection:'column', gap:20, animation:'fadeUp .35s ease' }}>
@@ -3125,12 +3128,83 @@ export function ClipsPage() {
           <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:'.08em', color:C.gold }}>✂ CLIPS</div>
           <div style={{ fontSize:12, color:C.dim }}>Highlight moments from your streams — trim, publish, share</div>
         </div>
-        <div style={{ display:'flex', gap:6 }}>
+        <div style={{ display:'flex', gap:6, flexWrap:'wrap', alignItems:'center' }}>
           {(['all','drafts','published'] as const).map(f => (
             <button key={f} onClick={() => setFilter(f)} style={{ background:filter===f?`${C.violet}22`:C.bg3, border:`1px solid ${filter===f?C.violet:C.border}`, borderRadius:7, padding:'5px 12px', fontSize:11, color:filter===f?C.violet:C.ghost, cursor:'pointer', textTransform:'capitalize' }}>{f}</button>
           ))}
+          <button onClick={() => setAutoHighlightsOpen(p => !p)} style={{ background:autoHighlightsOpen?`${C.violet}22`:'transparent', border:`1px solid ${autoHighlightsOpen?C.violet:C.border}`, color:autoHighlightsOpen?C.violet:C.ghost, borderRadius:8, padding:'5px 14px', fontSize:11, fontWeight:700, cursor:'pointer', display:'flex', alignItems:'center', gap:6 }}>
+            🎙 Auto-highlights
+          </button>
         </div>
       </div>
+
+      {autoHighlightsOpen && (
+        <div style={{ background:`${C.violet}08`, border:`1px solid ${C.violet}22`, borderRadius:12, padding:14 }}>
+          <div style={{ display:'flex', alignItems:'center', gap:10, marginBottom:12 }}>
+            <div style={{ fontFamily:"'Bebas Neue'", fontSize:16, letterSpacing:'.06em', color:C.violet }}>🎙 SPEECH-TO-TEXT HIGHLIGHTS</div>
+            <div style={{ background:`${C.amber}18`, border:`1px solid ${C.amber}33`, borderRadius:6, padding:'2px 8px', fontSize:9, color:C.amber, fontFamily:"'IBM Plex Mono'", fontWeight:700 }}>BETA</div>
+          </div>
+          <div style={{ background:`${C.amber}0A`, border:`1px solid ${C.amber}22`, borderRadius:8, padding:'10px 14px', marginBottom:12, fontSize:11, color:C.amber }}>
+            Connect a speech-to-text provider (Whisper / AssemblyAI) in Settings → Integrations to auto-detect key moments.
+          </div>
+          <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
+            {[
+              { ts:'02:14', text:'crowd erupts after the final domino throw', score:94 },
+              { ts:'07:51', text:'host calls out the surprise rule change', score:88 },
+              { ts:'12:03', text:'big reaction when prize money announced', score:91 },
+            ].map(h => (
+              <div key={h.ts} style={{ background:C.bg2, border:`1px solid ${C.border}`, borderRadius:8, padding:'10px 12px', display:'flex', alignItems:'center', gap:12 }}>
+                <div style={{ fontFamily:"'IBM Plex Mono'", fontSize:10, color:C.sky, flexShrink:0 }}>{h.ts}</div>
+                <div style={{ flex:1, fontSize:11, color:C.ghost, fontStyle:'italic' }}>"{h.text}"</div>
+                <div style={{ fontSize:9, color:h.score>90?C.emerald:C.amber, fontFamily:"'IBM Plex Mono'", fontWeight:700, flexShrink:0 }}>{h.score}%</div>
+                <button className="sw-inline" onClick={() => { setClips(cs => [...cs, { id:'ah_'+Date.now(), title:`✨ ${h.text.slice(0,40)}`, streamTitle:'Auto-detected', streamDate:'Today', durationSecs:15, inPct:0, outPct:100, published:false, pinned:false }]); }} style={{ background:C.gold, color:'#000', border:'none', borderRadius:7, padding:'5px 10px', fontSize:10, fontWeight:800, cursor:'pointer', flexShrink:0 }}>
+                  + Clip
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {previewId && (() => {
+        const clip = clips.find(c => c.id === previewId);
+        if (!clip) return null;
+        const trimDur = Math.round(clip.durationSecs * (clip.outPct - clip.inPct) / 100);
+        return (
+          <div style={{ position:'fixed', inset:0, background:'rgba(0,0,0,0.85)', zIndex:1000, display:'flex', alignItems:'center', justifyContent:'center' }} onClick={() => { setPreviewId(null); setPreviewPlaying(false); }}>
+            <div style={{ display:'flex', flexDirection:'column', alignItems:'center', gap:12 }} onClick={e => e.stopPropagation()}>
+              <div style={{ display:'flex', alignItems:'center', gap:10, alignSelf:'flex-start' }}>
+                <div style={{ fontFamily:"'Bebas Neue'", fontSize:18, color:C.gold, letterSpacing:'.06em' }}>📱 REEL PREVIEW · 9:16</div>
+                <div style={{ fontSize:10, color:C.dim, fontFamily:"'IBM Plex Mono'" }}>{Math.floor(trimDur/60)}:{String(trimDur%60).padStart(2,'0')}</div>
+              </div>
+              <div style={{ width:220, aspectRatio:'9/16', background:`linear-gradient(180deg,${C.bg2},${C.bg3})`, border:`2px solid ${C.gold}44`, borderRadius:16, overflow:'hidden', position:'relative', display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'space-between', padding:'20px 12px' }}>
+                <div style={{ position:'absolute', inset:0, display:'flex', alignItems:'center', justifyContent:'center' }}>
+                  <div style={{ fontSize:60, opacity:0.15 }}>🎬</div>
+                </div>
+                <div style={{ background:'rgba(0,0,0,0.6)', borderRadius:8, padding:'6px 10px', textAlign:'center', zIndex:1 }}>
+                  <div style={{ fontSize:11, fontWeight:700, color:C.snow }}>{clip.title}</div>
+                  <div style={{ fontSize:9, color:C.dim }}>{clip.streamTitle}</div>
+                </div>
+                <div style={{ width:'100%', zIndex:1 }}>
+                  <div style={{ background:'rgba(0,0,0,0.5)', borderRadius:6, height:3, marginBottom:10, position:'relative' }}>
+                    <div style={{ position:'absolute', left:0, top:0, height:'100%', width:previewPlaying?'60%':'0%', background:C.gold, borderRadius:6, transition:previewPlaying?'width 10s linear':'none' }} />
+                  </div>
+                  <div style={{ display:'flex', justifyContent:'center', gap:12 }}>
+                    <button className="sw-inline" onClick={() => setPreviewPlaying(p => !p)} style={{ background:C.gold, color:'#000', border:'none', borderRadius:99, width:40, height:40, fontSize:16, cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center' }}>
+                      {previewPlaying ? '⏸' : '▶'}
+                    </button>
+                    <button className="sw-inline" onClick={() => { navigator.clipboard.writeText(`https://seewhylive.online/clip/${clip.id}`); }} style={{ background:'transparent', border:`1px solid ${C.border}`, color:C.ghost, borderRadius:99, width:40, height:40, fontSize:14, cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center' }}>📤</button>
+                  </div>
+                </div>
+              </div>
+              <div style={{ display:'flex', gap:8 }}>
+                <button onClick={() => { updateClip(previewId, { published: true }); setPreviewId(null); }} style={{ background:C.emerald, color:'#000', border:'none', borderRadius:9, padding:'9px 20px', fontSize:12, fontWeight:800, cursor:'pointer' }}>▶ Post to Reels</button>
+                <button onClick={() => { setPreviewId(null); setPreviewPlaying(false); }} style={{ background:'transparent', border:`1px solid ${C.border}`, color:C.ghost, borderRadius:9, padding:'9px 20px', fontSize:12, cursor:'pointer' }}>Close</button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fill,minmax(280px,1fr))', gap:14 }}>
         {displayed.map(clip => {
@@ -3162,6 +3236,8 @@ export function ClipsPage() {
                 <div style={{ fontSize:13, fontWeight:700, color:C.snow, marginBottom:3 }}>{clip.title}</div>
                 <div style={{ fontSize:10, color:C.dim, marginBottom:10 }}>{clip.streamTitle} · {clip.streamDate} · {fmtS(clip.durationSecs)}</div>
                 <div style={{ display:'flex', gap:6, flexWrap:'wrap' }}>
+                  <Btn size="sm" variant="ghost" onClick={() => { setPreviewId(clip.id); setPreviewPlaying(false); }}>📱 Reel</Btn>
+                  <button className="sw-inline" onClick={() => updateClip(clip.id, { pinned: !clip.pinned })} style={{ background:clip.pinned?`${C.gold}22`:'transparent', border:`1px solid ${clip.pinned?C.gold:C.border}`, color:clip.pinned?C.gold:C.ghost, borderRadius:7, padding:'4px 8px', fontSize:12, cursor:'pointer' }} title={clip.pinned?'Unpin':'Pin to top'}>📌</button>
                   <Btn size="sm" variant="ghost" onClick={() => setEditing(isEditing ? null : clip.id)}>✂ {isEditing ? 'Done' : 'Trim'}</Btn>
                   {!clip.published && <Btn size="sm" variant="emerald" onClick={() => updateClip(clip.id, { published: true })}>▶ Publish</Btn>}
                   <Btn size="sm" variant="ghost" onClick={() => navigator.clipboard.writeText(`https://seewhylive.online/clip/${clip.id}`)}>📤 Share</Btn>
@@ -3822,7 +3898,12 @@ export function DashboardPage() {
           <div style={{ width:12, height:12, borderRadius:99, background:C.dim }} />
           <div>
             <div style={{ fontSize:16, fontFamily:"'Bebas Neue'", color:C.ghost, letterSpacing:1 }}>OFFLINE</div>
-            <div style={{ fontSize:10, color:C.dim }}>Head to PANEL to start streaming</div>
+            <div style={{ fontSize:10, color:C.dim }}>
+              Head to PANEL to start streaming ·{' '}
+              <button className="sw-inline" onClick={() => app?.navigate?.('streamkey')} style={{ background:'transparent', border:'none', color:C.sky, fontSize:10, cursor:'pointer', padding:0, textDecoration:'underline' }}>
+                🔑 RTMP key →
+              </button>
+            </div>
           </div>
         </div>
         <Btn variant="gold" size="sm" onClick={() => app?.navigate?.('panel')}>🎬 Go Live</Btn>
@@ -4115,6 +4196,7 @@ export function StreamKeyPage() {
   const [rotating, setRotating] = useState(false);
   const [rotated, setRotated] = useState(false);
   const [copied, setCopied] = useState<string|null>(null);
+  const [testState, setTestState] = useState<null | 'testing' | { reachable: boolean; latencyMs: number }>(null);
 
   useEffect(() => {
     if (!token) { setLoading(false); return; }
@@ -4136,11 +4218,22 @@ export function StreamKeyPage() {
     setTimeout(() => setCopied(null), 2000);
   };
 
+  const runTest = () => {
+    if (!token) return;
+    setTestState('testing');
+    fetch('/api/stream-key/test', { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.json())
+      .then(d => { if (d.success) setTestState(d.data); else setTestState({ reachable: false, latencyMs: 0 }); })
+      .catch(() => setTestState({ reachable: false, latencyMs: 0 }));
+  };
+
   const CopyBtn = ({ text, label }: { text: string; label: string }) => (
     <button onClick={() => copy(text, label)} style={{ background:copied===label?`${C.emerald}22`:C.bg3, border:`1px solid ${copied===label?C.emerald:C.border}`, color:copied===label?C.emerald:C.ghost, borderRadius:7, padding:'4px 12px', fontSize:10, cursor:'pointer', fontWeight:700, flexShrink:0 }}>
       {copied===label ? '✓' : '📋'}
     </button>
   );
+
+  const copyToastVisible = copied !== null;
 
   const guides = SW_SOFTWARE_GUIDES[softTab];
 
@@ -4148,6 +4241,11 @@ export function StreamKeyPage() {
 
   return (
     <div style={{ display:'flex', flexDirection:'column', gap:20, animation:'fadeUp .35s ease' }}>
+      {copyToastVisible && (
+        <div style={{ position:'fixed', top:88, right:20, background:C.emerald, color:'#000', borderRadius:9, padding:'9px 18px', fontSize:12, fontWeight:800, zIndex:500, animation:'fadeUp .2s ease', boxShadow:'0 4px 16px rgba(14,207,124,0.3)' }}>
+          ✓ Copied to clipboard
+        </div>
+      )}
       <div>
         <div style={{ fontFamily:"'Bebas Neue'", fontSize:28, letterSpacing:'.08em', color:C.gold }}>🔑 STREAM KEY</div>
         <div style={{ fontSize:12, color:C.dim }}>Your RTMP credentials — keep these private</div>
@@ -4180,6 +4278,19 @@ export function StreamKeyPage() {
           </div>
         )}
         {rotated && <div style={{ fontSize:11, color:C.emerald, marginTop:8 }}>✓ Key rotated — update your streaming software</div>}
+        <div style={{ marginTop:12, display:'flex', alignItems:'center', gap:10 }}>
+          <button onClick={runTest} disabled={testState === 'testing' || !streamKey} style={{ background:'transparent', border:`1px solid ${C.border}`, color:testState && testState !== 'testing' && (testState as { reachable: boolean; latencyMs: number }).reachable ? C.emerald : C.ghost, borderRadius:8, padding:'6px 14px', fontSize:11, fontWeight:700, cursor:'pointer', display:'flex', alignItems:'center', gap:6 }}>
+            {testState === 'testing' ? '⏳ Testing…' : '🔌 Test Connection'}
+          </button>
+          {testState && testState !== 'testing' && (
+            <div style={{ display:'flex', alignItems:'center', gap:6, fontSize:11 }}>
+              <div style={{ width:8, height:8, borderRadius:'50%', background:(testState as { reachable: boolean; latencyMs: number }).reachable ? C.emerald : C.crimson }} />
+              <span style={{ color:(testState as { reachable: boolean; latencyMs: number }).reachable ? C.emerald : C.crimson, fontFamily:"'IBM Plex Mono'", fontSize:10 }}>
+                {(testState as { reachable: boolean; latencyMs: number }).reachable ? `Ingest reachable · ${(testState as { reachable: boolean; latencyMs: number }).latencyMs}ms` : 'Ingest unreachable — check VPS'}
+              </span>
+            </div>
+          )}
+        </div>
       </Card>
 
       <Card>
@@ -4457,6 +4568,29 @@ export function ProfilePage() {
 // MEDIA LIBRARY
 // ═══════════════════════════════════════════════════════════════════════════════
 
+function CanvasThumb({ gradient, accent, width = 160, height = 90 }: { gradient?: string; accent: string; width?: number; height?: number }) {
+  const ref = useRef<HTMLCanvasElement | null>(null);
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const W = canvas.width, H = canvas.height;
+    const src = gradient || `linear-gradient(135deg, ${accent}44, ${accent}11)`;
+    const colors = src.match(/#[0-9a-fA-F]{3,8}/g) || [accent, accent + '22'];
+    const grd = ctx.createLinearGradient(0, 0, W, H);
+    colors.forEach((c, i) => { grd.addColorStop(i / Math.max(colors.length - 1, 1), c); });
+    ctx.fillStyle = grd;
+    ctx.fillRect(0, 0, W, H);
+    const vig = ctx.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, W * 0.7);
+    vig.addColorStop(0, 'transparent');
+    vig.addColorStop(1, 'rgba(0,0,0,0.55)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, W, H);
+  }, [gradient, accent]);
+  return <canvas ref={ref} width={width} height={height} style={{ display: 'block', width: '100%', height: '100%' }} />;
+}
+
 type AssetCategory = 'backgrounds' | 'overlays' | 'transitions' | 'music';
 
 const LIBRARY_ASSETS = [
@@ -4466,6 +4600,7 @@ const LIBRARY_ASSETS = [
   { id:'bg4', cat:'backgrounds' as AssetCategory, name:'Ocean Deep',     tags:['blue','calm'],     accent:C.sky,       icon:'🌊' },
   { id:'bg5', cat:'backgrounds' as AssetCategory, name:'Forest Night',   tags:['green','nature'],  accent:C.emerald,   icon:'🌲' },
   { id:'bg6', cat:'backgrounds' as AssetCategory, name:'Crimson Stage',  tags:['red','dramatic'],  accent:C.crimson,   icon:'🎭' },
+  { id:'bg7', cat:'backgrounds' as AssetCategory, name:'Midnight Violet', tags:['violet','night'],  accent:C.violet,    icon:'🌌' },
   { id:'ov1', cat:'overlays' as AssetCategory,    name:'Gold Frame',     tags:['frame','elegant'], accent:C.gold,      icon:'🖼' },
   { id:'ov2', cat:'overlays' as AssetCategory,    name:'Breaking Bar',   tags:['ticker','news'],   accent:C.crimson,   icon:'📰' },
   { id:'ov3', cat:'overlays' as AssetCategory,    name:'Sub Alert',      tags:['alert','sub'],     accent:C.violet,    icon:'🔔' },
@@ -4568,6 +4703,17 @@ export function MediaLibraryPage() {
         <div style={{ background:`${C.violet}10`, border:`1px solid ${C.violet}33`, borderRadius:12, padding:14, marginBottom:14 }}>
           <Lbl color={C.violet}>✨ AI BACKGROUND GENERATOR</Lbl>
           <div style={{ fontSize:11, color:C.dim, marginBottom:10 }}>Describe your stream vibe — Claude generates a custom gradient background.</div>
+          <div style={{ display:'flex', gap:6, marginBottom:8, flexWrap:'wrap' }}>
+            {[
+              { label:'🎌 Anime', prompt:'vibrant anime-style dark stage with neon sakura petals and electric blue energy glow' },
+              { label:'🏺 3D Clay', prompt:'soft 3D clay render pastel world with gentle studio lighting and rounded organic forms' },
+              { label:'🕹 Pixel Art', prompt:'retro 8-bit pixel art dark arcade scene with neon scanlines and CRT monitor glow' },
+            ].map(p => (
+              <button key={p.label} className="sw-inline" onClick={() => setAiPrompt(p.prompt)} style={{ background:`${C.violet}12`, border:`1px solid ${C.violet}33`, color:C.violet, borderRadius:7, padding:'5px 10px', fontSize:10, fontWeight:700, cursor:'pointer' }}>
+                {p.label}
+              </button>
+            ))}
+          </div>
           <div style={{ display:'flex', gap:8, marginBottom:8 }}>
             <Inp value={aiPrompt} onChange={e => setAiPrompt(e.target.value)} placeholder="e.g. late-night neon city rooftop, golden luxury casino, deep ocean darkness…" />
             <Btn variant="gold" onClick={generateAiBg} disabled={aiGenerating || !aiPrompt.trim()}>
@@ -4593,16 +4739,34 @@ export function MediaLibraryPage() {
         <Inp value={search} onChange={e => setSearch(e.target.value)} placeholder={`Search ${tab}…`} />
       </div>
 
+      {tab === 'backgrounds' && (
+        <div style={{ marginBottom:14 }}>
+          <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'", fontWeight:700, letterSpacing:'.08em', marginBottom:8 }}>BACKDROP PRESETS</div>
+          <div style={{ display:'flex', gap:8, overflowX:'auto', paddingBottom:4 }}>
+            {[...LIBRARY_ASSETS, ...customAssets].filter(a => a.cat === 'backgrounds').map(a => (
+              <div key={`strip_${a.id}`} onClick={() => { setApplied(a.id); setSearch(''); }} style={{ flexShrink:0, width:100, cursor:'pointer', borderRadius:10, overflow:'hidden', border:`2px solid ${applied===a.id?C.gold:C.border}`, transition:'border-color .15s' }}>
+                <div style={{ height:56, position:'relative' }}>
+                  <CanvasThumb gradient={'gradient' in a && a.gradient ? String(a.gradient) : undefined} accent={a.accent} width={100} height={56} />
+                  {applied === a.id && <div style={{ position:'absolute', top:3, right:3, background:C.gold, color:'#000', borderRadius:4, padding:'1px 5px', fontSize:7, fontWeight:800 }}>✓</div>}
+                </div>
+                <div style={{ background:C.bg2, padding:'4px 6px', fontSize:9, color:C.ghost, fontFamily:"'IBM Plex Mono'", whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{a.name}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* grid */}
       <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fill,minmax(160px,1fr))', gap:12 }}>
         {filtered.map(a => (
           <div key={a.id} style={{ background:C.bg2, border:`1px solid ${applied===a.id?a.accent+'88':C.border}`, borderRadius:12, overflow:'hidden', transition:'all .2s', cursor:'pointer' }}
             onClick={() => setApplied(a.id)}>
-            <div style={{ height:90, background:String(('gradient' in a && a.gradient) ? a.gradient : `linear-gradient(135deg, ${a.accent}22, ${a.accent}08)`), display:'flex', alignItems:'center', justifyContent:'center', fontSize:36, position:'relative' }}>
-              {a.icon}
-              {'custom' in a && !('gradient' in a) && <div style={{ position:'absolute', top:6, right:6, background:C.gold, color:'#000', borderRadius:5, padding:'2px 6px', fontSize:8, fontWeight:800 }}>CUSTOM</div>}
-              {'gradient' in a && Boolean(a.gradient) && <div style={{ position:'absolute', top:6, right:6, background:C.violet, color:'#fff', borderRadius:5, padding:'2px 6px', fontSize:8, fontWeight:800 }}>✨ AI</div>}
-              {applied === a.id && <div style={{ position:'absolute', top:6, left:6, background:C.emerald, color:'#000', borderRadius:5, padding:'2px 6px', fontSize:8, fontWeight:800 }}>✓ APPLIED</div>}
+            <div style={{ height:90, position:'relative', overflow:'hidden' }}>
+              <div style={{ position:'absolute', inset:0 }}><CanvasThumb gradient={'gradient' in a && a.gradient ? String(a.gradient) : undefined} accent={a.accent} /></div>
+              <div style={{ position:'relative', zIndex:1, height:'100%', display:'flex', alignItems:'center', justifyContent:'center', fontSize:36 }}>{a.icon}</div>
+              {'custom' in a && !('gradient' in a) && <div style={{ position:'absolute', top:6, right:6, background:C.gold, color:'#000', borderRadius:5, padding:'2px 6px', fontSize:8, fontWeight:800, zIndex:2 }}>CUSTOM</div>}
+              {'gradient' in a && Boolean(a.gradient) && <div style={{ position:'absolute', top:6, right:6, background:C.violet, color:'#fff', borderRadius:5, padding:'2px 6px', fontSize:8, fontWeight:800, zIndex:2 }}>✨ AI</div>}
+              {applied === a.id && <div style={{ position:'absolute', top:6, left:6, background:C.emerald, color:'#000', borderRadius:5, padding:'2px 6px', fontSize:8, fontWeight:800, zIndex:2 }}>✓ APPLIED</div>}
             </div>
             <div style={{ padding:'10px 12px' }}>
               <div style={{ fontWeight:700, fontSize:12, color:C.snow, marginBottom:4 }}>{a.name}</div>
@@ -4853,6 +5017,12 @@ export function TranscriptionPage() {
   const captionRef = useRef<HTMLDivElement | null>(null);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const sampleIdx = useRef(0);
+
+  useEffect(() => {
+    const navLang = navigator.language?.split('-')[0] ?? 'en';
+    const matched = LANGUAGES.find(l => l.code === navLang);
+    if (matched) { setActiveLang(matched.code); setOutputLang(matched.code); }
+  }, []);
 
   useEffect(() => {
     if (!isActive) {
