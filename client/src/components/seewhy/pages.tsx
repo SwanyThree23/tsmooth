@@ -1061,8 +1061,17 @@ const PK_INIT = [
 ];
 
 export function PKBattlePage() {
-  const [battles, setBattles] = useState(PK_INIT);
+  const [battles, setBattles] = useState(() => {
+    try {
+      const raw = localStorage.getItem('sw-pk-battles');
+      return raw ? (JSON.parse(raw) as typeof PK_INIT) : PK_INIT;
+    } catch { return PK_INIT; }
+  });
   const [activePK, setActivePK] = useState('pk1');
+
+  useEffect(() => {
+    try { localStorage.setItem('sw-pk-battles', JSON.stringify(battles)); } catch {}
+  }, [battles]);
   const [pctA, setPctA] = useState(64);
   const [tipTarget, setTipTarget] = useState<string|null>(null);
   const [tipAmt, setTipAmt] = useState(5);
@@ -1285,10 +1294,13 @@ export function MonetizePage({ tipTotal }: { totalRevenue:number; tipTotal:numbe
   useEffect(() => { const iv = setInterval(() => setActive(f => (f+1)%FLYWHEEL.length), 2200); return () => clearInterval(iv); }, []);
   const [goalTitle, setGoalTitle] = useState('New streaming rig');
   const [goalAmountDollars, setGoalAmountDollars] = useState(500);
-  const [goalRaisedCents, setGoalRaisedCents] = useState(21750);
+  const [goalRaisedCents, setGoalRaisedCents] = useState(0);
   const [goalActive, setGoalActive] = useState(false);
+  const [goalId, setGoalId] = useState<string | null>(null);
   const goalActiveRef = useRef(goalActive);
+  const goalIdRef = useRef<string | null>(null);
   useEffect(() => { goalActiveRef.current = goalActive; }, [goalActive]);
+  useEffect(() => { goalIdRef.current = goalId; }, [goalId]);
 
   const [stripeStatus, setStripeStatus] = useState<{ connected:boolean; chargesEnabled:boolean; payoutsEnabled:boolean } | null>(null);
   const [stripeLoading, setStripeLoading] = useState(false);
@@ -1310,10 +1322,37 @@ export function MonetizePage({ tipTotal }: { totalRevenue:number; tipTotal:numbe
   }, []);
 
   useEffect(() => {
+    const token = localStorage.getItem('token');
+    if (!token) return;
+    fetch('/api/goal', { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.json())
+      .then(d => {
+        if (d.data) {
+          const g = d.data as { id: string; title: string; target_cents: number; raised_cents: number };
+          setGoalId(g.id);
+          setGoalTitle(g.title);
+          setGoalAmountDollars(Math.floor(g.target_cents / 100));
+          setGoalRaisedCents(g.raised_cents);
+          setGoalActive(true);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
     const socket = socketService.connect();
     const handler = (data: { amount: number }) => {
-      if (goalActiveRef.current) {
-        setGoalRaisedCents(c => c + Math.round(data.amount * 100));
+      if (!goalActiveRef.current) return;
+      const addCents = Math.round(data.amount * 100);
+      setGoalRaisedCents(c => c + addCents);
+      const id = goalIdRef.current;
+      const token = localStorage.getItem('token');
+      if (id && token) {
+        fetch(`/api/goal/${id}/progress`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ addCents }),
+        }).catch(() => {});
       }
     };
     socket.on('tip:received', handler);
@@ -1523,7 +1562,13 @@ export function MonetizePage({ tipTotal }: { totalRevenue:number; tipTotal:numbe
               <div style={{ display:'flex', gap:8, alignItems:'center' }}>
                 <span style={{ fontFamily:"'Bebas Neue'", fontSize:22, color:C.gold }}>${(goalRaisedCents/100).toFixed(0)}</span>
                 <span style={{ fontSize:11, color:C.dim }}>/ ${goalAmountDollars}</span>
-                <button onClick={() => setGoalActive(false)} style={{ background:'none', border:'none', color:C.dim, cursor:'pointer', fontSize:14, padding:'0 4px' }}>✕</button>
+                <button onClick={() => {
+                  setGoalActive(false);
+                  const id = goalIdRef.current;
+                  const token = localStorage.getItem('token');
+                  if (id && token) fetch(`/api/goal/${id}`, { method:'DELETE', headers:{ Authorization:`Bearer ${token}` } }).catch(() => {});
+                  setGoalId(null);
+                }} style={{ background:'none', border:'none', color:C.dim, cursor:'pointer', fontSize:14, padding:'0 4px' }}>✕</button>
               </div>
             </div>
             <div style={{ background:C.bg3, borderRadius:99, height:20, overflow:'hidden', border:`1px solid ${C.border}`, marginBottom:8 }}>
@@ -1537,7 +1582,13 @@ export function MonetizePage({ tipTotal }: { totalRevenue:number; tipTotal:numbe
             </div>
             <div style={{ marginTop:12, display:'flex', gap:8 }}>
               <Btn variant="ghost" size="sm" onClick={() => setGoalRaisedCents(c => c + 500)}>+ $5 test tip</Btn>
-              <Btn variant="ghost" size="sm" onClick={() => { setGoalActive(false); setGoalRaisedCents(0); }}>Reset goal</Btn>
+              <Btn variant="ghost" size="sm" onClick={() => {
+                setGoalActive(false); setGoalRaisedCents(0);
+                const id = goalIdRef.current;
+                const token = localStorage.getItem('token');
+                if (id && token) fetch(`/api/goal/${id}`, { method:'DELETE', headers:{ Authorization:`Bearer ${token}` } }).catch(() => {});
+                setGoalId(null);
+              }}>Reset goal</Btn>
             </div>
           </div>
         ) : (
@@ -1554,7 +1605,23 @@ export function MonetizePage({ tipTotal }: { totalRevenue:number; tipTotal:numbe
                 <button key={a} onClick={() => setGoalAmountDollars(a)} style={{ background:goalAmountDollars===a?`${C.amber}22`:C.bg3, border:`1px solid ${goalAmountDollars===a?C.amber:C.border}`, borderRadius:6, padding:'4px 10px', fontSize:10, color:goalAmountDollars===a?C.amber:C.ghost, cursor:'pointer', fontWeight:700 }}>${a}</button>
               ))}
             </div>
-            <Btn variant="amber" size="sm" style={{ alignSelf:'flex-start' }} onClick={() => { if(goalTitle.trim()) { setGoalRaisedCents(0); setGoalActive(true); } }}>🎯 Activate Goal</Btn>
+            <Btn variant="amber" size="sm" style={{ alignSelf:'flex-start' }} onClick={async () => {
+              if (!goalTitle.trim()) return;
+              const token = localStorage.getItem('token');
+              if (token) {
+                try {
+                  const r = await fetch('/api/goal', {
+                    method:'POST',
+                    headers:{ 'Content-Type':'application/json', Authorization:`Bearer ${token}` },
+                    body: JSON.stringify({ title: goalTitle.trim(), targetCents: goalAmountDollars * 100 }),
+                  });
+                  const d = await r.json() as { data?: { id: string } };
+                  if (d.data?.id) setGoalId(d.data.id);
+                } catch {}
+              }
+              setGoalRaisedCents(0);
+              setGoalActive(true);
+            }}>🎯 Activate Goal</Btn>
           </div>
         )}
       </Card>
