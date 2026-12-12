@@ -10,7 +10,7 @@ router.use(authenticate);
 router.get('/', async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const { rows } = await pool.query(
-      'SELECT stream_title_tpl, default_privacy, email_tips, email_subs, email_follows, email_raids, email_milestones FROM user_settings WHERE user_id = $1',
+      'SELECT stream_title_tpl, default_privacy, email_tips, email_subs, email_follows, email_raids, email_milestones, paywall_rules FROM user_settings WHERE user_id = $1',
       [req.user!.id]
     );
     res.json({ success: true, data: rows[0] ?? null });
@@ -20,12 +20,12 @@ router.get('/', async (req: AuthRequest, res: Response, next: NextFunction) => {
 router.put('/', async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const userId = req.user!.id;
-    const { streamTitleTpl, defaultPrivacy, emailTips, emailSubs, emailFollows, emailRaids, emailMilestones } = req.body as {
-      streamTitleTpl?: string; defaultPrivacy?: string; emailTips?: boolean; emailSubs?: boolean; emailFollows?: boolean; emailRaids?: boolean; emailMilestones?: boolean;
+    const { streamTitleTpl, defaultPrivacy, emailTips, emailSubs, emailFollows, emailRaids, emailMilestones, paywallRules } = req.body as {
+      streamTitleTpl?: string; defaultPrivacy?: string; emailTips?: boolean; emailSubs?: boolean; emailFollows?: boolean; emailRaids?: boolean; emailMilestones?: boolean; paywallRules?: Record<string, string>;
     };
     const { rows } = await pool.query(
-      `INSERT INTO user_settings (user_id, stream_title_tpl, default_privacy, email_tips, email_subs, email_follows, email_raids, email_milestones, updated_at)
-       VALUES ($1, COALESCE($2,'🔴 LIVE with {name}'), COALESCE($3,'public'), COALESCE($4,true), COALESCE($5,true), COALESCE($6,true), COALESCE($7,false), COALESCE($8,true), NOW())
+      `INSERT INTO user_settings (user_id, stream_title_tpl, default_privacy, email_tips, email_subs, email_follows, email_raids, email_milestones, paywall_rules, updated_at)
+       VALUES ($1, COALESCE($2,'🔴 LIVE with {name}'), COALESCE($3,'public'), COALESCE($4,true), COALESCE($5,true), COALESCE($6,true), COALESCE($7,false), COALESCE($8,true), $9, NOW())
        ON CONFLICT (user_id) DO UPDATE SET
          stream_title_tpl  = COALESCE($2, user_settings.stream_title_tpl),
          default_privacy   = COALESCE($3, user_settings.default_privacy),
@@ -34,9 +34,10 @@ router.put('/', async (req: AuthRequest, res: Response, next: NextFunction) => {
          email_follows     = COALESCE($6, user_settings.email_follows),
          email_raids       = COALESCE($7, user_settings.email_raids),
          email_milestones  = COALESCE($8, user_settings.email_milestones),
+         paywall_rules     = COALESCE($9, user_settings.paywall_rules),
          updated_at        = NOW()
-       RETURNING stream_title_tpl, default_privacy, email_tips, email_subs, email_follows, email_raids, email_milestones`,
-      [userId, streamTitleTpl ?? null, defaultPrivacy ?? null, emailTips ?? null, emailSubs ?? null, emailFollows ?? null, emailRaids ?? null, emailMilestones ?? null]
+       RETURNING stream_title_tpl, default_privacy, email_tips, email_subs, email_follows, email_raids, email_milestones, paywall_rules`,
+      [userId, streamTitleTpl ?? null, defaultPrivacy ?? null, emailTips ?? null, emailSubs ?? null, emailFollows ?? null, emailRaids ?? null, emailMilestones ?? null, paywallRules ? JSON.stringify(paywallRules) : null]
     );
     res.json({ success: true, data: rows[0] });
   } catch (err) { next(err); }

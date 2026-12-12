@@ -5279,8 +5279,32 @@ export function PaywallPage() {
   const [preview, setPreview] = useState<number>(30);
   const [saved, setSaved] = useState(false);
 
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    if (!token) return;
+    fetch('/api/user-settings', { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.json())
+      .then(d => {
+        if (d.success && d.data?.paywall_rules) {
+          setRules(d.data.paywall_rules as Record<string, PwTier>);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   const setRule = (key: string, tier: PwTier) => setRules(r => ({ ...r, [key]: tier }));
-  const save = () => { setSaved(true); setTimeout(() => setSaved(false), 2500); };
+  const save = () => {
+    const token = localStorage.getItem('token');
+    if (token) {
+      fetch('/api/user-settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ paywallRules: rules }),
+      }).catch(() => {});
+    }
+    setSaved(true);
+    setTimeout(() => setSaved(false), 2500);
+  };
 
   const tierIndex = (t: PwTier) => PW_TIERS.findIndex(x => x.key===t);
   const tierFor = (key: string) => PW_TIERS.find(t => t.key===rules[key]);
@@ -5752,13 +5776,22 @@ const LAYOUT_ICONS: Record<SceneLayout, string> = {
 };
 
 export function ScenesPage() {
-  const [scenes, setScenes] = useState<Scene[]>(SCENE_INIT);
+  const [scenes, setScenes] = useState<Scene[]>(() => {
+    try {
+      const raw = localStorage.getItem('sw-scenes');
+      return raw ? (JSON.parse(raw) as Scene[]) : SCENE_INIT;
+    } catch { return SCENE_INIT; }
+  });
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
   const [newLayout, setNewLayout] = useState<SceneLayout>('1');
   const [editId, setEditId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const isLive = false;
+
+  useEffect(() => {
+    try { localStorage.setItem('sw-scenes', JSON.stringify(scenes)); } catch {}
+  }, [scenes]);
 
   const switchScene = (id: string) => {
     setScenes(ss => ss.map(s => ({ ...s, active: s.id === id })));
@@ -6280,11 +6313,26 @@ export function BrandKitPage() {
   const [customPrimary, setCustomPrimary] = useState('');
   const [customAccent, setCustomAccent] = useState('');
 
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    if (!token) return;
+    fetch('/api/brand-kit', { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.json())
+      .then(d => {
+        if (d.success && d.data) {
+          const loaded = { ...BK_DEFAULT, ...(d.data as Partial<BrandKit>) };
+          setKit(loaded);
+          try { localStorage.setItem('sw-brandkit', JSON.stringify(loaded)); } catch {}
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   const save = async () => {
     try { localStorage.setItem('sw-brandkit', JSON.stringify(kit)); } catch {}
     const token = localStorage.getItem('token');
     if (token) {
-      fetch('/api/brandkit', {
+      fetch('/api/brand-kit', {
         method:'PUT',
         headers:{ 'Content-Type':'application/json', Authorization:`Bearer ${token}` },
         body: JSON.stringify(kit),
