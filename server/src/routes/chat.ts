@@ -104,4 +104,26 @@ router.get('/', authenticate, async (req: AuthRequest, res: Response, next: Next
   }
 });
 
+// Top chatters leaderboard
+router.get('/leaderboard', authenticate, async (_req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const grouped = await prisma.chatMessage.groupBy({
+      by: ['userId'],
+      where: { deleted: false },
+      _count: { id: true },
+      orderBy: { _count: { id: 'desc' } },
+      take: 20,
+    });
+
+    const data = await Promise.all(grouped.map(async (g: { userId: string; _count: { id: number } }) => {
+      const user = await prisma.user.findUnique({ where: { id: g.userId }, select: { id: true, name: true } });
+      return { user, messageCount: g._count.id };
+    }));
+
+    res.json({ success: true, data });
+  } catch (error) {
+    next(error);
+  }
+});
+
 export default router;

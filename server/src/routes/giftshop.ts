@@ -88,4 +88,22 @@ router.delete('/:id', async (req: AuthRequest, res: Response, next: NextFunction
   } catch (err) { next(err); }
 });
 
+router.get('/leaderboard', authenticate, async (_req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const { rows } = await pool.query<{ display_name: string | null; total_gifted: string }>(
+      `SELECT gw.display_name, SUM(gw.amount_cents) AS total_gifted
+       FROM golden_wall_entries gw
+       WHERE gw.entry_type = 'gift'
+       GROUP BY gw.display_name
+       ORDER BY total_gifted DESC
+       LIMIT 20`
+    );
+    const data = rows.map(r => ({
+      user: { name: r.display_name ?? 'anonymous' },
+      totalGifted: parseInt(r.total_gifted, 10),
+    }));
+    res.json({ success: true, data });
+  } catch (err) { next(err); }
+});
+
 export default router;
