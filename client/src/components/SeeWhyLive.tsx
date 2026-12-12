@@ -3,10 +3,10 @@ import { useNavigate, useLocation, Navigate } from 'react-router-dom';
 import { C, GLOBAL_CSS } from './seewhy/design';
 import { AppCtx } from './seewhy/context';
 import { setViewers, emitChat } from './seewhy/state';
-import { TopNav, WatchPartyPage, PanelPage, PKBattlePage, EmbedPlayerPage, MonetizePage, DestinationsPage, AnalyticsPage, GoldenWallPage, AuraPage, VideoPostsPage, CharacterBiblePage, SchedulePage, SubscribersPage, AudioRoomPage, ClipsPage, OBSAlertsPage, LeaderboardPage, NotificationsPage, SettingsPage, GiftShopPage, DashboardPage, ChatModPage, RecordingsPage, StreamKeyPage, PaywallPage, ProfilePage, MediaLibraryPage, ScenesPage } from './seewhy/pages';
+import { TopNav, WatchPartyPage, PanelPage, PKBattlePage, EmbedPlayerPage, MonetizePage, DestinationsPage, AnalyticsPage, GoldenWallPage, AuraPage, VideoPostsPage, CharacterBiblePage, SchedulePage, SubscribersPage, AudioRoomPage, ClipsPage, OBSAlertsPage, LeaderboardPage, NotificationsPage, SettingsPage, GiftShopPage, DashboardPage, ChatModPage, RecordingsPage, StreamKeyPage, PaywallPage, ProfilePage, MediaLibraryPage, ScenesPage, TranscriptionPage } from './seewhy/pages';
 import { StudioPage } from './seewhy/Studio';
 
-const VALID_PAGES = ['dashboard','watchparty','panel','studio','pkbattle','embed','monetize','destinations','analytics','goldenwall','aura','videoposts','charbible','schedule','subscribers','audioroom','clips','obsalerts','leaderboard','notifications','settings','giftshop','chatmod','recordings','streamkey','paywall','profile','medialibrary','scenes'];
+const VALID_PAGES = ['dashboard','watchparty','panel','studio','pkbattle','embed','monetize','destinations','analytics','goldenwall','aura','videoposts','charbible','schedule','subscribers','audioroom','clips','obsalerts','leaderboard','notifications','settings','giftshop','chatmod','recordings','streamkey','paywall','profile','medialibrary','scenes','transcription'];
 
 export default function SeeWhyLive() {
   const navigate = useNavigate();
@@ -81,6 +81,7 @@ export default function SeeWhyLive() {
       case 'profile':       return <ProfilePage />;
       case 'medialibrary':  return <MediaLibraryPage />;
       case 'scenes':        return <ScenesPage />;
+      case 'transcription': return <TranscriptionPage />;
       case 'studio':        return <StudioPage />;
       default:              return <DashboardPage />;
     }

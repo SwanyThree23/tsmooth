@@ -75,6 +75,23 @@ router.post('/', async (req: AuthRequest, res: Response, next: NextFunction) => 
   } catch (error) { next(error); }
 });
 
+router.put('/:id', async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const userId = req.user!.id;
+    const { label } = req.body;
+    if (!label || typeof label !== 'string' || label.trim().length === 0) {
+      res.status(400).json({ success: false, error: 'label required' });
+      return;
+    }
+    const result = await pool.query(
+      'UPDATE destinations SET label=$1 WHERE id=$2 AND user_id=$3 RETURNING id, label',
+      [label.trim(), req.params.id, userId]
+    );
+    if (!result.rowCount) { res.status(404).json({ error: 'Not found' }); return; }
+    res.json({ success: true, data: result.rows[0] });
+  } catch (error) { next(error); }
+});
+
 router.delete('/:id', async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const userId = req.user!.id;

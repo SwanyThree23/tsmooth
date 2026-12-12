@@ -45,6 +45,7 @@ import clipsRoutes from './routes/clips';
 import streamKeyRoutes from './routes/streamkey';
 import profileRoutes from './routes/profile';
 import userSettingsRoutes from './routes/usersettings';
+import aiBgRoutes from './routes/aibg';
 
 import { errorHandler } from './middleware/errorHandler';
 
@@ -194,6 +195,7 @@ app.use('/api/clips', clipsRoutes);
 app.use('/api/stream-key', streamKeyRoutes);
 app.use('/api/profile', profileRoutes);
 app.use('/api/user-settings', userSettingsRoutes);
+app.use('/api/ai/background', aiBgRoutes);
 
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString(), version: '2.0.0' });
