@@ -48,6 +48,15 @@ psql $DATABASE_URL -f server/migrations/003_recordings_stage.sql
 psql $DATABASE_URL -f server/migrations/004_destinations.sql
 psql $DATABASE_URL -f server/migrations/005_tiers_subscriptions.sql
 psql $DATABASE_URL -f server/migrations/006_golden_wall.sql
+psql $DATABASE_URL -f server/migrations/007_video_posts.sql
+psql $DATABASE_URL -f server/migrations/008_character_bible.sql
+psql $DATABASE_URL -f server/migrations/009_schedule_gifts_clips.sql
+psql $DATABASE_URL -f server/migrations/010_goal_chatcmds.sql
+psql $DATABASE_URL -f server/migrations/011_qa.sql
+psql $DATABASE_URL -f server/migrations/012_polls_reels.sql
+psql $DATABASE_URL -f server/migrations/013_raids.sql
+psql $DATABASE_URL -f server/migrations/014_brandkit_paywall.sql
+psql $DATABASE_URL -f server/migrations/015_stream_sessions.sql
 ```
 
 ## Platform tiers
