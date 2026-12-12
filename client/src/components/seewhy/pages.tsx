@@ -419,10 +419,7 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
     try { return localStorage.getItem('sw-active-backdrop'); } catch { return null; }
   });
   const [backdropSynced, setBackdropSynced] = useState(false);
-  const [qaItems, setQaItems] = useState<{ id:string; user:string; question:string; answered:boolean; pinned:boolean }[]>([
-    { id:'qa1', user:'VibeCheck_K', question:'Who is favored to win the second match tonight?', answered:false, pinned:false },
-    { id:'qa2', user:'DominoFan99', question:'What do the numbers on the tiles mean?', answered:false, pinned:true },
-  ]);
+  const [qaItems, setQaItems] = useState<{ id:string; user:string; question:string; answered:boolean; pinned:boolean }[]>([]);
   const [pollQ, setPollQ] = useState('');
   const [pollOpts, setPollOpts] = useState(['', '', '', '']);
   const [pollActive, setPollActive] = useState(false);
@@ -508,21 +505,42 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
   // Tick every 2s to refresh green room join-time display
   useEffect(() => { const iv = setInterval(() => setTick(t => t + 1), 2000); return () => clearInterval(iv); }, []);
 
-  // Listen for real-time stage:request events from viewers
+  // Load Q&A and listen for real-time stage/raid/qa events
   useEffect(() => {
     const key = localStorage.getItem('sw-stream-key');
+    const token = localStorage.getItem('token');
     if (!key) return;
+
+    if (token) {
+      fetch(`/api/qa/${encodeURIComponent(key)}`, { headers: { Authorization: `Bearer ${token}` } })
+        .then(r => r.json())
+        .then((d: { data: Array<{ id:string; display_name:string; question:string; answered:boolean; pinned:boolean }> }) => {
+          if (d.data?.length) {
+            setQaItems(d.data.map(q => ({ id: String(q.id), user: q.display_name, question: q.question, answered: q.answered, pinned: q.pinned })));
+          }
+        })
+        .catch(() => {});
+    }
+
     const socket = socketService.connect();
     socket.emit('room:join', `stream:${key}`);
     const onRequest = (e: { name: string; topic: string; requestId: string }) => {
       setStageRequests(r => [...r, { id: e.requestId || Date.now().toString(), name: e.name, topic: e.topic || 'Wants to join stage', requestedAt: Date.now() }]);
     };
-    socketService.on('stage:request', onRequest);
     const onRaidIn = (e: { from: string; viewerCount: number; message: string | null; ts: string }) => {
       setIncomingRaids(rs => [e, ...rs].slice(0, 5));
     };
+    const onQaNew = (e: { id:string; user:string; question:string }) => {
+      setQaItems(qs => [{ id: String(e.id), user: e.user, question: e.question, answered: false, pinned: false }, ...qs].slice(0, 50));
+    };
+    socketService.on('stage:request', onRequest);
     socketService.on('raid:incoming', onRaidIn);
-    return () => { socketService.off('stage:request', onRequest); socketService.off('raid:incoming', onRaidIn); };
+    socketService.on('qa:new', onQaNew);
+    return () => {
+      socketService.off('stage:request', onRequest);
+      socketService.off('raid:incoming', onRaidIn);
+      socketService.off('qa:new', onQaNew);
+    };
   }, []);
 
   const sendRaid = async () => {
@@ -987,9 +1005,21 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
                 <div style={{ fontSize:11, color:C.snow, lineHeight:1.4 }}>{q.question}</div>
               </div>
               <div style={{ display:'flex', flexDirection:'column', gap:3, flexShrink:0 }}>
-                <button className="sw-inline" onClick={() => setQaItems(items => items.map(x => x.id===q.id ? {...x, pinned:!x.pinned} : x))} style={{ background:q.pinned?`${C.amber}22`:C.bg3, border:`1px solid ${q.pinned?C.amber:C.border}`, borderRadius:5, padding:'2px 6px', fontSize:10, color:q.pinned?C.amber:C.ghost, cursor:'pointer' }}>📌</button>
-                <button className="sw-inline" onClick={() => setQaItems(items => items.map(x => x.id===q.id ? {...x, answered:true} : x))} disabled={q.answered} style={{ background:`${C.emerald}22`, border:`1px solid ${C.emerald}44`, borderRadius:5, padding:'2px 6px', fontSize:10, color:C.emerald, cursor:'pointer', opacity:q.answered?0.3:1 }}>✓</button>
-                <button className="sw-inline" onClick={() => setQaItems(items => items.filter(x => x.id!==q.id))} style={{ background:`${C.crimson}22`, border:`1px solid ${C.crimson}44`, borderRadius:5, padding:'2px 6px', fontSize:10, color:C.crimson, cursor:'pointer' }}>✕</button>
+                <button className="sw-inline" onClick={() => {
+                  const key = localStorage.getItem('sw-stream-key'); const tok = localStorage.getItem('token');
+                  if (key && tok) fetch(`/api/qa/${encodeURIComponent(key)}/${q.id}/pin`, { method:'PATCH', headers:{ Authorization:`Bearer ${tok}` } }).catch(()=>{});
+                  setQaItems(items => items.map(x => x.id===q.id ? {...x, pinned:!x.pinned} : x));
+                }} style={{ background:q.pinned?`${C.amber}22`:C.bg3, border:`1px solid ${q.pinned?C.amber:C.border}`, borderRadius:5, padding:'2px 6px', fontSize:10, color:q.pinned?C.amber:C.ghost, cursor:'pointer' }}>📌</button>
+                <button className="sw-inline" onClick={() => {
+                  const key = localStorage.getItem('sw-stream-key'); const tok = localStorage.getItem('token');
+                  if (key && tok) fetch(`/api/qa/${encodeURIComponent(key)}/${q.id}/answered`, { method:'PATCH', headers:{ Authorization:`Bearer ${tok}` } }).catch(()=>{});
+                  setQaItems(items => items.map(x => x.id===q.id ? {...x, answered:true} : x));
+                }} disabled={q.answered} style={{ background:`${C.emerald}22`, border:`1px solid ${C.emerald}44`, borderRadius:5, padding:'2px 6px', fontSize:10, color:C.emerald, cursor:'pointer', opacity:q.answered?0.3:1 }}>✓</button>
+                <button className="sw-inline" onClick={() => {
+                  const key = localStorage.getItem('sw-stream-key'); const tok = localStorage.getItem('token');
+                  if (key && tok) fetch(`/api/qa/${encodeURIComponent(key)}/${q.id}`, { method:'DELETE', headers:{ Authorization:`Bearer ${tok}` } }).catch(()=>{});
+                  setQaItems(items => items.filter(x => x.id!==q.id));
+                }} style={{ background:`${C.crimson}22`, border:`1px solid ${C.crimson}44`, borderRadius:5, padding:'2px 6px', fontSize:10, color:C.crimson, cursor:'pointer' }}>✕</button>
               </div>
             </div>
           ))}
@@ -4669,48 +4699,106 @@ export function DashboardPage() {
 // CHAT MODERATION PAGE
 // ═══════════════════════════════════════════════════════════════════════════════
 
-interface ChatCmd { trigger: string; response: string; }
+interface ChatCmd { id?: string; trigger: string; response: string; }
+
+function loadChatModLS<T>(key: string, def: T): T {
+  try { const v = localStorage.getItem(key); return v ? JSON.parse(v) as T : def; } catch { return def; }
+}
 
 export function ChatModPage() {
-  const [slowMode, setSlowMode] = useState(false);
-  const [slowDelay, setSlowDelay] = useState(5);
-  const [subOnly, setSubOnly] = useState(false);
-  const [emoteOnly, setEmoteOnly] = useState(false);
-  const [bannedWords, setBannedWords] = useState(['spam', 'bot', 'scam', 'gg ez']);
+  const [slowMode, setSlowMode] = useState(() => loadChatModLS('sw-chatmod-slow', false));
+  const [slowDelay, setSlowDelay] = useState(() => loadChatModLS('sw-chatmod-slow-delay', 5));
+  const [subOnly, setSubOnly] = useState(() => loadChatModLS('sw-chatmod-subonly', false));
+  const [emoteOnly, setEmoteOnly] = useState(() => loadChatModLS('sw-chatmod-emoteonly', false));
+  const [bannedWords, setBannedWords] = useState<string[]>(() => loadChatModLS('sw-chatmod-banned-words', ['spam', 'bot', 'scam', 'gg ez']));
   const [wordInput, setWordInput] = useState('');
-  const [bannedUsers, setBannedUsers] = useState(['@troll_123', '@spam_bot']);
+  const [bannedUsers, setBannedUsers] = useState<string[]>(() => loadChatModLS('sw-chatmod-banned-users', ['@troll_123', '@spam_bot']));
   const [banInput, setBanInput] = useState('');
-  const [mods, setMods] = useState(['@OfficialMod1', '@BibleBoss', '@ChessKing22']);
+  const [mods, setMods] = useState<string[]>(() => loadChatModLS('sw-chatmod-mods', ['@OfficialMod1', '@BibleBoss', '@ChessKing22']));
   const [modInput, setModInput] = useState('');
-  const [commands, setCommands] = useState<ChatCmd[]>([
-    { trigger:'!discord', response:'Join our Discord: discord.gg/tsmooth' },
-    { trigger:'!merch', response:'Get merch at shop.seewhylive.online' },
-    { trigger:'!schedule', response:'Next stream: Fridays 8PM EST' },
-  ]);
+  const [commands, setCommands] = useState<ChatCmd[]>([]);
   const [cmdTrigger, setCmdTrigger] = useState('');
   const [cmdResponse, setCmdResponse] = useState('');
-  const addCmd = () => {
+
+  const persistLS = (key: string, value: unknown) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch {} };
+
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    if (!token) return;
+    fetch('/api/chat-commands', { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.json())
+      .then((d: { data: Array<{ id: string; trigger: string; response: string }> }) => {
+        if (d.data?.length) setCommands(d.data);
+      })
+      .catch(() => {});
+  }, []);
+
+  const addCmd = async () => {
     const t = cmdTrigger.trim().toLowerCase();
     const r = cmdResponse.trim();
     if (!t.startsWith('!') || !r || commands.some(c => c.trigger === t)) return;
-    setCommands(cs => [...cs, { trigger:t, response:r }]);
+    const token = localStorage.getItem('token');
+    let id: string | undefined;
+    if (token) {
+      try {
+        const res = await fetch('/api/chat-commands', { method:'POST', headers:{ 'Content-Type':'application/json', Authorization:`Bearer ${token}` }, body: JSON.stringify({ trigger:t, response:r }) });
+        const json = await res.json() as { data?: { id: string } };
+        id = json.data?.id;
+      } catch {}
+    }
+    setCommands(cs => [...cs, { id, trigger:t, response:r }]);
     setCmdTrigger(''); setCmdResponse('');
+  };
+
+  const deleteCmd = (cmd: ChatCmd) => {
+    if (cmd.id) {
+      const token = localStorage.getItem('token');
+      if (token) fetch(`/api/chat-commands/${cmd.id}`, { method:'DELETE', headers:{ Authorization:`Bearer ${token}` } }).catch(()=>{});
+    }
+    setCommands(cs => cs.filter(c => c.trigger !== cmd.trigger));
   };
 
   const addWord = () => {
     const w = wordInput.trim().toLowerCase();
-    if (w && !bannedWords.includes(w)) setBannedWords(ws => [...ws, w]);
+    if (w && !bannedWords.includes(w)) {
+      const next = [...bannedWords, w];
+      setBannedWords(next);
+      persistLS('sw-chatmod-banned-words', next);
+    }
     setWordInput('');
+  };
+  const removeWord = (w: string) => {
+    const next = bannedWords.filter(x => x !== w);
+    setBannedWords(next);
+    persistLS('sw-chatmod-banned-words', next);
   };
   const addBan = () => {
     const u = banInput.trim();
-    if (u && !bannedUsers.includes(u)) setBannedUsers(us => [...us, u]);
+    if (u && !bannedUsers.includes(u)) {
+      const next = [...bannedUsers, u];
+      setBannedUsers(next);
+      persistLS('sw-chatmod-banned-users', next);
+    }
     setBanInput('');
+  };
+  const removeBan = (u: string) => {
+    const next = bannedUsers.filter(x => x !== u);
+    setBannedUsers(next);
+    persistLS('sw-chatmod-banned-users', next);
   };
   const addMod = () => {
     const m = modInput.trim();
-    if (m && !mods.includes(m)) setMods(ms => [...ms, m]);
+    if (m && !mods.includes(m)) {
+      const next = [...mods, m];
+      setMods(next);
+      persistLS('sw-chatmod-mods', next);
+    }
     setModInput('');
+  };
+  const removeMod = (m: string) => {
+    const next = mods.filter(x => x !== m);
+    setMods(next);
+    persistLS('sw-chatmod-mods', next);
   };
 
   const ToggleRow = ({ label, icon, on, onToggle }: { label:string; icon:string; on:boolean; onToggle:()=>void }) => (
@@ -4730,18 +4818,18 @@ export function ChatModPage() {
 
       <Card>
         <Lbl>STREAM SETTINGS</Lbl>
-        <ToggleRow label="Slow Mode" icon="⏱" on={slowMode} onToggle={() => setSlowMode(v => !v)} />
+        <ToggleRow label="Slow Mode" icon="⏱" on={slowMode} onToggle={() => { const v = !slowMode; setSlowMode(v); persistLS('sw-chatmod-slow', v); }} />
         {slowMode && (
           <div style={{ display:'flex', gap:6, padding:'8px 0 4px', paddingLeft:40 }}>
             <div style={{ fontSize:10, color:C.dim, alignSelf:'center', marginRight:4 }}>Delay:</div>
             {[3,5,10,30].map(d => (
-              <button key={d} onClick={() => setSlowDelay(d)} style={{ background:slowDelay===d?`${C.violet}22`:C.bg3, border:`1px solid ${slowDelay===d?C.violet:C.border}`, color:slowDelay===d?C.violet:C.ghost, borderRadius:6, padding:'4px 12px', fontSize:11, fontWeight:700, cursor:'pointer' }}>{d}s</button>
+              <button key={d} onClick={() => { setSlowDelay(d); persistLS('sw-chatmod-slow-delay', d); }} style={{ background:slowDelay===d?`${C.violet}22`:C.bg3, border:`1px solid ${slowDelay===d?C.violet:C.border}`, color:slowDelay===d?C.violet:C.ghost, borderRadius:6, padding:'4px 12px', fontSize:11, fontWeight:700, cursor:'pointer' }}>{d}s</button>
             ))}
           </div>
         )}
-        <ToggleRow label="Subscriber-Only Mode" icon="🎁" on={subOnly} onToggle={() => setSubOnly(v => !v)} />
+        <ToggleRow label="Subscriber-Only Mode" icon="🎁" on={subOnly} onToggle={() => { const v = !subOnly; setSubOnly(v); persistLS('sw-chatmod-subonly', v); }} />
         <div style={{ borderBottom:'none' }}>
-          <ToggleRow label="Emote-Only Mode" icon="😀" on={emoteOnly} onToggle={() => setEmoteOnly(v => !v)} />
+          <ToggleRow label="Emote-Only Mode" icon="😀" on={emoteOnly} onToggle={() => { const v = !emoteOnly; setEmoteOnly(v); persistLS('sw-chatmod-emoteonly', v); }} />
         </div>
       </Card>
 
@@ -4751,7 +4839,7 @@ export function ChatModPage() {
           {bannedWords.map(w => (
             <div key={w} style={{ background:`${C.crimson}18`, border:`1px solid ${C.crimson}44`, borderRadius:7, padding:'3px 10px', display:'flex', alignItems:'center', gap:6 }}>
               <span style={{ fontSize:11, color:C.crimson, fontFamily:"'IBM Plex Mono'" }}>{w}</span>
-              <button onClick={() => setBannedWords(ws => ws.filter(x => x!==w))} style={{ background:'none', border:'none', color:C.crimson, cursor:'pointer', fontSize:12, padding:0, lineHeight:1 }}>×</button>
+              <button onClick={() => removeWord(w)} style={{ background:'none', border:'none', color:C.crimson, cursor:'pointer', fontSize:12, padding:0, lineHeight:1 }}>×</button>
             </div>
           ))}
         </div>
@@ -4767,7 +4855,7 @@ export function ChatModPage() {
           {bannedUsers.map(u => (
             <div key={u} style={{ display:'flex', alignItems:'center', gap:10, padding:'8px 12px', background:C.bg3, border:`1px solid ${C.border}`, borderRadius:9 }}>
               <span style={{ flex:1, fontSize:12, color:C.snow, fontFamily:"'IBM Plex Mono'" }}>{u}</span>
-              <Btn variant="ghost" size="sm" style={{ color:C.emerald }} onClick={() => setBannedUsers(us => us.filter(x => x!==u))}>Unban</Btn>
+              <Btn variant="ghost" size="sm" style={{ color:C.emerald }} onClick={() => removeBan(u)}>Unban</Btn>
             </div>
           ))}
         </div>
@@ -4785,7 +4873,7 @@ export function ChatModPage() {
               <div style={{ width:32, height:32, borderRadius:9, background:`${C.violet}22`, border:`1px solid ${C.violet}44`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:13, fontWeight:700, color:C.violet, flexShrink:0 }}>{(m[1]??'?').toUpperCase()}</div>
               <span style={{ flex:1, fontSize:12, color:C.snow }}>{m}</span>
               <span style={{ fontSize:9, background:`${C.violet}22`, color:C.violet, borderRadius:5, padding:'2px 7px', fontWeight:700 }}>MOD</span>
-              <Btn variant="ghost" size="sm" style={{ color:C.dim }} onClick={() => setMods(ms => ms.filter(x => x!==m))}>✕</Btn>
+              <Btn variant="ghost" size="sm" style={{ color:C.dim }} onClick={() => removeMod(m)}>✕</Btn>
             </div>
           ))}
         </div>
@@ -4803,7 +4891,7 @@ export function ChatModPage() {
             <div key={c.trigger} style={{ display:'flex', alignItems:'center', gap:10, padding:'9px 12px', background:C.bg3, border:`1px solid ${C.border}`, borderRadius:9 }}>
               <span style={{ fontFamily:"'IBM Plex Mono'", fontSize:11, color:C.amber, minWidth:88, flexShrink:0 }}>{c.trigger}</span>
               <span style={{ flex:1, fontSize:11, color:C.ghost }}>→ {c.response}</span>
-              <button onClick={() => setCommands(cs => cs.filter(x => x.trigger !== c.trigger))} style={{ background:'none', border:'none', color:C.dim, cursor:'pointer', fontSize:14, padding:0, lineHeight:1 }}>×</button>
+              <button onClick={() => deleteCmd(c)} style={{ background:'none', border:'none', color:C.dim, cursor:'pointer', fontSize:14, padding:0, lineHeight:1 }}>×</button>
             </div>
           ))}
         </div>
