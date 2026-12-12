@@ -1287,6 +1287,8 @@ export function MonetizePage({ tipTotal }: { totalRevenue:number; tipTotal:numbe
   const [goalAmountDollars, setGoalAmountDollars] = useState(500);
   const [goalRaisedCents, setGoalRaisedCents] = useState(21750);
   const [goalActive, setGoalActive] = useState(false);
+  const goalActiveRef = useRef(goalActive);
+  useEffect(() => { goalActiveRef.current = goalActive; }, [goalActive]);
 
   const [stripeStatus, setStripeStatus] = useState<{ connected:boolean; chargesEnabled:boolean; payoutsEnabled:boolean } | null>(null);
   const [stripeLoading, setStripeLoading] = useState(false);
@@ -1305,6 +1307,17 @@ export function MonetizePage({ tipTotal }: { totalRevenue:number; tipTotal:numbe
       .then(r => r.ok ? r.json() : null)
       .then(d => { if (d?.success) setStripeStatus(d.data as typeof stripeStatus); })
       .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    const socket = socketService.connect();
+    const handler = (data: { amount: number }) => {
+      if (goalActiveRef.current) {
+        setGoalRaisedCents(c => c + Math.round(data.amount * 100));
+      }
+    };
+    socket.on('tip:received', handler);
+    return () => { socket.off('tip:received', handler); };
   }, []);
 
   const connectStripe = async () => {
@@ -3860,10 +3873,27 @@ export function OBSAlertsPage() {
   const [duration, setDuration] = useState(5);
   const [preview, setPreview] = useState<Exclude<AlertKey,'pk'>|null>(null);
   const [copied, setCopied] = useState(false);
+  const [testSent, setTestSent] = useState<Exclude<AlertKey,'pk'>|null>(null);
 
   const testAlert = (key: Exclude<AlertKey,'pk'>) => {
     setPreview(key);
     setTimeout(() => setPreview(null), duration * 1000 + 600);
+    const token = localStorage.getItem('token');
+    if (token) {
+      setTestSent(key);
+      fetch('/api/alerts/trigger', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          streamKey,
+          type: key,
+          username: 'TestUser',
+          amount: key === 'tip' ? 20 : key === 'raid' ? 150 : undefined,
+          message: 'Test alert from dashboard',
+        }),
+      }).catch(() => {});
+      setTimeout(() => setTestSent(null), 2500);
+    }
   };
 
   const alert = preview ? ALERT_PREVIEWS[preview] : null;
@@ -3908,7 +3938,9 @@ export function OBSAlertsPage() {
               <span style={{ fontSize:20, width:28, textAlign:'center' }}>{a.icon}</span>
               <span style={{ flex:1, fontSize:13, color:C.snow }}>{a.label}</span>
               {a.testable && (
-                <button onClick={() => testAlert(a.key as Exclude<AlertKey,'pk'>)} style={{ background:`${a.color}18`, border:`1px solid ${a.color}44`, color:a.color, borderRadius:7, padding:'4px 10px', fontSize:10, cursor:'pointer', fontWeight:700 }}>TEST</button>
+                <button onClick={() => testAlert(a.key as Exclude<AlertKey,'pk'>)} style={{ background:testSent===a.key?`${C.emerald}22`:`${a.color}18`, border:`1px solid ${testSent===a.key?C.emerald:a.color}44`, color:testSent===a.key?C.emerald:a.color, borderRadius:7, padding:'4px 10px', fontSize:10, cursor:'pointer', fontWeight:700 }}>
+                  {testSent === a.key ? '✓ SENT' : 'TEST'}
+                </button>
               )}
               <button onClick={() => setAlertTypes(t => ({ ...t, [a.key]: !t[a.key] } as Record<AlertKey,boolean>))} style={{ background:alertTypes[a.key] ? `${a.color}22` : C.bg3, border:`1px solid ${alertTypes[a.key] ? a.color : C.border}`, color:alertTypes[a.key] ? a.color : C.ghost, borderRadius:7, padding:'4px 14px', fontSize:11, cursor:'pointer', fontWeight:700, minWidth:46 }}>
                 {alertTypes[a.key] ? 'ON' : 'OFF'}
@@ -3967,7 +3999,28 @@ const LB_TIER_COL: Record<string,string> = { 'Fan':C.sky, 'Supporter':C.amber, '
 export function LeaderboardPage() {
   const [tab, setTab] = useState<'tippers'|'gifters'|'chatters'>('tippers');
   const [timeframe, setTimeframe] = useState<'stream'|'month'|'alltime'>('stream');
-  const entries = LB_DATA[tab];
+  const [liveTippers, setLiveTippers] = useState<LBEntry[]>([]);
+
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    if (!token) return;
+    fetch('/api/tips/leaderboard', { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.json())
+      .then(d => {
+        if (d.success && Array.isArray(d.data) && d.data.length > 0) {
+          setLiveTippers((d.data as { user: { name: string } | null; totalTipped: number }[]).map((e, i) => ({
+            rank: i + 1,
+            user: `@${(e.user?.name ?? 'anonymous').replace(/\s+/g, '_').toLowerCase()}`,
+            tier: e.totalTipped >= 2000 ? 'Ride or Die' : e.totalTipped >= 1000 ? 'Supporter' : 'Fan',
+            value: e.totalTipped,
+            change: 0,
+          })));
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const entries = tab === 'tippers' && liveTippers.length > 0 ? liveTippers : LB_DATA[tab];
   const isMoney = tab !== 'chatters';
 
   return (
