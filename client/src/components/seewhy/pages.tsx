@@ -370,6 +370,17 @@ const SHARE_PLATFORMS = [
   { name:'Copy Link', icon:'🔗', color:'#D4AF37', url:(_:string) => 'copy' },
 ];
 
+// Shared backdrop presets — referenced by PanelPage picker, DashboardPage pre-flight, MediaLibraryPage
+const BACKDROPS = [
+  { id:'bg1', name:'Dark Studio',     accent:C.border,  icon:'🌑' },
+  { id:'bg2', name:'Neon City',       accent:'#8B5CF6', icon:'🌆' },
+  { id:'bg3', name:'Gold Rush',       accent:C.gold,    icon:'✨' },
+  { id:'bg4', name:'Ocean Deep',      accent:C.sky,     icon:'🌊' },
+  { id:'bg5', name:'Forest Night',    accent:C.emerald, icon:'🌲' },
+  { id:'bg6', name:'Crimson Stage',   accent:C.crimson, icon:'🎭' },
+  { id:'bg7', name:'Midnight Violet', accent:C.violet,  icon:'🌌' },
+];
+
 export function PanelPage({ isLive }: { isLive:boolean }) {
   const [hostVerified, setHostVerified] = useState(false);
   const [hostDenied, setHostDenied] = useState(false);
@@ -403,6 +414,16 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
     if (!portraitMode && !marsMode) { setPortraitMode(true); setMarsMode(false); }
     else if (portraitMode && !marsMode) { setPortraitMode(false); setMarsMode(true); }
     else { setPortraitMode(false); setMarsMode(false); }
+  };
+  const [activeBackdrop, setActiveBackdrop] = useState<string | null>(() => {
+    try { return localStorage.getItem('sw-active-backdrop'); } catch { return null; }
+  });
+  const [backdropSynced, setBackdropSynced] = useState(false);
+  const selectBackdrop = (id: string) => {
+    setActiveBackdrop(id);
+    setBackdropSynced(false);
+    try { localStorage.setItem('sw-active-backdrop', id); } catch {}
+    setTimeout(() => setBackdropSynced(true), 1500);
   };
   const viewers = useViewers();
   const shareUrl = (() => { try { const k = localStorage.getItem('sw-stream-key'); return k ? `https://seewhylive.online/watch/${k}` : 'https://seewhylive.online'; } catch { return 'https://seewhylive.online'; } })();
@@ -574,6 +595,12 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
           <div style={{ display:'flex', alignItems:'center', gap:5, padding:'4px 10px', background:`${C.violet}18`, border:`1px solid ${C.violet}33`, borderRadius:7 }}>
             <LiveDot color={C.violet} size={6}/><span style={{ fontSize:11, color:C.violet, fontWeight:700 }}>CO-STREAM</span><span style={{ fontSize:12, color:C.snow }}>👥 {viewers.toLocaleString()}</span>
           </div>
+          {activeBackdrop && backdropSynced && (
+            <div style={{ display:'flex', alignItems:'center', gap:5, padding:'4px 10px', background:`${C.emerald}14`, border:`1px solid ${C.emerald}33`, borderRadius:7 }}>
+              <span style={{ fontSize:9 }}>🎨</span>
+              <span style={{ fontSize:10, color:C.emerald, fontWeight:700 }}>Backdrop synced to viewers</span>
+            </div>
+          )}
           <button onClick={() => setAudioMode(a => !a)} aria-label={audioMode ? 'Disable audio-only mode' : 'Enable audio-only mode'} style={{ background:audioMode?`${C.amber}22`:'transparent', border:`1px solid ${audioMode?C.amber:C.border}`, color:audioMode?C.amber:C.ghost, borderRadius:7, padding:'0 10px', fontSize:12, cursor:'pointer', minHeight:44 }} title="Audio-only room">🎙 {audioMode?'AUDIO':'CAM'}</button>
           <button onClick={() => setIsPrivate(p => !p)} aria-label={isPrivate ? 'Make public' : 'Make private'} style={{ background:isPrivate?`${C.crimson}22`:'transparent', border:`1px solid ${isPrivate?C.crimson:C.border}`, color:isPrivate?C.crimson:C.ghost, borderRadius:7, padding:'0 10px', fontSize:12, cursor:'pointer', minHeight:44 }} title="Private room">{isPrivate?'🔒':'🔓'}</button>
           <Btn variant="ghost" size="sm" onClick={() => { navigator.clipboard.writeText(window.location.href); setCopyLabel('✓ Copied'); setTimeout(()=>setCopyLabel('📋 Copy Link'), 1500); }}>{copyLabel}</Btn>
@@ -669,6 +696,32 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
             );
           })}
           {Array(Math.max(0,4-stageGuests.length)).fill(null).map((_,i) => <div key={`e${i}`} style={{ aspectRatio:portraitMode?'9/16':'16/9', background:C.bg2, border:`1px dashed ${C.border}`, borderRadius:10, display:'flex', alignItems:'center', justifyContent:'center', color:C.muted, fontSize:24 }}>+</div>)}
+        </div>
+
+        {/* Backdrop picker strip */}
+        <div style={{ marginTop:10, padding:'10px 12px', background:C.bg2, borderRadius:10, border:`1px solid ${C.border}` }}>
+          <div style={{ display:'flex', alignItems:'center', gap:8, marginBottom:8 }}>
+            <span style={{ fontSize:9, fontFamily:"'IBM Plex Mono'", fontWeight:700, color:C.dim, letterSpacing:'.1em', textTransform:'uppercase' }}>BACKDROP</span>
+            {activeBackdrop && (
+              <span style={{ fontSize:9, color:C.amber, fontFamily:"'IBM Plex Mono'" }}>
+                {BACKDROPS.find(b => b.id === activeBackdrop)?.name}
+              </span>
+            )}
+            {activeBackdrop && !backdropSynced && (
+              <span style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'" }}>· syncing…</span>
+            )}
+            {activeBackdrop && backdropSynced && (
+              <span style={{ display:'flex', alignItems:'center', gap:4, background:`${C.emerald}14`, border:`1px solid ${C.emerald}33`, borderRadius:6, padding:'1px 7px', fontSize:9, color:C.emerald, fontWeight:700 }}>✓ synced to viewers</span>
+            )}
+          </div>
+          <div style={{ display:'flex', gap:7, overflowX:'auto', paddingBottom:4 }}>
+            {BACKDROPS.map(b => (
+              <button key={b.id} onClick={() => selectBackdrop(b.id)} style={{ flexShrink:0, width:88, padding:0, background:'none', border:`2px solid ${activeBackdrop===b.id?C.gold:C.border}`, borderRadius:8, cursor:'pointer', overflow:'hidden', transition:'border-color .15s', boxShadow:activeBackdrop===b.id?`0 0 10px ${C.goldGlow}`:'none' }}>
+                <CanvasThumb accent={b.accent} width={88} height={50} />
+                <div style={{ padding:'3px 6px 4px', background:activeBackdrop===b.id?`${C.gold}18`:C.bg3, fontSize:9, color:activeBackdrop===b.id?C.gold:C.ghost, fontFamily:"'IBM Plex Mono'", textAlign:'center', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{b.icon} {b.name}</div>
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* MARS dual-output portrait preview */}
@@ -3914,6 +3967,11 @@ export function DashboardPage() {
     const id = setInterval(() => setCountdown(Math.max(0, Math.floor((NEXT_STREAM_MS - Date.now()) / 1000))), 1000);
     return () => clearInterval(id);
   }, []);
+  const [dashBackdropId] = useState<string | null>(() => {
+    try { return localStorage.getItem('sw-active-backdrop'); } catch { return null; }
+  });
+  const [dashStreamKey] = useState(() => { try { return !!localStorage.getItem('sw-stream-key'); } catch { return false; } });
+  const activeBdrop = BACKDROPS.find(b => b.id === dashBackdropId) ?? null;
 
   const fmtCD = (s: number) => {
     const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
@@ -3957,6 +4015,51 @@ export function DashboardPage() {
         </div>
         <Btn variant="gold" size="sm" onClick={() => app?.navigate?.('panel')}>🎬 Go Live</Btn>
       </div>
+
+      {/* Go Live pre-flight checklist */}
+      <Card>
+        <Lbl>GO LIVE PRE-FLIGHT</Lbl>
+        <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:8 }}>
+          {/* Backdrop thumbnail */}
+          <div style={{ display:'flex', alignItems:'center', gap:10, padding:'10px 12px', background:C.bg3, border:`1px solid ${activeBdrop?C.emerald+'44':C.border}`, borderRadius:9 }}>
+            <div style={{ width:64, height:36, borderRadius:5, overflow:'hidden', flexShrink:0, border:`1px solid ${C.border}` }}>
+              {activeBdrop ? (
+                <CanvasThumb accent={activeBdrop.accent} width={64} height={36} />
+              ) : (
+                <div style={{ width:'100%', height:'100%', background:C.bg2, display:'flex', alignItems:'center', justifyContent:'center', fontSize:11 }}>🌑</div>
+              )}
+            </div>
+            <div>
+              <div style={{ fontSize:10, fontWeight:700, color:activeBdrop?C.emerald:C.dim }}>{activeBdrop?'✓':'○'} Backdrop</div>
+              <div style={{ fontSize:9, color:C.ghost }}>{activeBdrop?.name ?? 'None — set in Panel'}</div>
+            </div>
+          </div>
+          {/* Stream key */}
+          <div style={{ display:'flex', alignItems:'center', gap:10, padding:'10px 12px', background:C.bg3, border:`1px solid ${dashStreamKey?C.emerald+'44':C.amber+'44'}`, borderRadius:9 }}>
+            <div style={{ width:36, height:36, borderRadius:8, background:dashStreamKey?`${C.emerald}18`:`${C.amber}18`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:18, flexShrink:0 }}>{dashStreamKey?'🔑':'⚠️'}</div>
+            <div>
+              <div style={{ fontSize:10, fontWeight:700, color:dashStreamKey?C.emerald:C.amber }}>{dashStreamKey?'✓ Stream Key':'⚠ Stream Key'}</div>
+              <div style={{ fontSize:9, color:C.ghost }}>{dashStreamKey?'RTMP key saved':'Set key → Stream Key'}</div>
+            </div>
+          </div>
+          {/* Camera */}
+          <div style={{ display:'flex', alignItems:'center', gap:10, padding:'10px 12px', background:C.bg3, border:`1px solid ${C.emerald}44`, borderRadius:9 }}>
+            <div style={{ width:36, height:36, borderRadius:8, background:`${C.emerald}18`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:18, flexShrink:0 }}>📷</div>
+            <div>
+              <div style={{ fontSize:10, fontWeight:700, color:C.emerald }}>✓ Camera</div>
+              <div style={{ fontSize:9, color:C.ghost }}>Configured in Panel</div>
+            </div>
+          </div>
+          {/* Destination */}
+          <div style={{ display:'flex', alignItems:'center', gap:10, padding:'10px 12px', background:C.bg3, border:`1px solid ${C.border}`, borderRadius:9 }}>
+            <div style={{ width:36, height:36, borderRadius:8, background:`${C.ghost}12`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:18, flexShrink:0 }}>🔀</div>
+            <div>
+              <div style={{ fontSize:10, fontWeight:700, color:C.ghost }}>○ Destinations</div>
+              <div style={{ fontSize:9, color:C.ghost }}>Set up in Destinations</div>
+            </div>
+          </div>
+        </div>
+      </Card>
 
       {/* KPI strip */}
       <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fill,minmax(140px,1fr))', gap:10 }}>

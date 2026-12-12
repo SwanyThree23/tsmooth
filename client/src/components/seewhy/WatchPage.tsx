@@ -17,6 +17,16 @@ export default function WatchPage() {
     return LANGUAGES.find(l => l.code === navLang) ? navLang : 'en';
   });
   const [showLangPicker, setShowLangPicker] = useState(false);
+  const [vignetteOn, setVignetteOn] = useState(() => {
+    try { return localStorage.getItem('sw-vignette') === 'on'; } catch { return false; }
+  });
+  const toggleVignette = () => {
+    setVignetteOn(v => {
+      const next = !v;
+      try { localStorage.setItem('sw-vignette', next ? 'on' : 'off'); } catch {}
+      return next;
+    });
+  };
   const chatRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -59,6 +69,13 @@ export default function WatchPage() {
           : <span style={{ background: C.bg3, borderRadius: 6, padding: '2px 8px', fontSize: 11, color: C.ghost }}>OFFLINE</span>
         }
         <span style={{ fontSize: 12, color: C.ghost, marginLeft: 'auto' }}>👁 {viewers.toLocaleString()}</span>
+        <button
+          onClick={toggleVignette}
+          title={vignetteOn ? 'Disable vignette' : 'Enable vignette for readability on bright backdrops'}
+          style={{ background:vignetteOn?`rgba(56,196,245,0.14)`:'transparent', border:`1px solid ${vignetteOn?'#38C4F5':'#2E2940'}`, borderRadius:7, padding:'3px 10px', fontSize:10, color:vignetteOn?'#38C4F5':'#9591AA', cursor:'pointer', display:'flex', alignItems:'center', gap:4 }}
+        >
+          ◈ Vignette
+        </button>
         <div style={{ position:'relative' }}>
           <button
             onClick={() => setShowLangPicker(p => !p)}
@@ -94,6 +111,12 @@ export default function WatchPage() {
                 <div style={{ fontSize: 48 }}>📺</div>
                 <div style={{ fontSize: 14, color: C.ghost }}>Stream is offline</div>
               </div>
+            )}
+            {vignetteOn && (
+              <div
+                style={{ position: 'absolute', inset: 0, backgroundImage: 'radial-gradient(ellipse at center, transparent 30%, rgba(0,0,0,0.65) 100%)', pointerEvents: 'none', zIndex: 10 }}
+                aria-hidden="true"
+              />
             )}
           </div>
           <div style={{ padding: '14px 18px' }}>
