@@ -3118,7 +3118,10 @@ export function SchedulePage() {
                   </div>
                   <div style={{ display:'flex', flexDirection:'column', gap:6, flexShrink:0 }}>
                     <Btn size="sm" variant="ghost" onClick={() => setShareStreamId(shareStreamId===s.id?null:s.id)}>📤 Share</Btn>
-                    <Btn size="sm" variant="ghost" onClick={() => setStreams(ss => ss.filter(x=>x.id!==s.id))}>🗑</Btn>
+                    <Btn size="sm" variant="ghost" onClick={() => {
+                      setStreams(ss => ss.filter(x => x.id !== s.id));
+                      if (token) fetch(`/api/schedule/${s.id}`, { method:'DELETE', headers:{ Authorization:`Bearer ${token}` } }).catch(()=>{});
+                    }}>🗑</Btn>
                   </div>
                 </div>
               );
@@ -5670,7 +5673,17 @@ export function MediaLibraryPage() {
   const [tab, setTab] = useState<AssetCategory>('backgrounds');
   const [search, setSearch] = useState('');
   const [applied, setApplied] = useState<string | null>(null);
-  const [customAssets, setCustomAssets] = useState<{ id:string; cat:AssetCategory; name:string; tags:string[]; accent:string; icon:string; gradient?:string; custom:true }[]>([]);
+  type CustomAsset = { id:string; cat:AssetCategory; name:string; tags:string[]; accent:string; icon:string; gradient?:string; custom:true };
+  const [customAssets, setCustomAssets] = useState<CustomAsset[]>(() => {
+    try {
+      const raw = localStorage.getItem('sw-media-custom');
+      return raw ? JSON.parse(raw) as CustomAsset[] : [];
+    } catch { return []; }
+  });
+
+  useEffect(() => {
+    try { localStorage.setItem('sw-media-custom', JSON.stringify(customAssets)); } catch {}
+  }, [customAssets]);
   const uploadRef = useRef<HTMLInputElement | null>(null);
   const [aiPrompt, setAiPrompt] = useState('');
   const [aiGenerating, setAiGenerating] = useState(false);
@@ -6060,12 +6073,20 @@ const CAPTION_SAMPLES: Record<string, string[]> = {
 
 export function TranscriptionPage() {
   const [activeLang, setActiveLang] = useState('en');
-  const [outputLang, setOutputLang] = useState('en');
+  const [outputLang, setOutputLang] = useState(() => {
+    try { return localStorage.getItem('sw-tx-outlang') || 'en'; } catch { return 'en'; }
+  });
   const [captions, setCaptions] = useState<CaptionEntry[]>([]);
   const [isActive, setIsActive] = useState(false);
-  const [fontSize, setFontSize] = useState(14);
-  const [fontStyle, setFontStyle] = useState<'default' | 'mono' | 'orbitron'>('default');
-  const [showConfidence, setShowConfidence] = useState(false);
+  const [fontSize, setFontSize] = useState(() => {
+    try { return parseInt(localStorage.getItem('sw-tx-fontsize') || '14', 10); } catch { return 14; }
+  });
+  const [fontStyle, setFontStyle] = useState<'default' | 'mono' | 'orbitron'>(() => {
+    try { return (localStorage.getItem('sw-tx-fontstyle') as 'default' | 'mono' | 'orbitron') || 'default'; } catch { return 'default'; }
+  });
+  const [showConfidence, setShowConfidence] = useState(() => {
+    try { return localStorage.getItem('sw-tx-confidence') === 'true'; } catch { return false; }
+  });
   const captionRef = useRef<HTMLDivElement | null>(null);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const sampleIdx = useRef(0);
@@ -6073,8 +6094,18 @@ export function TranscriptionPage() {
   useEffect(() => {
     const navLang = navigator.language?.split('-')[0] ?? 'en';
     const matched = LANGUAGES.find(l => l.code === navLang);
-    if (matched) { setActiveLang(matched.code); setOutputLang(matched.code); }
+    if (matched) {
+      setActiveLang(matched.code);
+      try {
+        if (!localStorage.getItem('sw-tx-outlang')) setOutputLang(matched.code);
+      } catch { setOutputLang(matched.code); }
+    }
   }, []);
+
+  useEffect(() => { try { localStorage.setItem('sw-tx-outlang', outputLang); } catch {} }, [outputLang]);
+  useEffect(() => { try { localStorage.setItem('sw-tx-fontsize', String(fontSize)); } catch {} }, [fontSize]);
+  useEffect(() => { try { localStorage.setItem('sw-tx-fontstyle', fontStyle); } catch {} }, [fontStyle]);
+  useEffect(() => { try { localStorage.setItem('sw-tx-confidence', String(showConfidence)); } catch {} }, [showConfidence]);
 
   useEffect(() => {
     if (!isActive) {
