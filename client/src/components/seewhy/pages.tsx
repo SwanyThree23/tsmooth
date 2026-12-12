@@ -3028,20 +3028,26 @@ export function SchedulePage() {
     setSelPlatforms(ps => ps.includes(key) ? ps.filter(p=>p!==key) : [...ps,key]);
   };
 
-  const submit = () => {
+  const submit = async () => {
     if (!title.trim() || !dateTime) return;
-    const s: ScheduledStream = {
-      id: 'sch' + Date.now(), title: title.trim(), description: description.trim(),
+    const draft: ScheduledStream = {
+      id: 'pending', title: title.trim(), description: description.trim(),
       start: new Date(dateTime), durationMins, platforms: selPlatforms, tier, registered: 0,
     };
-    setStreams(prev => [...prev, s].sort((a,b) => a.start.getTime() - b.start.getTime()));
     if (token) {
-      fetch('/api/schedule', {
-        method:'POST',
-        headers:{ 'Content-Type':'application/json', Authorization:`Bearer ${token}` },
-        body: JSON.stringify({ title:s.title, description:s.description, startTime:s.start.toISOString(), durationMins:s.durationMins, platforms:s.platforms, tier:s.tier }),
-      }).catch(() => {});
+      try {
+        const r = await fetch('/api/schedule', {
+          method:'POST',
+          headers:{ 'Content-Type':'application/json', Authorization:`Bearer ${token}` },
+          body: JSON.stringify({ title:draft.title, description:draft.description, startTime:draft.start.toISOString(), durationMins:draft.durationMins, platforms:draft.platforms, tier:draft.tier }),
+        });
+        if (r.ok) {
+          const { data } = await r.json() as { data?: { id: number | string } };
+          draft.id = String(data?.id ?? ('sch' + Date.now()));
+        }
+      } catch { draft.id = 'sch' + Date.now(); }
     }
+    setStreams(prev => [...prev, draft].sort((a,b) => a.start.getTime() - b.start.getTime()));
     setTitle(''); setDescription(''); setDateTime(''); setDurationMins(60); setSelPlatforms(['seewhy']); setTier('public');
     setCreating(false);
   };
@@ -5498,11 +5504,10 @@ export function PaywallPage() {
 const PROFILE_AVATAR_COLORS = ['#D4AF37','#A78BFA','#34D399','#FF1564','#38BDF8','#F59E0B','#F87171'] as const;
 
 export function ProfilePage() {
-  const app = useApp();
   const token = localStorage.getItem('token');
-  const [displayName, setDisplayName] = useState(app?.username ?? 'T-Smooth');
-  const [handle, setHandle] = useState('tsmooth');
-  const [bio, setBio] = useState('Domino artist & entertainer. Home of the Washington Classic. Live every Friday 🎲');
+  const [displayName, setDisplayName] = useState('');
+  const [handle, setHandle] = useState('');
+  const [bio, setBio] = useState('');
   const [avatarColor, setAvatarColor] = useState<string>(PROFILE_AVATAR_COLORS[0]);
   const [bannerColor, setBannerColor] = useState<string>('#1a1030');
   const [tipEnabled, setTipEnabled] = useState(true);

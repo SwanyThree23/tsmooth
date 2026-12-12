@@ -89,7 +89,7 @@ router.get('/status', async (req: AuthRequest, res: Response, next: NextFunction
 });
 
 // Get game library
-router.get('/games', async (req: AuthRequest, res: Response, next: NextFunction) => {
+router.get('/games', async (_req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     res.json({
       success: true,

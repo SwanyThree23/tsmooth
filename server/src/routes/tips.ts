@@ -54,7 +54,8 @@ router.get('/connect/status', authenticate, async (req: AuthRequest, res: Respon
   try {
     const user = await prisma.user.findUnique({ where: { id: req.user!.id } });
     if (!user?.stripeAccountId) {
-      return res.json({ success: true, data: { connected: false } });
+      res.json({ success: true, data: { connected: false } });
+      return;
     }
 
     const stripe = getStripe();
@@ -130,7 +131,7 @@ router.post('/create-payment-intent', authenticate, async (req: AuthRequest, res
 });
 
 // Stripe webhook for payment confirmation
-router.post('/webhook', async (req: Request, res: Response, next: NextFunction) => {
+router.post('/webhook', async (req: Request, res: Response, _next: NextFunction) => {
   const sig = req.headers['stripe-signature'];
   const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
 
@@ -153,7 +154,6 @@ router.post('/webhook', async (req: Request, res: Response, next: NextFunction) 
       data: { status: 'completed' },
     });
 
-    // Broadcast via socket
     const io = (req.app as any).get('io');
     if (io) {
       io.emit('tip:received', {
@@ -164,11 +164,11 @@ router.post('/webhook', async (req: Request, res: Response, next: NextFunction) 
     }
   }
 
-  res.json({ received: true });
+  return res.json({ received: true });
 });
 
 // Get leaderboard
-router.get('/leaderboard', async (req: Request, res: Response, next: NextFunction) => {
+router.get('/leaderboard', async (_req: Request, res: Response, next: NextFunction) => {
   try {
     const topTippers = await prisma.tip.groupBy({
       by: ['senderId'],
@@ -180,7 +180,7 @@ router.get('/leaderboard', async (req: Request, res: Response, next: NextFunctio
     });
 
     const results = await Promise.all(
-      topTippers.map(async (entry) => {
+      topTippers.map(async (entry: typeof topTippers[number]) => {
         const user = await prisma.user.findUnique({
           where: { id: entry.senderId },
           select: { id: true, name: true, avatar: true },

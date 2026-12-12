@@ -1,144 +1,105 @@
 import { Router, Response, NextFunction } from 'express';
-import { createError } from '../middleware/errorHandler';
+import { Pool } from 'pg';
 import { authenticate, AuthRequest } from '../middleware/auth';
 
 const router = Router();
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
 router.use(authenticate);
 
-// Store streaming state (in production, use database or Redis)
-const streamingState = new Map<string, {
-  isStreaming: boolean;
-  platforms: {
-    youtube: boolean;
-    twitch: boolean;
-    kick: boolean;
-    facebook: boolean;
-    linkedin: boolean;
-  };
-  viewers: number;
-  startedAt?: Date;
-}>();
+type StreamRow = { live: boolean; started_at: string | null };
+type KeyRow = { key_value: string };
 
-// Get streaming status
+async function getStreamKey(userId: number | string): Promise<string | null> {
+  const r = await pool.query<KeyRow>(
+    'SELECT key_value FROM stream_keys WHERE user_id=$1',
+    [userId],
+  );
+  return r.rows[0]?.key_value ?? null;
+}
+
 router.get('/status', async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const userId = req.user!.id;
-    const status = streamingState.get(userId) || {
-      isStreaming: false,
-      platforms: {
-        youtube: false,
-        twitch: false,
-        kick: false,
-        facebook: false,
-        linkedin: false,
-      },
-      viewers: 0,
-    };
+    const key = await getStreamKey(userId);
 
-    res.json({
-      success: true,
-      data: status,
-    });
-  } catch (error) {
-    next(error);
-  }
-});
-
-// Start streaming
-router.post('/start', async (req: AuthRequest, res: Response, next: NextFunction) => {
-  try {
-    const { platforms } = req.body;
-
-    if (!platforms || Object.keys(platforms).length === 0) {
-      throw createError('At least one platform must be selected', 400);
+    if (!key) {
+      res.json({ success: true, data: { isStreaming: false, viewers: 0 } });
+      return;
     }
 
-    const userId = req.user!.id;
-
-    const status = {
-      isStreaming: true,
-      platforms,
-      viewers: 0,
-      startedAt: new Date(),
-    };
-
-    streamingState.set(userId, status);
-
-    // Emit socket event
-    const io = req.app.get('io');
-    io.emit('stream:status', {
-      userId,
-      ...status,
-    });
-
+    const r = await pool.query<StreamRow>(
+      'SELECT live, started_at FROM ingest_state WHERE stream_key=$1',
+      [key],
+    );
+    const row = r.rows[0];
     res.json({
       success: true,
-      data: status,
+      data: {
+        isStreaming: row?.live ?? false,
+        startedAt: row?.started_at ?? null,
+        viewers: 0,
+      },
     });
   } catch (error) {
     next(error);
   }
 });
 
-// Stop streaming
+router.post('/start', async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const userId = req.user!.id;
+    const key = await getStreamKey(userId);
+
+    if (key) {
+      await pool.query(
+        `INSERT INTO ingest_state (stream_key, live, started_at, updated_at)
+         VALUES ($1, true, NOW(), NOW())
+         ON CONFLICT (stream_key) DO UPDATE
+           SET live=true, started_at=COALESCE(ingest_state.started_at, NOW()), updated_at=NOW()`,
+        [key],
+      );
+    }
+
+    const io = req.app.get('io');
+    io.emit('stream:status', { userId, isStreaming: true });
+
+    res.json({ success: true, data: { isStreaming: true } });
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.post('/stop', async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const userId = req.user!.id;
+    const key = await getStreamKey(userId);
 
-    const status = {
-      isStreaming: false,
-      platforms: {
-        youtube: false,
-        twitch: false,
-        kick: false,
-        facebook: false,
-        linkedin: false,
-      },
-      viewers: 0,
-    };
+    if (key) {
+      await pool.query(
+        `UPDATE ingest_state SET live=false, updated_at=NOW() WHERE stream_key=$1`,
+        [key],
+      );
+    }
 
-    streamingState.set(userId, status);
-
-    // Emit socket event
     const io = req.app.get('io');
-    io.emit('stream:status', {
-      userId,
-      ...status,
-    });
+    io.emit('stream:status', { userId, isStreaming: false });
 
-    res.json({
-      success: true,
-      data: status,
-    });
+    res.json({ success: true, data: { isStreaming: false } });
   } catch (error) {
     next(error);
   }
 });
 
-// Update viewer count
 router.post('/viewers', async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
-    const { count } = req.body;
+    const { count } = req.body as { count?: number };
     const userId = req.user!.id;
 
-    const status = streamingState.get(userId);
-    if (status) {
-      status.viewers = count || 0;
-      streamingState.set(userId, status);
+    const io = req.app.get('io');
+    io.emit('viewer:count', { userId, viewers: count ?? 0 });
 
-      // Emit socket event
-      const io = req.app.get('io');
-      io.emit('viewer:count', {
-        userId,
-        viewers: status.viewers,
-      });
-    }
-
-    res.json({
-      success: true,
-      data: { viewers: count || 0 },
-    });
+    res.json({ success: true, data: { viewers: count ?? 0 } });
   } catch (error) {
     next(error);
   }
