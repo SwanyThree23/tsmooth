@@ -419,6 +419,10 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
     try { return localStorage.getItem('sw-active-backdrop'); } catch { return null; }
   });
   const [backdropSynced, setBackdropSynced] = useState(false);
+  const [qaItems, setQaItems] = useState<{ id:string; user:string; question:string; answered:boolean; pinned:boolean }[]>([
+    { id:'qa1', user:'VibeCheck_K', question:'Who is favored to win the second match tonight?', answered:false, pinned:false },
+    { id:'qa2', user:'DominoFan99', question:'What do the numbers on the tiles mean?', answered:false, pinned:true },
+  ]);
   const selectBackdrop = (id: string) => {
     setActiveBackdrop(id);
     setBackdropSynced(false);
@@ -838,6 +842,32 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
           ))}
           <div style={{ marginTop:8, fontSize:12, color:C.dim, textAlign:'center' }}>{guests.length}/{panelLimit} · {panelLimit-guests.length} slots open</div>
         </Card>
+
+        <Card style={{ padding:13 }}>
+          <div style={{ display:'flex', alignItems:'center', gap:8, marginBottom:10 }}>
+            <Lbl>🙋 Q&amp;A QUEUE</Lbl>
+            <span style={{ marginLeft:'auto', background:`${C.sky}22`, border:`1px solid ${C.sky}44`, borderRadius:5, padding:'1px 7px', fontSize:9, color:C.sky, fontWeight:700 }}>{qaItems.filter(q => !q.answered).length}</span>
+          </div>
+          {qaItems.length === 0 && <div style={{ fontSize:11, color:C.dim, textAlign:'center', padding:'10px 0' }}>No questions yet</div>}
+          {[...qaItems].sort((a,b) => (b.pinned?1:0)-(a.pinned?1:0)).map(q => (
+            <div key={q.id} style={{ display:'flex', gap:8, padding:'8px 0', borderBottom:`1px solid ${C.border}`, opacity:q.answered?0.4:1, transition:'opacity .2s' }}>
+              <div style={{ flex:1, minWidth:0 }}>
+                <div style={{ display:'flex', alignItems:'center', gap:5, marginBottom:2 }}>
+                  {q.pinned && <span style={{ fontSize:8, background:`${C.amber}22`, color:C.amber, borderRadius:4, padding:'0 5px', fontWeight:700 }}>📌 PINNED</span>}
+                  {q.answered && <span style={{ fontSize:8, background:`${C.emerald}22`, color:C.emerald, borderRadius:4, padding:'0 5px', fontWeight:700 }}>✓ ANSWERED</span>}
+                  <span style={{ fontSize:10, color:C.amber, fontWeight:700 }}>{q.user}</span>
+                </div>
+                <div style={{ fontSize:11, color:C.snow, lineHeight:1.4 }}>{q.question}</div>
+              </div>
+              <div style={{ display:'flex', flexDirection:'column', gap:3, flexShrink:0 }}>
+                <button className="sw-inline" onClick={() => setQaItems(items => items.map(x => x.id===q.id ? {...x, pinned:!x.pinned} : x))} style={{ background:q.pinned?`${C.amber}22`:C.bg3, border:`1px solid ${q.pinned?C.amber:C.border}`, borderRadius:5, padding:'2px 6px', fontSize:10, color:q.pinned?C.amber:C.ghost, cursor:'pointer' }}>📌</button>
+                <button className="sw-inline" onClick={() => setQaItems(items => items.map(x => x.id===q.id ? {...x, answered:true} : x))} disabled={q.answered} style={{ background:`${C.emerald}22`, border:`1px solid ${C.emerald}44`, borderRadius:5, padding:'2px 6px', fontSize:10, color:C.emerald, cursor:'pointer', opacity:q.answered?0.3:1 }}>✓</button>
+                <button className="sw-inline" onClick={() => setQaItems(items => items.filter(x => x.id!==q.id))} style={{ background:`${C.crimson}22`, border:`1px solid ${C.crimson}44`, borderRadius:5, padding:'2px 6px', fontSize:10, color:C.crimson, cursor:'pointer' }}>✕</button>
+              </div>
+            </div>
+          ))}
+        </Card>
+
         <Chat height={320} compact />
       </div>
 
@@ -1466,6 +1496,25 @@ export function DestinationsPage() {
 // ═══════════════════════════════════════════════════════════════════════════════
 // ANALYTICS
 // ═══════════════════════════════════════════════════════════════════════════════
+const RETENTION_DATA = Array(60).fill(null).map((_,i) => ({
+  min: i,
+  pct: Math.round(100 * Math.exp(-i / 42) * (1 + 0.07 * (Math.sin(i) - 0.5))),
+}));
+const SOURCE_DATA = [
+  { label:'Tips',         pct:38, color:C.amber,   dollars:4820 },
+  { label:'Subscriptions',pct:28, color:C.violet,  dollars:3540 },
+  { label:'Pay-per-view', pct:22, color:C.gold,    dollars:2780 },
+  { label:'Gifts',        pct:12, color:C.emerald, dollars:1520 },
+];
+const GEO_DATA = [
+  { flag:'🇺🇸', country:'United States', pct:62 },
+  { flag:'🇬🇧', country:'United Kingdom', pct:11 },
+  { flag:'🇨🇦', country:'Canada',         pct:9  },
+  { flag:'🇦🇺', country:'Australia',      pct:8  },
+  { flag:'🇯🇲', country:'Jamaica',        pct:5  },
+  { flag:'🌍',  country:'Other',           pct:5  },
+];
+
 export function AnalyticsPage({ tipTotal }: { tipTotal:number }) {
   const [hist] = useState(() => Array(24).fill(null).map((_,i) => ({ h:i, v:Math.floor(50+Math.random()*300+(i>18?200:0)) })));
   const [grossCents, setGrossCents] = useState(0);
@@ -1535,10 +1584,65 @@ export function AnalyticsPage({ tipTotal }: { tipTotal:number }) {
           </ResponsiveContainer>
         </Card>
       </div>
-      <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:16 }}>
+      <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:16, marginBottom:16 }}>
         <Card><Lbl>MONETIZATION</Lbl>{[['Tips',`$${(tipTotal/100).toFixed(2)}`,C.amber],['Subscriptions','$1,240',C.violet],['Pay-per-view','$595',C.gold]].map(([k,v,c]) => <MV key={String(k)} label={String(k)} value={String(v)} color={String(c)} />)}</Card>
         <Card><Lbl>CHAT ENGAGEMENT</Lbl>{[['Msgs/hr','1,240',C.sky],['Languages','6',C.violet],['Translations','840',C.emerald],['Tip-click rate','4.2%',C.amber]].map(([k,v,c]) => <MV key={String(k)} label={String(k)} value={String(v)} color={String(c)} />)}</Card>
         <Card><Lbl>STREAM QUALITY</Lbl>{[['Bitrate','2,500 kbps',C.emerald],['FPS','60',C.emerald],['CPU','38%',C.sky],['Buffer','98%',C.emerald]].map(([k,v,c]) => <MV key={String(k)} label={String(k)} value={String(v)} color={String(c)} />)}</Card>
+      </div>
+
+      <div style={{ display:'grid', gridTemplateColumns:'2fr 1fr 1fr', gap:16 }}>
+        <Card style={{ padding:16 }}>
+          <Lbl>VIEWER RETENTION CURVE</Lbl>
+          <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'", marginBottom:8 }}>% of peak viewers still watching · stream minutes</div>
+          <ResponsiveContainer width="100%" height={160}>
+            <AreaChart data={RETENTION_DATA}>
+              <defs><linearGradient id="retG" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={C.violet} stopOpacity={0.4}/><stop offset="100%" stopColor={C.violet} stopOpacity={0}/></linearGradient></defs>
+              <CartesianGrid strokeDasharray="3 3" stroke={C.border} vertical={false} />
+              <XAxis dataKey="min" stroke={C.dim} tick={{ fontSize:9, fill:C.dim }} tickFormatter={v => v+'m'} />
+              <YAxis stroke={C.dim} tick={{ fontSize:9, fill:C.dim }} domain={[0,100]} tickFormatter={v => v+'%'} />
+              <Tooltip contentStyle={{ background:C.bg2, border:`1px solid ${C.border}`, borderRadius:8, fontSize:10 }} />
+              <Area type="monotone" dataKey="pct" stroke={C.violet} fill="url(#retG)" strokeWidth={2} dot={false} />
+            </AreaChart>
+          </ResponsiveContainer>
+        </Card>
+
+        <Card style={{ padding:16 }}>
+          <Lbl>REVENUE BY SOURCE</Lbl>
+          <div style={{ display:'flex', flexDirection:'column', gap:10, marginTop:8 }}>
+            {SOURCE_DATA.map(s => (
+              <div key={s.label}>
+                <div style={{ display:'flex', justifyContent:'space-between', marginBottom:3 }}>
+                  <span style={{ fontSize:10, color:C.ghost }}>{s.label}</span>
+                  <span style={{ fontSize:10, color:s.color, fontWeight:700, fontFamily:"'IBM Plex Mono'" }}>${s.dollars.toLocaleString()}</span>
+                </div>
+                <div style={{ background:C.bg3, borderRadius:4, height:7, overflow:'hidden' }}>
+                  <div style={{ width:`${s.pct}%`, height:'100%', background:s.color, borderRadius:4, transition:'width .6s ease' }} />
+                </div>
+                <div style={{ fontSize:9, color:C.dim, marginTop:2, fontFamily:"'IBM Plex Mono'" }}>{s.pct}%</div>
+              </div>
+            ))}
+          </div>
+        </Card>
+
+        <Card style={{ padding:16 }}>
+          <Lbl>TOP COUNTRIES</Lbl>
+          <div style={{ display:'flex', flexDirection:'column', gap:8, marginTop:6 }}>
+            {GEO_DATA.map(g => (
+              <div key={g.country} style={{ display:'flex', alignItems:'center', gap:8 }}>
+                <span style={{ fontSize:14, flexShrink:0 }}>{g.flag}</span>
+                <div style={{ flex:1, minWidth:0 }}>
+                  <div style={{ display:'flex', justifyContent:'space-between', marginBottom:2 }}>
+                    <span style={{ fontSize:10, color:C.ghost, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{g.country}</span>
+                    <span style={{ fontSize:10, color:C.amber, fontFamily:"'IBM Plex Mono'", fontWeight:700, flexShrink:0, marginLeft:4 }}>{g.pct}%</span>
+                  </div>
+                  <div style={{ background:C.bg3, borderRadius:3, height:4, overflow:'hidden' }}>
+                    <div style={{ width:`${g.pct}%`, height:'100%', background:C.amber, borderRadius:3 }} />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </Card>
       </div>
     </div>
   );
@@ -5517,6 +5621,160 @@ export function StreamOverlayPage() {
           ))}
         </div>
       </Card>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// BRAND KIT
+// ═══════════════════════════════════════════════════════════════════════════════
+const BK_SWATCHES = [C.gold, C.emerald, C.violet, C.sky, C.amber, C.crimson, C.rose, '#FFFFFF'];
+const BK_FONTS = ['DM Sans', 'IBM Plex Mono', 'Bebas Neue', 'Orbitron'] as const;
+type BkFont = typeof BK_FONTS[number];
+
+interface BrandKit {
+  logoEmoji: string;
+  displayName: string;
+  primaryColor: string;
+  accentColor: string;
+  font: BkFont;
+  tagline: string;
+}
+const BK_DEFAULT: BrandKit = { logoEmoji:'🎲', displayName:'T-Smooth Productions', primaryColor:C.gold, accentColor:C.emerald, font:'Bebas Neue', tagline:'Live. Real. Unfiltered.' };
+
+function loadBrandKit(): BrandKit {
+  try {
+    const raw = localStorage.getItem('sw-brandkit');
+    return raw ? { ...BK_DEFAULT, ...(JSON.parse(raw) as Partial<BrandKit>) } : BK_DEFAULT;
+  } catch { return BK_DEFAULT; }
+}
+
+export function BrandKitPage() {
+  const [kit, setKit] = useState<BrandKit>(loadBrandKit);
+  const [saved, setSaved] = useState(false);
+  const [customPrimary, setCustomPrimary] = useState('');
+  const [customAccent, setCustomAccent] = useState('');
+
+  const save = async () => {
+    try { localStorage.setItem('sw-brandkit', JSON.stringify(kit)); } catch {}
+    const token = localStorage.getItem('token');
+    if (token) {
+      fetch('/api/brandkit', {
+        method:'PUT',
+        headers:{ 'Content-Type':'application/json', Authorization:`Bearer ${token}` },
+        body: JSON.stringify(kit),
+      }).catch(() => {});
+    }
+    setSaved(true);
+    setTimeout(() => setSaved(false), 2500);
+  };
+
+  const upd = (patch: Partial<BrandKit>) => setKit(k => ({ ...k, ...patch }));
+
+  const previewStyle: React.CSSProperties = {
+    background: `linear-gradient(135deg, ${kit.primaryColor}22, ${kit.accentColor}11)`,
+    border: `2px solid ${kit.primaryColor}66`,
+    borderRadius: 16,
+    padding: 24,
+    textAlign: 'center' as const,
+    fontFamily: kit.font === 'DM Sans' ? "'DM Sans',sans-serif" : kit.font === 'IBM Plex Mono' ? "'IBM Plex Mono',monospace" : kit.font === 'Bebas Neue' ? "'Bebas Neue',sans-serif" : "'Orbitron',sans-serif",
+  };
+
+  return (
+    <div style={{ animation:'fadeUp .35s ease' }}>
+      <div style={{ fontFamily:"'Bebas Neue'", fontSize:24, letterSpacing:'.08em', color:C.gold, marginBottom:4 }}>🖌 BRAND KIT</div>
+      <div style={{ fontSize:10, color:C.ghost, fontFamily:"'IBM Plex Mono'", marginBottom:18 }}>Configure your creator identity — logo, colors, font, tagline</div>
+
+      <div style={{ display:'grid', gridTemplateColumns:'1fr 320px', gap:18 }}>
+        <div style={{ display:'flex', flexDirection:'column', gap:14 }}>
+          {/* Identity */}
+          <Card>
+            <Lbl>IDENTITY</Lbl>
+            <div style={{ display:'grid', gridTemplateColumns:'80px 1fr', gap:10, marginTop:8 }}>
+              <div>
+                <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'", fontWeight:700, marginBottom:5 }}>LOGO EMOJI</div>
+                <Inp value={kit.logoEmoji} onChange={e => upd({ logoEmoji: e.target.value.slice(-2) || kit.logoEmoji })} style={{ textAlign:'center', fontSize:22, padding:'6px 4px' }} />
+              </div>
+              <div>
+                <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'", fontWeight:700, marginBottom:5 }}>DISPLAY NAME</div>
+                <Inp value={kit.displayName} onChange={e => upd({ displayName: e.target.value })} placeholder="Your creator name" />
+              </div>
+            </div>
+            <div style={{ marginTop:12 }}>
+              <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'", fontWeight:700, marginBottom:5 }}>TAGLINE</div>
+              <Inp value={kit.tagline} onChange={e => upd({ tagline: e.target.value })} placeholder="One line that defines your brand…" />
+            </div>
+          </Card>
+
+          {/* Colors */}
+          <Card>
+            <Lbl>COLORS</Lbl>
+            {([['PRIMARY', 'primaryColor'], ['ACCENT', 'accentColor']] as const).map(([label, key]) => (
+              <div key={key} style={{ marginTop:12 }}>
+                <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'", fontWeight:700, marginBottom:7 }}>{label}</div>
+                <div style={{ display:'flex', flexWrap:'wrap', gap:7, alignItems:'center' }}>
+                  {BK_SWATCHES.map(c => (
+                    <button key={c} onClick={() => upd({ [key]: c })} style={{ width:30, height:30, borderRadius:8, background:c, border:`3px solid ${kit[key]===c?C.snow:'transparent'}`, cursor:'pointer', transition:'border-color .15s', flexShrink:0 }} />
+                  ))}
+                  <input
+                    type="text"
+                    placeholder="#hex"
+                    maxLength={7}
+                    value={key==='primaryColor'?customPrimary:customAccent}
+                    onChange={e => { const v=e.target.value; if(key==='primaryColor') setCustomPrimary(v); else setCustomAccent(v); if(/^#[0-9a-fA-F]{6}$/.test(v)) upd({ [key]: v }); }}
+                    style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:7, padding:'5px 9px', fontSize:11, color:C.snow, outline:'none', width:70, fontFamily:"'IBM Plex Mono'" }}
+                  />
+                  <div style={{ width:28, height:28, borderRadius:7, background:kit[key], border:`1px solid ${C.border}`, flexShrink:0 }} />
+                </div>
+              </div>
+            ))}
+          </Card>
+
+          {/* Font */}
+          <Card>
+            <Lbl>FONT</Lbl>
+            <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:8, marginTop:8 }}>
+              {BK_FONTS.map(f => (
+                <button key={f} onClick={() => upd({ font: f })} style={{ background:kit.font===f?`${C.gold}18`:C.bg3, border:`1px solid ${kit.font===f?C.gold:C.border}`, borderRadius:9, padding:'10px 12px', cursor:'pointer', textAlign:'left' as const, transition:'all .15s' }}>
+                  <div style={{ fontFamily: f==='DM Sans'?"'DM Sans',sans-serif":f==='IBM Plex Mono'?"'IBM Plex Mono',monospace":f==='Bebas Neue'?"'Bebas Neue',sans-serif":"'Orbitron',sans-serif", fontSize:14, color:kit.font===f?C.gold:C.snow, letterSpacing:f==='Bebas Neue'?'.06em':f==='Orbitron'?'.05em':0 }}>{f}</div>
+                  <div style={{ fontSize:9, color:C.dim, marginTop:2 }}>{f==='DM Sans'?'Clean · Modern':f==='IBM Plex Mono'?'Techy · Mono':f==='Bebas Neue'?'Bold · Display':'Futuristic'}</div>
+                </button>
+              ))}
+            </div>
+          </Card>
+
+          <Btn variant="amber" full onClick={save} style={{ fontSize:14 }}>
+            {saved ? '✓ Brand Kit Saved!' : '💾 SAVE BRAND KIT'}
+          </Btn>
+        </div>
+
+        {/* Preview */}
+        <div style={{ position:'sticky', top:16 }}>
+          <Card>
+            <Lbl>LIVE PREVIEW</Lbl>
+            <div style={{ marginTop:12, ...previewStyle }}>
+              <div style={{ fontSize:48, marginBottom:8 }}>{kit.logoEmoji}</div>
+              <div style={{ fontSize:kit.font==='Bebas Neue'?26:20, fontWeight:800, color:kit.primaryColor, letterSpacing:kit.font==='Bebas Neue'?'.06em':'.01em', marginBottom:4 }}>{kit.displayName}</div>
+              <div style={{ fontSize:11, color:kit.accentColor, opacity:0.9, marginBottom:16 }}>{kit.tagline}</div>
+              <div style={{ display:'flex', gap:6, justifyContent:'center', flexWrap:'wrap' }}>
+                {['📡 GOING LIVE','💎 SUBSCRIBE','🎁 SEND GIFT'].map(label => (
+                  <div key={label} style={{ background:kit.primaryColor+'33', border:`1px solid ${kit.primaryColor}66`, borderRadius:8, padding:'5px 10px', fontSize:9, color:kit.primaryColor, fontWeight:700, fontFamily: kit.font==='IBM Plex Mono'?"'IBM Plex Mono',monospace":`'${kit.font}',sans-serif` }}>{label}</div>
+                ))}
+              </div>
+            </div>
+            <div style={{ marginTop:12, display:'flex', gap:8 }}>
+              <div style={{ flex:1, background:kit.primaryColor, borderRadius:8, padding:'10px', textAlign:'center' as const }}>
+                <div style={{ fontSize:9, color:C.bg0, fontWeight:700, fontFamily:"'IBM Plex Mono'" }}>PRIMARY</div>
+                <div style={{ fontSize:10, color:C.bg0, fontFamily:"'IBM Plex Mono'", marginTop:2 }}>{kit.primaryColor}</div>
+              </div>
+              <div style={{ flex:1, background:kit.accentColor, borderRadius:8, padding:'10px', textAlign:'center' as const }}>
+                <div style={{ fontSize:9, color:C.bg0, fontWeight:700, fontFamily:"'IBM Plex Mono'" }}>ACCENT</div>
+                <div style={{ fontSize:10, color:C.bg0, fontFamily:"'IBM Plex Mono'", marginTop:2 }}>{kit.accentColor}</div>
+              </div>
+            </div>
+          </Card>
+        </div>
+      </div>
     </div>
   );
 }
