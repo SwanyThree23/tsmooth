@@ -437,6 +437,20 @@ function LiveControlPage() {
       return saved ? JSON.parse(saved) : { preview: true, chat: true, activity: true, health: true };
     } catch { return { preview: true, chat: true, activity: true, health: true }; }
   });
+  const [liveStatus, setLiveStatus] = useState<{ live: boolean; stream_key: string | null; started_at: string | null }>({ live: false, stream_key: null, started_at: null });
+
+  useEffect(() => {
+    if (!workspace) return;
+    let cancelled = false;
+    const poll = () => {
+      workspaceApi(`/workspaces/${workspace.id}/live-status`)
+        .then(d => { if (!cancelled && d?.stream_key !== undefined) setLiveStatus(d); })
+        .catch(() => null);
+    };
+    poll();
+    const id = setInterval(poll, 10_000);
+    return () => { cancelled = true; clearInterval(id); };
+  }, [workspace?.id]);
 
   function toggleCard(id: string) {
     const next = { ...cards, [id]: !cards[id] };
@@ -479,12 +493,25 @@ function LiveControlPage() {
         {cards.preview && (
           <div style={{ ...moduleCard, gridColumn: '1 / 3', gridRow: '1 / 3' }}>
             <CardLabel>▶ Stream Preview</CardLabel>
-            <div style={s({ flex: 1, background: C.bg0, borderRadius: 5, display: 'flex', alignItems: 'center', justifyContent: 'center', color: C.muted, fontSize: 32 })}>▶</div>
+            {liveStatus.live && liveStatus.stream_key ? (
+              <div style={s({ flex: 1, borderRadius: 5, overflow: 'hidden', background: C.bg0 })}>
+                <video
+                  autoPlay muted playsInline
+                  style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+                  src={`/api/whip/whep/${liveStatus.stream_key}`}
+                />
+              </div>
+            ) : (
+              <div style={s({ flex: 1, background: C.bg0, borderRadius: 5, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8, color: C.muted })}>
+                <span style={{ fontSize: 28 }}>📡</span>
+                <span style={{ fontSize: 11 }}>Stream offline — start broadcasting to see preview</span>
+              </div>
+            )}
           </div>
         )}
         {cards.chat && <ChatCard canModerate={can('moderate:chat')} />}
         {cards.activity && <ActivityCard />}
-        {cards.health && <HealthCard />}
+        {cards.health && <HealthCard live={liveStatus.live} startedAt={liveStatus.started_at} />}
       </div>
     </div>
   );
@@ -545,15 +572,23 @@ function ActivityCard() {
   );
 }
 
-function HealthCard() {
+function HealthCard({ live, startedAt }: { live: boolean; startedAt: string | null }) {
+  const uptime = startedAt && live
+    ? (() => {
+        const secs = Math.floor((Date.now() - new Date(startedAt).getTime()) / 1000);
+        const h = Math.floor(secs / 3600), m = Math.floor((secs % 3600) / 60), s2 = secs % 60;
+        return h > 0 ? `${h}h ${m}m` : m > 0 ? `${m}m ${s2}s` : `${s2}s`;
+      })()
+    : '—';
+
   return (
     <div style={moduleCard}>
       <CardLabel>📡 Stream Health</CardLabel>
       <div style={s({ display: 'flex', flexDirection: 'column', gap: 8, flex: 1, justifyContent: 'center' })}>
-        <HealthRow label="Status" value="Offline" color={C.dim} />
+        <HealthRow label="Status" value={live ? 'LIVE' : 'Offline'} color={live ? C.crimson : C.dim} />
+        <HealthRow label="Uptime" value={uptime} color={live ? C.emerald : undefined} />
         <HealthRow label="Bitrate" value="—" />
         <HealthRow label="Resolution" value="—" />
-        <HealthRow label="FPS" value="—" />
       </div>
     </div>
   );
@@ -743,38 +778,158 @@ function InviteModal({ workspaceId, onClose, onInvited }: { workspaceId: string;
 
 // ── Settings Page ─────────────────────────────────────────
 
+type StreamKey = { id: number; key_value: string; label: string; created_at: string; live: boolean };
+
 function SettingsPage() {
-  const { workspace, refresh } = useWorkspace();
+  const { workspace, can, refresh } = useWorkspace();
   const [name, setName] = useState(workspace?.name ?? '');
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [keys, setKeys] = useState<StreamKey[]>([]);
+  const [keysLoading, setKeysLoading] = useState(true);
+  const [newLabel, setNewLabel] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [revealed, setRevealed] = useState<Record<number, boolean>>({});
+  const RTMP_HOST = 'rtmp://seewhylive.online/live';
 
-  async function save() {
+  useEffect(() => {
+    if (!workspace || !can('manage:destinations')) { setKeysLoading(false); return; }
+    workspaceApi(`/workspaces/${workspace.id}/streamkeys`)
+      .then(r => { if (Array.isArray(r)) setKeys(r); })
+      .catch(() => null)
+      .finally(() => setKeysLoading(false));
+  }, [workspace?.id]);
+
+  async function saveWorkspace() {
     if (!workspace) return;
     setSaving(true);
     await workspaceApi(`/workspaces/${workspace.id}`, { method: 'PATCH', body: JSON.stringify({ name }) });
-    setSaving(false);
-    setSaved(true);
+    setSaving(false); setSaved(true);
     await refresh();
     setTimeout(() => setSaved(false), 2000);
   }
 
+  async function createKey() {
+    if (!workspace) return;
+    setCreating(true);
+    const r = await workspaceApi(`/workspaces/${workspace.id}/streamkeys`, {
+      method: 'POST', body: JSON.stringify({ label: newLabel || 'Main' }),
+    });
+    if (r.id) { setKeys(prev => [...prev, r]); setNewLabel(''); }
+    setCreating(false);
+  }
+
+  async function deleteKey(id: number) {
+    if (!workspace || !confirm('Delete this stream key? Active streams using it will be cut.')) return;
+    await workspaceApi(`/workspaces/${workspace.id}/streamkeys/${id}`, { method: 'DELETE' });
+    setKeys(prev => prev.filter(k => k.id !== id));
+  }
+
+  function copyText(text: string) {
+    navigator.clipboard.writeText(text).catch(() => null);
+  }
+
   return (
-    <div style={s({ padding: 24, maxWidth: 600 })}>
-      <PageTitle>Workspace Settings</PageTitle>
-      <label style={s({ fontSize: 11, color: C.dim, display: 'block', marginBottom: 4 })}>Workspace name</label>
-      <input value={name} onChange={e => setName(e.target.value)}
-        style={s({ width: '100%', background: C.bg2, border: `1px solid ${C.borderHi}`, borderRadius: 6, padding: '9px 12px', color: C.snow, fontSize: 14, marginBottom: 14 })} />
-      <div style={s({ display: 'flex', alignItems: 'center', gap: 10 })}>
-        <button onClick={save} disabled={saving}
-          style={s({ background: C.gold, color: C.bg0, border: 'none', borderRadius: 6, padding: '8px 20px', fontWeight: 600, cursor: 'pointer', fontSize: 13 })}>
-          {saving ? 'Saving…' : 'Save changes'}
-        </button>
-        {saved && <span style={s({ color: C.emerald, fontSize: 12 })}>✓ Saved</span>}
+    <div style={s({ padding: 24, maxWidth: 640 })}>
+      <PageTitle>Settings</PageTitle>
+
+      {/* Workspace identity */}
+      <SectionTitle>Workspace</SectionTitle>
+      <div style={s({ background: C.bg2, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16, marginBottom: 24 })}>
+        <label style={s({ fontSize: 11, color: C.dim, display: 'block', marginBottom: 4 })}>Workspace name</label>
+        <input value={name} onChange={e => setName(e.target.value)}
+          style={s({ width: '100%', background: C.bg3, border: `1px solid ${C.borderHi}`, borderRadius: 6, padding: '9px 12px', color: C.snow, fontSize: 14, marginBottom: 12 })} />
+        <div style={s({ display: 'flex', alignItems: 'center', gap: 10 })}>
+          <button onClick={saveWorkspace} disabled={saving}
+            style={s({ background: C.gold, color: C.bg0, border: 'none', borderRadius: 6, padding: '8px 20px', fontWeight: 600, cursor: 'pointer', fontSize: 13 })}>
+            {saving ? 'Saving…' : 'Save'}
+          </button>
+          {saved && <span style={s({ color: C.emerald, fontSize: 12 })}>✓ Saved</span>}
+        </div>
       </div>
+
+      {/* Stream keys — only visible to roles with manage:destinations */}
+      {can('manage:destinations') && (
+        <>
+          <SectionTitle>Stream Keys</SectionTitle>
+          <div style={s({ background: C.bg2, border: `1px solid ${C.border}`, borderRadius: 8, overflow: 'hidden', marginBottom: 24 })}>
+            {keysLoading ? (
+              <EmptyState icon="⏳" text="Loading…" />
+            ) : keys.length === 0 ? (
+              <EmptyState icon="📡" text="No stream keys yet — create one below" />
+            ) : keys.map((k, i) => (
+              <div key={k.id} style={s({ padding: '12px 14px', borderBottom: i < keys.length - 1 ? `1px solid ${C.border}` : 'none' })}>
+                <div style={s({ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 })}>
+                  <span style={s({ fontSize: 13, color: C.snow, fontWeight: 600 })}>{k.label}</span>
+                  {k.live && (
+                    <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: C.crimson, background: 'rgba(240,62,62,0.1)', border: '1px solid rgba(240,62,62,0.3)', padding: '1px 6px', borderRadius: 3 })}>LIVE</span>
+                  )}
+                  <span style={s({ marginLeft: 'auto', fontSize: 11, color: C.muted })}>{new Date(k.created_at).toLocaleDateString()}</span>
+                </div>
+
+                {/* RTMP URL */}
+                <div style={s({ marginBottom: 6 })}>
+                  <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: C.dim, marginBottom: 3, letterSpacing: '0.08em', textTransform: 'uppercase' })}>RTMP Server</div>
+                  <div style={s({ display: 'flex', gap: 6, alignItems: 'center' })}>
+                    <code style={s({ flex: 1, fontFamily: 'IBM Plex Mono,monospace', fontSize: 11, color: C.ghost, background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 4, padding: '5px 8px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' })}>{RTMP_HOST}</code>
+                    <button onClick={() => copyText(RTMP_HOST)} style={copyBtn}>Copy</button>
+                  </div>
+                </div>
+
+                {/* Stream key (masked) */}
+                <div>
+                  <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: C.dim, marginBottom: 3, letterSpacing: '0.08em', textTransform: 'uppercase' })}>Stream Key</div>
+                  <div style={s({ display: 'flex', gap: 6, alignItems: 'center' })}>
+                    <code style={s({ flex: 1, fontFamily: 'IBM Plex Mono,monospace', fontSize: 11, color: revealed[k.id] ? C.gold : C.dim, background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 4, padding: '5px 8px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' })}>
+                      {revealed[k.id] ? k.key_value : '••••••••••••••••••••••••••••••'}
+                    </code>
+                    <button onClick={() => setRevealed(r => ({ ...r, [k.id]: !r[k.id] }))} style={copyBtn}>
+                      {revealed[k.id] ? 'Hide' : 'Show'}
+                    </button>
+                    {revealed[k.id] && <button onClick={() => copyText(k.key_value)} style={copyBtn}>Copy</button>}
+                    <button onClick={() => deleteKey(k.id)} style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 10, padding: '4px 8px', borderRadius: 4, border: `1px solid ${C.border}`, background: 'transparent', color: C.crimson, cursor: 'pointer' })}>Delete</button>
+                  </div>
+                </div>
+              </div>
+            ))}
+
+            {/* Create new key */}
+            <div style={s({ padding: '12px 14px', borderTop: keys.length > 0 ? `1px solid ${C.border}` : 'none', display: 'flex', gap: 8 })}>
+              <input
+                value={newLabel}
+                onChange={e => setNewLabel(e.target.value)}
+                onKeyDown={e => e.key === 'Enter' && createKey()}
+                placeholder="Label (e.g. Main, Backup)"
+                style={s({ flex: 1, background: C.bg3, border: `1px solid ${C.borderHi}`, borderRadius: 5, padding: '7px 10px', color: C.snow, fontSize: 12 })}
+              />
+              <button onClick={createKey} disabled={creating}
+                style={s({ background: C.gold, color: C.bg0, border: 'none', borderRadius: 5, padding: '7px 14px', fontSize: 11, fontWeight: 600, cursor: 'pointer' })}>
+                {creating ? '…' : '+ Create Key'}
+              </button>
+            </div>
+          </div>
+
+          {/* OBS setup hint */}
+          <div style={s({ background: 'rgba(56,196,245,0.06)', border: `1px solid rgba(56,196,245,0.2)`, borderRadius: 8, padding: '12px 14px' })}>
+            <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: C.sky, letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: 6 })}>OBS / Streaming Software Setup</div>
+            <div style={s({ fontSize: 12, color: C.dim, lineHeight: 1.6 })}>
+              In OBS: <strong style={{ color: C.ghost }}>Settings → Stream</strong> → Service: <strong style={{ color: C.ghost }}>Custom</strong><br />
+              Server: <code style={{ fontFamily: 'IBM Plex Mono,monospace', color: C.sky }}>{RTMP_HOST}</code><br />
+              Stream Key: paste your key above (keep it secret)
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }
+
+const copyBtn: CSSProperties = {
+  fontFamily: 'IBM Plex Mono,monospace', fontSize: 10,
+  padding: '4px 8px', borderRadius: 4,
+  border: `1px solid ${C.border}`, background: 'transparent',
+  color: C.dim, cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0,
+};
 
 // ── Content & VODs page ───────────────────────────────────
 
