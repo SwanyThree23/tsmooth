@@ -1067,16 +1067,163 @@ function AnalyticsPage() {
   );
 }
 
-// ── Generic placeholder pages ─────────────────────────────
+// ── Monetization page ─────────────────────────────────────
 
-function PlaceholderPage({ title, icon }: { title: string; icon: string }) {
+const PLATFORM_PLANS = [
+  { id: 'free',    label: 'Free',    price: '$0/mo',   panels: 1, color: C.dim,    features: ['Solo stream only'] },
+  { id: 'creator', label: 'Creator', price: '$19/mo',  panels: 3, color: C.gold,   features: ['3-panel', 'Paywall', 'Video posts'] },
+  { id: 'pro',     label: 'Pro',     price: '$49/mo',  panels: 6, color: C.sky,    features: ['6-panel', 'AURA AI', 'Audio rooms'] },
+  { id: 'studio',  label: 'Studio',  price: '$149/mo', panels: 9, color: C.violet, features: ['9-panel', 'White-label embed', 'Analytics'] },
+];
+
+const VIEWER_TIERS = [
+  { name: 'Fan',         cents: 500,  color: C.dim },
+  { name: 'Supporter',   cents: 1000, color: C.gold },
+  { name: 'Ride or Die', cents: 2000, color: C.crimson },
+];
+
+const DIRECT_PAY_LINKS = [
+  { platform: 'PayPal',  icon: '💳', placeholder: 'paypal.me/yourname' },
+  { platform: 'CashApp', icon: '💚', placeholder: '$yourcashtag' },
+  { platform: 'Venmo',   icon: '💜', placeholder: '@yourvenmo' },
+  { platform: 'Zelle',   icon: '💙', placeholder: 'email or phone' },
+  { platform: 'Chime',   icon: '🟢', placeholder: '$yourchimetag' },
+];
+
+function MonetizationPage() {
+  const { workspace } = useWorkspace();
+  const [plan, setPlan] = useState<string | null>(null);
+  const [summary, setSummary] = useState<{ revenue: { gross_cents: number; creator_cents: number } } | null>(null);
+  const [directLinks, setDirectLinks] = useState<Record<string, string>>({});
+  const [savingLinks, setSavingLinks] = useState(false);
+  const [linksSaved, setLinksSaved] = useState(false);
+
+  useEffect(() => {
+    // Platform tier
+    const token = localStorage.getItem('token');
+    if (token) {
+      fetch('/api/tiers/me', { headers: { Authorization: `Bearer ${token}` } })
+        .then(r => r.json())
+        .then(d => { if (d?.data?.plan) setPlan(d.data.plan); })
+        .catch(() => null);
+    }
+    // Revenue summary
+    if (workspace) {
+      workspaceApi(`/workspaces/${workspace.id}/analytics/summary`)
+        .then(r => r?.revenue ? setSummary(r) : null)
+        .catch(() => null);
+      // Load saved direct payment links from workspace settings
+      workspaceApi(`/workspaces/${workspace.id}`)
+        .then(ws => { if (ws?.brand_colors?.direct_links) setDirectLinks(ws.brand_colors.direct_links); })
+        .catch(() => null);
+    }
+  }, [workspace?.id]);
+
+  async function saveLinks() {
+    if (!workspace) return;
+    setSavingLinks(true);
+    await workspaceApi(`/workspaces/${workspace.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ brand_colors: { direct_links: directLinks } }),
+    });
+    setSavingLinks(false); setLinksSaved(true);
+    setTimeout(() => setLinksSaved(false), 2000);
+  }
+
+  const currentPlan = PLATFORM_PLANS.find(p => p.id === (plan ?? 'free')) ?? PLATFORM_PLANS[0];
+
   return (
-    <div style={s({ padding: 24 })}>
-      <PageTitle>{title}</PageTitle>
-      <EmptyState icon={icon} text={`${title} module coming soon`} />
+    <div style={s({ padding: 24, maxWidth: 720 })}>
+      <PageTitle>Monetization</PageTitle>
+
+      {/* Revenue summary */}
+      {summary && (
+        <>
+          <SectionTitle>Revenue Summary</SectionTitle>
+          <div style={s({ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 10, marginBottom: 24 })}>
+            <StatCard label="Gross Revenue" value={`$${(summary.revenue.gross_cents / 100).toFixed(2)}`} color={C.gold} />
+            <StatCard label="Your Earnings (90%)" value={`$${(summary.revenue.creator_cents / 100).toFixed(2)}`} color={C.emerald} />
+            <StatCard label="Platform Fee (10%)" value={`$${(Math.floor(summary.revenue.gross_cents * 0.10) / 100).toFixed(2)}`} color={C.dim} />
+          </div>
+        </>
+      )}
+
+      {/* Platform plan */}
+      <SectionTitle>Platform Plan</SectionTitle>
+      <div style={s({ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 10, marginBottom: 24 })}>
+        {PLATFORM_PLANS.map(p => (
+          <div key={p.id} style={s({
+            background: p.id === currentPlan.id ? `${p.color}12` : C.bg2,
+            border: `1px solid ${p.id === currentPlan.id ? p.color : C.border}`,
+            borderRadius: 8, padding: '12px 14px',
+            opacity: p.id === currentPlan.id ? 1 : 0.6,
+          })}>
+            <div style={s({ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 })}>
+              <span style={s({ fontFamily: 'Bebas Neue,sans-serif', fontSize: 16, letterSpacing: '0.06em', color: p.color })}>{p.label}</span>
+              {p.id === currentPlan.id && <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: p.color, background: `${p.color}18`, padding: '1px 5px', borderRadius: 3 })}>ACTIVE</span>}
+            </div>
+            <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 11, color: C.ghost, marginBottom: 6 })}>{p.price}</div>
+            <div style={s({ fontSize: 11, color: C.dim })}>Up to {p.panels} panels</div>
+            {p.features.map(f => (
+              <div key={f} style={s({ fontSize: 10, color: C.muted, marginTop: 2 })}>· {f}</div>
+            ))}
+          </div>
+        ))}
+      </div>
+      <div style={s({ fontSize: 12, color: C.dim, marginBottom: 28 })}>
+        To upgrade your plan, visit <a href="https://seewhylive.online/pricing" target="_blank" rel="noopener noreferrer" style={{ color: C.sky }}>seewhylive.online/pricing</a>
+      </div>
+
+      {/* Viewer subscription tiers */}
+      <SectionTitle>Viewer Subscription Tiers</SectionTitle>
+      <div style={s({ background: C.bg2, border: `1px solid ${C.border}`, borderRadius: 8, overflow: 'hidden', marginBottom: 24 })}>
+        {VIEWER_TIERS.map((t, i) => (
+          <div key={t.name} style={s({ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 14px', borderBottom: i < VIEWER_TIERS.length - 1 ? `1px solid ${C.border}` : 'none' })}>
+            <div style={s({ flex: 1 })}>
+              <div style={s({ fontSize: 13, color: C.snow, fontWeight: 500 })}>{t.name}</div>
+              <div style={s({ fontSize: 11, color: C.dim })}>Viewer subscribes for ${(t.cents / 100).toFixed(2)}/month</div>
+            </div>
+            <div style={s({ textAlign: 'right' })}>
+              <div style={s({ fontFamily: 'Bebas Neue,sans-serif', fontSize: 20, color: t.color })}>${(t.cents / 100).toFixed(2)}</div>
+              <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: C.dim })}>
+                You earn ${((t.cents - Math.floor(t.cents * 0.10)) / 100).toFixed(2)}
+              </div>
+            </div>
+          </div>
+        ))}
+        <div style={s({ padding: '10px 14px', background: `${C.goldSoft}`, borderTop: `1px solid ${C.border}` })}>
+          <div style={s({ fontSize: 11, color: C.dim })}>Platform fee: 10% — you keep 90% of every subscription. Configure custom tier perks in <a href="/seewhy/subscribers" style={{ color: C.gold }}>Subscribers</a>.</div>
+        </div>
+      </div>
+
+      {/* Direct payment links */}
+      <SectionTitle>Direct Payment Links <span style={{ fontSize: 10, color: C.emerald, fontFamily: 'IBM Plex Mono,monospace' }}>NO FEE</span></SectionTitle>
+      <div style={s({ background: C.bg2, border: `1px solid ${C.border}`, borderRadius: 8, overflow: 'hidden', marginBottom: 12 })}>
+        {DIRECT_PAY_LINKS.map((lnk, i) => (
+          <div key={lnk.platform} style={s({ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderBottom: i < DIRECT_PAY_LINKS.length - 1 ? `1px solid ${C.border}` : 'none' })}>
+            <span style={{ fontSize: 16 }}>{lnk.icon}</span>
+            <span style={s({ fontSize: 12, color: C.ghost, width: 70, flexShrink: 0 })}>{lnk.platform}</span>
+            <input
+              value={directLinks[lnk.platform] ?? ''}
+              onChange={e => setDirectLinks(prev => ({ ...prev, [lnk.platform]: e.target.value }))}
+              placeholder={lnk.placeholder}
+              style={s({ flex: 1, background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 4, padding: '5px 9px', color: C.snow, fontSize: 12 })}
+            />
+          </div>
+        ))}
+      </div>
+      <div style={s({ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 })}>
+        <button onClick={saveLinks} disabled={savingLinks}
+          style={s({ background: C.gold, color: C.bg0, border: 'none', borderRadius: 6, padding: '7px 18px', fontWeight: 600, fontSize: 12, cursor: 'pointer' })}>
+          {savingLinks ? 'Saving…' : 'Save Links'}
+        </button>
+        {linksSaved && <span style={{ fontSize: 11, color: C.emerald }}>✓ Saved</span>}
+      </div>
+      <div style={s({ fontSize: 11, color: C.muted })}>These appear as buttons on your watch page. Direct payments go to you with no platform fee.</div>
     </div>
   );
 }
+
 
 // ── Shared UI ─────────────────────────────────────────────
 
@@ -1158,7 +1305,7 @@ function DashboardShell() {
     live:         <LiveControlPage />,
     content:      <ContentPage />,
     analytics:    <AnalyticsPage />,
-    monetization: <PlaceholderPage title="Monetization" icon="⟡" />,
+    monetization: <MonetizationPage />,
     team:         <TeamPage />,
     settings:     <SettingsPage />,
   };
