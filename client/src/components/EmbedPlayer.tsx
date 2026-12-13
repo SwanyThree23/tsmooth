@@ -1,19 +1,47 @@
 import { useState, useEffect, useRef } from 'react';
 import { useParams } from 'react-router-dom';
+import { socketService } from '../services/socket';
 
 interface ChatMsg { id: number; name: string; text: string; }
 
 export default function EmbedPlayer() {
   const { streamKey } = useParams<{ streamKey: string }>();
-  const [viewers] = useState(Math.floor(100 + Math.random() * 900));
-  const [messages, setMessages] = useState<ChatMsg[]>([
-    { id: 1, name: 'Viewer', text: 'Welcome to the stream! 🔥' },
-  ]);
+  const [viewers, setViewers] = useState(0);
+  const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [chatInput, setChatInput] = useState('');
   const [copied, setCopied] = useState(false);
   const chatRef = useRef<HTMLDivElement>(null);
 
-  // postMessage API
+  // Socket.io: join stream room, receive real viewer count + chat
+  useEffect(() => {
+    if (!streamKey) return;
+    socketService.connect();
+    const room = `stream:${streamKey}`;
+    socketService.emit('room:join', room);
+
+    const onViewerCount = (d: { viewers?: number; count?: number }) => {
+      const n = d.viewers ?? d.count ?? 0;
+      setViewers(n);
+      window.parent.postMessage({ type: 'VIEWER_COUNT', count: n }, '*');
+    };
+    const onChat = (d: { username?: string; name?: string; text?: string }) => {
+      setMessages(m => [...m, { id: Date.now(), name: d.username ?? d.name ?? 'Viewer', text: d.text ?? '' }].slice(-200));
+    };
+    socketService.on('viewer:count', onViewerCount);
+    socketService.on('streaming:viewers', (count: number) => setViewers(count));
+    socketService.on('chat:message', onChat);
+    socketService.on('chat:external', onChat);
+
+    return () => {
+      socketService.emit('room:leave', room);
+      socketService.off('viewer:count', onViewerCount);
+      socketService.off('streaming:viewers');
+      socketService.off('chat:message', onChat);
+      socketService.off('chat:external', onChat);
+    };
+  }, [streamKey]);
+
+  // postMessage API for CHAT injection from parent
   useEffect(() => {
     const handler = (ev: MessageEvent) => {
       if (!ev.data || typeof ev.data !== 'object') return;
@@ -25,14 +53,6 @@ export default function EmbedPlayer() {
     return () => window.removeEventListener('message', handler);
   }, []);
 
-  // Emit viewer count to parent every 10s
-  useEffect(() => {
-    const iv = setInterval(() => {
-      window.parent.postMessage({ type: 'VIEWER_COUNT', count: viewers }, '*');
-    }, 10_000);
-    return () => clearInterval(iv);
-  }, [viewers]);
-
   // Auto-scroll chat
   useEffect(() => {
     if (chatRef.current) chatRef.current.scrollTop = chatRef.current.scrollHeight;
@@ -40,8 +60,10 @@ export default function EmbedPlayer() {
 
   const sendChat = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!chatInput.trim()) return;
-    setMessages(m => [...m, { id: Date.now(), name: 'You', text: chatInput.trim() }]);
+    const text = chatInput.trim();
+    if (!text || !streamKey) return;
+    socketService.emit('chat:message', { room: `stream:${streamKey}`, text, username: 'Viewer' });
+    setMessages(m => [...m, { id: Date.now(), name: 'You', text }].slice(-200));
     setChatInput('');
   };
 
