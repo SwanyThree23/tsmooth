@@ -9,6 +9,14 @@ LOG_DIR="/var/log/tsmooth"
 
 mkdir -p "$LOG_DIR"
 
+# Load .env so DATABASE_URL and VITE_ vars are available to all steps
+if [ -f "$APP_DIR/.env" ]; then
+  set -a
+  # shellcheck source=/dev/null
+  source "$APP_DIR/.env"
+  set +a
+fi
+
 echo "==> Pulling $BRANCH"
 cd "$APP_DIR"
 git fetch origin
