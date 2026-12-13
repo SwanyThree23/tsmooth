@@ -95,14 +95,29 @@ app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
 io.on('connection', (socket) => {
   console.log('Client connected:', socket.id);
 
+  const streamRoomsJoined = new Set<string>();
+
   // Join a room (watch party or chat room)
   socket.on('room:join', (roomId: string) => {
     socket.join(roomId);
     console.log(`${socket.id} joined room: ${roomId}`);
+    if (roomId.startsWith('stream:')) {
+      streamRoomsJoined.add(roomId);
+      const count = io.sockets.adapter.rooms.get(roomId)?.size ?? 0;
+      io.to(roomId).emit('viewer:join', { room: roomId });
+      io.to(roomId).emit('viewer:count', { viewers: count });
+      socket.emit('streaming:viewers', count);
+    }
   });
 
   socket.on('room:leave', (roomId: string) => {
     socket.leave(roomId);
+    if (roomId.startsWith('stream:')) {
+      streamRoomsJoined.delete(roomId);
+      const count = io.sockets.adapter.rooms.get(roomId)?.size ?? 0;
+      io.to(roomId).emit('viewer:leave', { room: roomId });
+      io.to(roomId).emit('viewer:count', { viewers: count });
+    }
   });
 
   // Watch party events
@@ -114,8 +129,9 @@ io.on('connection', (socket) => {
   socket.on('chat:typing', (data) => {
     socket.to(data.roomId).emit('chat:typing', { userId: data.userId, name: data.name });
   });
-  socket.on('chat:message', (data: { roomId?: string; source?: string; username?: string; text?: string; ts?: number }) => {
-    if (data.roomId) socket.to(data.roomId).emit('chat:message', data);
+  socket.on('chat:message', (data: { roomId?: string; room?: string; source?: string; username?: string; text?: string; ts?: number }) => {
+    const target = data.roomId ?? data.room;
+    if (target) socket.to(target).emit('chat:message', { ...data, room: target, roomId: target, ts: data.ts ?? Date.now() });
   });
   socket.on('party:reaction', (data: { roomId?: string; emoji?: string }) => {
     if (data.roomId) socket.to(data.roomId).emit('party:reaction', { emoji: data.emoji });
@@ -183,6 +199,12 @@ io.on('connection', (socket) => {
 
   socket.on('disconnect', () => {
     console.log('Client disconnected:', socket.id);
+    for (const roomId of streamRoomsJoined) {
+      const count = io.sockets.adapter.rooms.get(roomId)?.size ?? 0;
+      io.to(roomId).emit('viewer:leave', { room: roomId });
+      io.to(roomId).emit('viewer:count', { viewers: count });
+    }
+    streamRoomsJoined.clear();
   });
 });
 
