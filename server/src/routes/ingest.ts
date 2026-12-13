@@ -32,6 +32,14 @@ router.post('/hook', async (req: Request, res: Response, next: NextFunction) => 
       [key, live, live ? new Date() : null]
     );
 
+    if (!live) {
+      await pool.query(
+        `UPDATE stream_sessions SET ended_at = NOW()
+         WHERE stream_key = $1 AND ended_at IS NULL`,
+        [key]
+      );
+    }
+
     // Broadcast via Socket.io so any subscribed Studio client updates immediately
     const io = req.app.get('io');
     io?.emit('ingest:status', { key, live });
