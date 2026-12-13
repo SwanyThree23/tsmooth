@@ -128,3 +128,77 @@ router.post('/logline-prompts', async (req: AuthRequest, res: Response, next: Ne
 });
 
 export default router;
+
+// ── Auto-trigger helper (called by other routes) ──────────────────────────────
+// Fire-and-forget: does not throw, logs errors to stderr.
+export async function autoTriggerAura(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  app: any,
+  streamKey: string,
+  trigger: 'stream_start' | 'stream_end' | 'tip_received' | 'gift_received' | 'new_viewer',
+  context?: string,
+): Promise<void> {
+  try {
+    const apiKey = process.env.ANTHROPIC_API_KEY;
+    if (!apiKey) return;
+
+    // Resolve user_id from stream_keys
+    const keyRow = await pool.query<{ user_id: number }>(
+      'SELECT user_id FROM stream_keys WHERE key_value=$1',
+      [streamKey],
+    );
+    if (!keyRow.rows.length) return;
+    const userId = keyRow.rows[0].user_id;
+
+    // Check Pro/Studio tier
+    const tierRow = await pool.query<{ plan: string }>(
+      `SELECT plan FROM creator_tiers WHERE user_id=$1`,
+      [userId],
+    );
+    const plan = tierRow.rows[0]?.plan ?? 'free';
+    if (plan !== 'pro' && plan !== 'studio') return;
+
+    // Get active streamId
+    const sessionRow = await pool.query<{ id: number }>(
+      `SELECT id FROM stream_sessions WHERE user_id=$1 AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1`,
+      [userId],
+    );
+    if (!sessionRow.rows.length) return;
+    const streamId = String(sessionRow.rows[0].id);
+
+    // Soft rate limit via Redis (degrade if unavailable)
+    const redisKey = `aura:calls:${streamId}:${new Date().getUTCHours()}`;
+    try {
+      const { createClient } = await import('redis');
+      const redis = createClient({ url: process.env.REDIS_URL || 'redis://localhost:6379' });
+      await redis.connect();
+      const count = Number(await redis.get(redisKey) ?? 0);
+      if (count >= 20) { await redis.disconnect(); return; }
+      await redis.multi().incr(redisKey).expire(redisKey, 3600).exec();
+      await redis.disconnect();
+    } catch { /* Redis unavailable — proceed without rate limit */ }
+
+    const userPrompt = TRIGGER_PROMPTS[trigger] ?? TRIGGER_PROMPTS.manual;
+    const fullPrompt = context ? `${userPrompt} Context: ${context}` : userPrompt;
+
+    const client = new Anthropic({ apiKey });
+    const message = await client.messages.create({
+      model: 'claude-sonnet-4-6',
+      max_tokens: 80,
+      system: SYSTEM_PROMPTS.HYPE,
+      messages: [{ role: 'user', content: fullPrompt }],
+    });
+
+    const text = message.content[0].type === 'text' ? message.content[0].text.slice(0, 180) : '';
+
+    await pool.query(
+      'INSERT INTO aura_sessions (stream_id, mode, trigger_type, response, tokens_used) VALUES ($1,$2,$3,$4,$5)',
+      [streamId, 'HYPE', trigger, text, message.usage.input_tokens + message.usage.output_tokens],
+    );
+
+    const io = app.get('io');
+    if (io) io.to(`stream:${streamId}`).emit('aura:message', { mode: 'HYPE', text, trigger });
+  } catch (err) {
+    console.error('[autoTriggerAura]', err);
+  }
+}

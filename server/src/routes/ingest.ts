@@ -1,6 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { Pool } from 'pg';
 import { authenticate, AuthRequest } from '../middleware/auth';
+import { autoTriggerAura } from './aura';
 
 const router = Router();
 
@@ -34,6 +35,8 @@ router.post('/hook', async (req: Request, res: Response, next: NextFunction) => 
     // Broadcast via Socket.io so any subscribed Studio client updates immediately
     const io = req.app.get('io');
     io?.emit('ingest:status', { key, live });
+
+    autoTriggerAura(req.app, key, live ? 'stream_start' : 'stream_end').catch(() => {});
 
     res.json({ ok: true });
   } catch (error) {
