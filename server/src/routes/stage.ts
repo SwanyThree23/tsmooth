@@ -41,6 +41,12 @@ router.post('/join', async (req: AuthRequest, res: Response, next: NextFunction)
       [streamKey, name, role || 'GUEST']
     );
     await emitRoster(req, streamKey);
+    const io = req.app.get('io');
+    io?.to(`stream:${streamKey}`).emit('stage:request', {
+      name,
+      topic: role || 'GUEST',
+      requestId: String(result.rows[0].id),
+    });
     res.status(201).json({ success: true, data: result.rows[0] });
   } catch (error) { next(error); }
 });

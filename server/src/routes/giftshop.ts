@@ -1,6 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { Pool } from 'pg';
 import { authenticate, AuthRequest } from '../middleware/auth';
+import { autoTriggerAura } from './aura';
 
 const router = Router();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -31,6 +32,7 @@ router.post('/send', async (req: Request, res: Response, next: NextFunction) => 
       io.to(`stream:${streamKey.trim()}`).emit('gift:received', payload);
       io.to(`stream:${streamKey.trim()}`).emit('golden_wall:entry', payload);
     }
+    autoTriggerAura(req.app, streamKey.trim(), 'gift_received', `${gift} from ${name}`).catch(() => {});
     res.json({ success: true });
   } catch (err) { next(err); }
 });
