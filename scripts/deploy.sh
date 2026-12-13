@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# Fast re-deploy: pull latest code, rebuild, reload PM2
-# Run from anywhere on the VPS: bash /opt/tsmooth/scripts/deploy.sh
+# Full deploy: pull → build client → build server → migrate → reload PM2
+# Usage: bash /opt/tsmooth/scripts/deploy.sh [branch]
 set -euo pipefail
 
-BRANCH="${1:-claude/build-tsmooth-productions-Io9rh}"
+BRANCH="${1:-main}"
 APP_DIR="/opt/tsmooth"
+LOG_DIR="/var/log/tsmooth"
+
+mkdir -p "$LOG_DIR"
 
 echo "==> Pulling $BRANCH"
 cd "$APP_DIR"
@@ -17,10 +20,21 @@ cd "$APP_DIR/client"
 npm ci --prefer-offline
 npm run build
 
+echo "==> Copying client build to server/public"
+rm -rf "$APP_DIR/server/public"
+cp -r "$APP_DIR/client/dist" "$APP_DIR/server/public"
+
 echo "==> Building server"
 cd "$APP_DIR/server"
-npm ci --prefer-offline --production=false
+npm ci --prefer-offline --include=dev
 npm run build
+
+echo "==> Running DB migrations"
+cd "$APP_DIR"
+for f in server/migrations/0*.sql; do
+  echo "    applying $f"
+  psql "$DATABASE_URL" -f "$f" --single-transaction -q 2>&1 || true
+done
 
 echo "==> Reloading PM2 (zero-downtime)"
 cd "$APP_DIR"

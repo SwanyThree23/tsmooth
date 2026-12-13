@@ -16,11 +16,13 @@ router.post('/hook', async (req: Request, res: Response, next: NextFunction) => 
       return;
     }
 
-    const { key, live } = req.body as { key: string; live: boolean };
-    if (typeof key !== 'string' || typeof live !== 'boolean') {
+    const { key: rawKey, live } = req.body as { key: string; live: boolean };
+    if (typeof rawKey !== 'string' || typeof live !== 'boolean') {
       res.status(400).json({ error: 'key (string) and live (boolean) required' });
       return;
     }
+    // MediaMTX sends the full path e.g. "live/abc123" — strip the app prefix
+    const key = rawKey.startsWith('live/') ? rawKey.slice(5) : rawKey;
 
     await pool.query(
       `INSERT INTO ingest_state (stream_key, live, started_at, updated_at)
