@@ -98,7 +98,7 @@ router.get('/stats/:streamKey', authenticate, async (req: AuthRequest, res: Resp
 });
 
 // ── SSE endpoint: stream ingest status changes to DashboardPage ───────────────
-router.get('/watch/:key', authenticate, async (req: AuthRequest, res: Response) => {
+router.get('/watch/:key', async (req: Request, res: Response) => {
   const { key } = req.params;
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
