@@ -1,6 +1,7 @@
-import React, { useState, useEffect, useRef, CSSProperties } from 'react';
+import React, { useState, useEffect, useRef, useCallback, CSSProperties } from 'react';
 import { C } from './design';
 import { WorkspaceProvider, useWorkspace, Workspace, workspaceApi } from '../../context/WorkspaceContext';
+import { socketService } from '../../services/socket';
 
 // ── Helpers ─────────────────────────────────────────────
 
@@ -509,8 +510,8 @@ function LiveControlPage() {
             )}
           </div>
         )}
-        {cards.chat && <ChatCard canModerate={can('moderate:chat')} />}
-        {cards.activity && <ActivityCard />}
+        {cards.chat && <ChatCard canModerate={can('moderate:chat')} streamKey={liveStatus.stream_key} />}
+        {cards.activity && <ActivityCard streamKey={liveStatus.stream_key} />}
         {cards.health && <HealthCard live={liveStatus.live} startedAt={liveStatus.started_at} />}
       </div>
     </div>
@@ -546,28 +547,155 @@ function CardLabel({ children }: { children: React.ReactNode }) {
   return <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, letterSpacing: '0.08em', textTransform: 'uppercase', color: C.dim })}>{children}</div>;
 }
 
-function ChatCard({ canModerate }: { canModerate: boolean }) {
+type ChatMsg = { id: number; user: string; text: string; ts: string; self?: boolean };
+
+function ChatCard({ canModerate, streamKey }: { canModerate: boolean; streamKey: string | null }) {
+  const [messages, setMessages] = useState<ChatMsg[]>([]);
+  const [input, setInput] = useState('');
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+
+  useEffect(() => {
+    if (!streamKey) return;
+    const socket = socketService.connect();
+    socket.emit('room:join', `stream:${streamKey}`);
+    const onMsg = (data: { username?: string; user?: string; text?: string; content?: string; ts?: number }) => {
+      setMessages(prev => [...prev.slice(-199), {
+        id: Date.now() + Math.random(),
+        user: data.username || data.user || 'Viewer',
+        text: data.text || data.content || '',
+        ts: data.ts ? new Date(data.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      }]);
+    };
+    socketService.on('chat:message', onMsg);
+    return () => { socketService.off('chat:message', onMsg); };
+  }, [streamKey]);
+
+  useEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+  }, [messages]);
+
+  const send = useCallback(() => {
+    if (!input.trim() || !streamKey) return;
+    const text = input.trim();
+    setInput('');
+    const ts = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    setMessages(prev => [...prev.slice(-199), { id: Date.now(), user: 'You', text, ts, self: true }]);
+    socketService.emit('chat:message', {
+      roomId: `stream:${streamKey}`,
+      username: 'Host',
+      text,
+      ts: Date.now(),
+      source: 'sw',
+      token,
+    });
+  }, [input, streamKey, token]);
+
   return (
     <div style={moduleCard}>
-      <CardLabel>💬 Live Chat</CardLabel>
-      <div style={s({ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 })}>
-        <EmptyState icon="💬" text="Waiting for chat..." />
+      <CardLabel>💬 Live Chat {messages.length > 0 && <span style={{ color: C.gold, marginLeft: 4 }}>{messages.length}</span>}</CardLabel>
+      <div ref={scrollRef} style={s({ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 3, padding: '0 2px' })}>
+        {messages.length === 0
+          ? <EmptyState icon="💬" text={streamKey ? 'Waiting for viewers…' : 'Go live to enable chat'} />
+          : messages.map(m => (
+            <div key={m.id} style={s({ display: 'flex', gap: 5, padding: '3px 0', borderBottom: `1px solid ${C.border}` })}>
+              <span style={s({ fontSize: 10, color: C.dim, flexShrink: 0, marginTop: 1, fontFamily: 'IBM Plex Mono,monospace' })}>{m.ts}</span>
+              <span style={s({ fontSize: 11, fontWeight: 600, color: m.self ? C.gold : C.sky, flexShrink: 0 })}>{m.user}</span>
+              <span style={s({ fontSize: 11, color: C.snow, wordBreak: 'break-word', flex: 1 })}>{m.text}</span>
+            </div>
+          ))
+        }
       </div>
       {canModerate && (
-        <div style={s({ display: 'flex', gap: 5 })}>
-          <input placeholder="Mod command…" style={s({ flex: 1, background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 4, padding: '4px 8px', color: C.snow, fontSize: 11 })} />
-          <button style={s({ background: C.burgundy, border: 'none', borderRadius: 4, color: C.snow, padding: '4px 8px', fontSize: 11, cursor: 'pointer' })}>Send</button>
+        <div style={s({ display: 'flex', gap: 5, marginTop: 4 })}>
+          <input
+            value={input}
+            onChange={e => setInput(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter') send(); }}
+            placeholder="Host message…"
+            style={s({ flex: 1, background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 4, padding: '5px 8px', color: C.snow, fontSize: 11 })}
+          />
+          <button onClick={send} style={s({ background: C.burgundy, border: 'none', borderRadius: 4, color: C.snow, padding: '5px 10px', fontSize: 11, cursor: 'pointer' })}>Send</button>
         </div>
       )}
     </div>
   );
 }
 
-function ActivityCard() {
+type ActivityItem = { id: number; icon: string; text: string; ts: string };
+
+function ActivityCard({ streamKey }: { streamKey: string | null }) {
+  const [events, setEvents] = useState<ActivityItem[]>([]);
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  const push = useCallback((icon: string, text: string) => {
+    setEvents(prev => [...prev.slice(-49), {
+      id: Date.now() + Math.random(),
+      icon,
+      text,
+      ts: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    }]);
+  }, []);
+
+  useEffect(() => {
+    if (!streamKey) return;
+    const socket = socketService.connect();
+    socket.emit('room:join', `stream:${streamKey}`);
+
+    const onTip = (d: { username?: string; user?: string; amountCents?: number; amount?: number; message?: string }) => {
+      const cents = d.amountCents ?? d.amount ?? 0;
+      const who = d.username || d.user || 'Someone';
+      push('💰', `${who} tipped $${(cents / 100).toFixed(2)}${d.message ? ` — "${d.message}"` : ''}`);
+    };
+    const onGift = (d: { username?: string; user?: string; giftName?: string; name?: string }) => {
+      push('🎁', `${d.username || d.user || 'Someone'} sent ${d.giftName || d.name || 'a gift'}`);
+    };
+    const onAura = (d: { message?: string; text?: string }) => {
+      push('🤖', `AURA: ${d.message || d.text || ''}`);
+    };
+    const onViewer = (d: { count?: number; total?: number }) => {
+      push('👁️', `Viewer count: ${d.count ?? d.total ?? 0}`);
+    };
+    const onFollow = (d: { username?: string; user?: string }) => {
+      push('❤️', `${d.username || d.user || 'Someone'} followed!`);
+    };
+
+    socketService.on('tip:received', onTip);
+    socketService.on('gift:received', onGift);
+    socketService.on('aura:message', onAura);
+    socketService.on('viewer:count', onViewer);
+    socketService.on('stream:follow', onFollow);
+
+    return () => {
+      socketService.off('tip:received', onTip);
+      socketService.off('gift:received', onGift);
+      socketService.off('aura:message', onAura);
+      socketService.off('viewer:count', onViewer);
+      socketService.off('stream:follow', onFollow);
+    };
+  }, [streamKey, push]);
+
+  useEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+  }, [events]);
+
   return (
     <div style={moduleCard}>
-      <CardLabel>⚡ Activity</CardLabel>
-      <EmptyState icon="⚡" text="No events yet" />
+      <CardLabel>⚡ Activity {events.length > 0 && <span style={{ color: C.gold, marginLeft: 4 }}>{events.length}</span>}</CardLabel>
+      <div ref={scrollRef} style={s({ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 3 })}>
+        {events.length === 0
+          ? <EmptyState icon="⚡" text={streamKey ? 'Waiting for events…' : 'Go live to see activity'} />
+          : events.map(ev => (
+            <div key={ev.id} style={s({ display: 'flex', gap: 6, padding: '3px 0', borderBottom: `1px solid ${C.border}` })}>
+              <span style={{ fontSize: 13 }}>{ev.icon}</span>
+              <div style={s({ flex: 1, minWidth: 0 })}>
+                <div style={s({ fontSize: 11, color: C.snow, wordBreak: 'break-word' })}>{ev.text}</div>
+                <div style={s({ fontSize: 9, color: C.dim, fontFamily: 'IBM Plex Mono,monospace' })}>{ev.ts}</div>
+              </div>
+            </div>
+          ))
+        }
+      </div>
     </div>
   );
 }
