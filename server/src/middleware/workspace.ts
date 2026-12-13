@@ -1,5 +1,6 @@
 import { Pool } from 'pg';
-import { Request, Response, NextFunction } from 'express';
+import { Response, NextFunction } from 'express';
+import { AuthRequest } from './auth';
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
@@ -45,7 +46,7 @@ export async function hasPermission(
 
 export const requireWorkspaceRole =
   (action: string) =>
-  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
     const workspaceId = req.params.workspaceId ?? req.params.id;
     if (!workspaceId) {
       res.status(400).json({ error: 'Missing workspaceId' });

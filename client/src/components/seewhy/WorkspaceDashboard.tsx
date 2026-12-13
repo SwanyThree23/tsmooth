@@ -304,12 +304,15 @@ function TopHeader({ page, setPage }: { page: string; setPage: (p: string) => vo
 
   useEffect(() => {
     if (!workspace) return;
-    // Poll ingest state SSE for live status
-    const es = new EventSource(`/api/ingest/watch/${workspace.id}`);
-    es.onmessage = (e) => {
-      try { setLive(JSON.parse(e.data).live === true); } catch { /* ignore */ }
+    let cancelled = false;
+    const poll = () => {
+      workspaceApi(`/workspaces/${workspace.id}/live-status`)
+        .then(d => { if (!cancelled) setLive(d?.live === true); })
+        .catch(() => null);
     };
-    return () => es.close();
+    poll();
+    const id = setInterval(poll, 10_000);
+    return () => { cancelled = true; clearInterval(id); };
   }, [workspace?.id]);
 
   return (
@@ -773,6 +776,142 @@ function SettingsPage() {
   );
 }
 
+// ── Content & VODs page ───────────────────────────────────
+
+type VideoPost = {
+  id: string; title: string; description: string | null;
+  duration_secs: number | null; status: string; paywall: boolean;
+  view_count: number; created_at: string; stream_key: string;
+};
+
+function ContentPage() {
+  const { workspace } = useWorkspace();
+  const [posts, setPosts] = useState<VideoPost[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!workspace) return;
+    workspaceApi(`/workspaces/${workspace.id}/videoposts`)
+      .then(r => { if (Array.isArray(r)) setPosts(r); })
+      .catch(() => null)
+      .finally(() => setLoading(false));
+  }, [workspace?.id]);
+
+  function fmtDur(secs: number | null) {
+    if (!secs) return '—';
+    const m = Math.floor(secs / 60), s2 = secs % 60;
+    return `${m}:${String(s2).padStart(2, '0')}`;
+  }
+
+  const statusColor: Record<string, string> = {
+    ready: C.emerald, processing: C.amber, uploading: C.sky, error: C.crimson,
+  };
+
+  return (
+    <div style={s({ padding: 24 })}>
+      <PageTitle>Content &amp; VODs</PageTitle>
+      {loading ? (
+        <EmptyState icon="⏳" text="Loading…" />
+      ) : posts.length === 0 ? (
+        <EmptyState icon="▤" text="No video posts yet. Upload from the SeeWhy Live module." />
+      ) : (
+        <div style={s({ background: C.bg2, border: `1px solid ${C.border}`, borderRadius: 8, overflow: 'hidden' })}>
+          <div style={s({ display: 'grid', gridTemplateColumns: '1fr auto auto auto', gap: 0, padding: '8px 14px', borderBottom: `1px solid ${C.border}` })}>
+            <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, letterSpacing: '0.1em', textTransform: 'uppercase', color: C.muted })}>Title</span>
+            <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, letterSpacing: '0.1em', textTransform: 'uppercase', color: C.muted, textAlign: 'right', paddingRight: 24 })}>Views</span>
+            <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, letterSpacing: '0.1em', textTransform: 'uppercase', color: C.muted, textAlign: 'right', paddingRight: 24 })}>Duration</span>
+            <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, letterSpacing: '0.1em', textTransform: 'uppercase', color: C.muted, textAlign: 'right' })}>Status</span>
+          </div>
+          {posts.map((p, i) => (
+            <div key={p.id} style={s({
+              display: 'grid', gridTemplateColumns: '1fr auto auto auto',
+              alignItems: 'center', padding: '12px 14px', gap: 0,
+              borderBottom: i < posts.length - 1 ? `1px solid ${C.border}` : 'none',
+            })}>
+              <div>
+                <div style={s({ fontSize: 13, color: C.snow, fontWeight: 500 })}>{p.title || 'Untitled'}</div>
+                {p.paywall && <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: C.gold, background: 'rgba(212,175,55,0.1)', padding: '1px 5px', borderRadius: 3, marginTop: 2, display: 'inline-block' })}>PAYWALL</span>}
+                <div style={s({ fontSize: 11, color: C.muted, marginTop: 2 })}>{new Date(p.created_at).toLocaleDateString()}</div>
+              </div>
+              <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 12, color: C.ghost, textAlign: 'right', paddingRight: 24 })}>{p.view_count.toLocaleString()}</div>
+              <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 12, color: C.dim, textAlign: 'right', paddingRight: 24 })}>{fmtDur(p.duration_secs)}</div>
+              <div style={s({ textAlign: 'right' })}>
+                <span style={s({
+                  fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, letterSpacing: '0.08em',
+                  textTransform: 'uppercase', padding: '2px 7px', borderRadius: 3,
+                  color: statusColor[p.status] ?? C.dim,
+                  background: `${statusColor[p.status] ?? C.dim}18`,
+                  border: `1px solid ${statusColor[p.status] ?? C.dim}44`,
+                })}>{p.status}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Analytics page ────────────────────────────────────────
+
+type AnalyticsSummary = {
+  revenue: { gross_cents: number; platform_cents: number; creator_cents: number; entry_count: number };
+  streams: { total: number; total_secs: number };
+  content: { total_views: number; post_count: number };
+};
+
+function AnalyticsPage() {
+  const { workspace } = useWorkspace();
+  const [data, setData] = useState<AnalyticsSummary | null>(null);
+
+  useEffect(() => {
+    if (!workspace) return;
+    workspaceApi(`/workspaces/${workspace.id}/analytics/summary`)
+      .then(r => r?.revenue ? setData(r) : null)
+      .catch(() => null);
+  }, [workspace?.id]);
+
+  function fmtMoney(cents: number) {
+    return `$${(cents / 100).toFixed(2)}`;
+  }
+
+  function fmtDur(secs: number) {
+    if (secs < 3600) return `${Math.round(secs / 60)}m`;
+    return `${(secs / 3600).toFixed(1)}h`;
+  }
+
+  return (
+    <div style={s({ padding: 24 })}>
+      <PageTitle>Analytics</PageTitle>
+      {!data ? (
+        <EmptyState icon="◎" text="No stream data yet" />
+      ) : (
+        <>
+          <SectionTitle>Revenue (all-time)</SectionTitle>
+          <div style={s({ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 12, marginBottom: 28 })}>
+            <StatCard label="Gross Revenue" value={fmtMoney(data.revenue.gross_cents)} color={C.gold} />
+            <StatCard label="Creator Earnings" value={fmtMoney(data.revenue.creator_cents)} color={C.emerald} />
+            <StatCard label="Platform Fee (10%)" value={fmtMoney(data.revenue.platform_cents)} color={C.dim} />
+            <StatCard label="Tip / Gift Events" value={String(data.revenue.entry_count)} />
+          </div>
+
+          <SectionTitle>Streams</SectionTitle>
+          <div style={s({ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 12, marginBottom: 28 })}>
+            <StatCard label="Total Streams" value={String(data.streams.total)} />
+            <StatCard label="Total Airtime" value={fmtDur(data.streams.total_secs)} color={C.sky} />
+          </div>
+
+          <SectionTitle>Content</SectionTitle>
+          <div style={s({ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 12 })}>
+            <StatCard label="Video Posts" value={String(data.content.post_count)} />
+            <StatCard label="Total Views" value={data.content.total_views.toLocaleString()} color={C.violet} />
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 // ── Generic placeholder pages ─────────────────────────────
 
 function PlaceholderPage({ title, icon }: { title: string; icon: string }) {
@@ -862,8 +1001,8 @@ function DashboardShell() {
   const pageMap: Record<string, React.ReactNode> = {
     overview:     <OverviewPage />,
     live:         <LiveControlPage />,
-    content:      <PlaceholderPage title="Content & VODs" icon="▤" />,
-    analytics:    <PlaceholderPage title="Analytics" icon="◎" />,
+    content:      <ContentPage />,
+    analytics:    <AnalyticsPage />,
     monetization: <PlaceholderPage title="Monetization" icon="⟡" />,
     team:         <TeamPage />,
     settings:     <SettingsPage />,

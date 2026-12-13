@@ -1,6 +1,6 @@
-import { Router } from 'express';
+import { Router, Response } from 'express';
 import { Pool } from 'pg';
-import { authenticate } from '../middleware/auth';
+import { authenticate, AuthRequest } from '../middleware/auth';
 import {
   requireWorkspaceRole,
   getUserWorkspaceRole,
@@ -19,7 +19,7 @@ function slugify(name: string): string {
 }
 
 // POST /api/workspaces — create workspace, auto-add owner
-router.post('/', authenticate, async (req, res) => {
+router.post('/', authenticate, async (req: AuthRequest, res: Response) => {
   const { name, plan } = req.body as { name: string; plan?: string };
   if (!name?.trim()) {
     res.status(400).json({ error: 'name is required' });
@@ -253,13 +253,83 @@ router.post('/accept-invite/:token', authenticate, async (req, res) => {
     );
     await client.query('COMMIT');
     await logAudit({ workspaceId: invite.workspace_id, userId: req.user!.id, action: 'invite.accepted', newValue: { role: invite.role } });
-    res.json({ workspaceId: invite.workspace_id, role: invite.role });
+    const { rows: ws } = await client.query(`SELECT name, slug FROM workspaces WHERE id = $1`, [invite.workspace_id]);
+    res.json({ workspaceId: invite.workspace_id, role: invite.role, workspace: ws[0] ?? null });
   } catch (err) {
     await client.query('ROLLBACK');
     throw err;
   } finally {
     client.release();
   }
+});
+
+// GET /api/workspaces/:id/videoposts — video posts belonging to workspace stream keys
+router.get('/:id/videoposts', authenticate, requireWorkspaceRole('view:analytics'), async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT vp.id, vp.title, vp.description, vp.duration_secs, vp.status,
+            vp.paywall, vp.view_count, vp.created_at, sk.key AS stream_key
+     FROM video_posts vp
+     JOIN stream_keys sk ON sk.key = vp.stream_key
+     WHERE sk.workspace_id = $1
+     ORDER BY vp.created_at DESC
+     LIMIT 50`,
+    [req.params.id]
+  );
+  res.json(rows);
+});
+
+// GET /api/workspaces/:id/analytics/summary — aggregate revenue + sessions for workspace
+router.get('/:id/analytics/summary', authenticate, requireWorkspaceRole('view:analytics'), async (req, res) => {
+  const [revenueRes, sessionsRes, viewsRes] = await Promise.all([
+    pool.query(
+      `SELECT COALESCE(SUM(gwe.amount_cents),0)::int AS total_cents,
+              COUNT(*)::int AS entry_count
+       FROM golden_wall_entries gwe
+       JOIN stream_sessions ss ON ss.id::text = gwe.stream_id::text
+       JOIN stream_keys sk ON sk.key = ss.stream_key
+       WHERE sk.workspace_id = $1`,
+      [req.params.id]
+    ),
+    pool.query(
+      `SELECT COUNT(*)::int AS total,
+              COALESCE(SUM(EXTRACT(EPOCH FROM (COALESCE(ended_at, NOW()) - started_at))),0)::int AS total_secs
+       FROM stream_sessions ss
+       JOIN stream_keys sk ON sk.key = ss.stream_key
+       WHERE sk.workspace_id = $1`,
+      [req.params.id]
+    ),
+    pool.query(
+      `SELECT COALESCE(SUM(view_count),0)::int AS total_views, COUNT(*)::int AS post_count
+       FROM video_posts vp
+       JOIN stream_keys sk ON sk.key = vp.stream_key
+       WHERE sk.workspace_id = $1`,
+      [req.params.id]
+    ),
+  ]);
+  const gross = revenueRes.rows[0].total_cents;
+  const platform = Math.floor(gross * 0.10);
+  res.json({
+    revenue: { gross_cents: gross, platform_cents: platform, creator_cents: gross - platform, entry_count: revenueRes.rows[0].entry_count },
+    streams: { total: sessionsRes.rows[0].total, total_secs: sessionsRes.rows[0].total_secs },
+    content: { total_views: viewsRes.rows[0].total_views, post_count: viewsRes.rows[0].post_count },
+  });
+});
+
+// GET /api/workspaces/:id/live-status — is any stream key for this workspace live?
+router.get('/:id/live-status', authenticate, async (req, res) => {
+  const role = await getUserWorkspaceRole(req.user!.id, req.params.id);
+  if (!role) { res.status(403).json({ error: 'Forbidden' }); return; }
+  const { rows } = await pool.query(
+    `SELECT sk.key, COALESCE(ist.live, false) AS live, ist.started_at
+     FROM stream_keys sk
+     LEFT JOIN ingest_state ist ON ist.stream_key = sk.key
+     WHERE sk.workspace_id = $1
+     ORDER BY COALESCE(ist.live, false) DESC
+     LIMIT 1`,
+    [req.params.id]
+  );
+  const row = rows[0];
+  res.json({ live: row?.live ?? false, stream_key: row?.key ?? null, started_at: row?.started_at ?? null });
 });
 
 // GET /api/workspaces/:id/audit
