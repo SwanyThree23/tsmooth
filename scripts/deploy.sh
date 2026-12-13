@@ -25,7 +25,7 @@ git pull origin "$BRANCH"
 
 echo "==> Building client"
 cd "$APP_DIR/client"
-npm ci --prefer-offline
+NODE_ENV=development npm ci --prefer-offline
 npm run build
 
 echo "==> Copying client build to server/public"
