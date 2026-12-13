@@ -1,4 +1,4 @@
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useParams } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import Login from './components/Login';
 import Dashboard from './components/Dashboard';
@@ -25,6 +25,8 @@ import EmbedPlayer from './components/EmbedPlayer';
 import AlertOverlay from './components/AlertOverlay';
 import CreatorProfile from './components/seewhy/CreatorProfile';
 import WatchPage from './components/seewhy/WatchPage';
+import WorkspaceDashboard from './components/seewhy/WorkspaceDashboard';
+import AcceptInvitePage from './components/seewhy/AcceptInvitePage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, isLoading } = useAuth();
@@ -44,6 +46,11 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+function WorkspaceDashboardRoute() {
+  const { workspaceSlug } = useParams<{ workspaceSlug: string }>();
+  return <WorkspaceDashboard slug={workspaceSlug} />;
+}
+
 function AppRoutes() {
   return (
     <Routes>
@@ -52,6 +59,15 @@ function AppRoutes() {
       <Route path="/alerts/:streamKey" element={<AlertOverlay />} />
       <Route path="/creator/:username" element={<CreatorProfile />} />
       <Route path="/watch/:streamKey" element={<WatchPage />} />
+      <Route path="/invite/:token" element={<AcceptInvitePage />} />
+      <Route
+        path="/dashboard/:workspaceSlug/*"
+        element={
+          <ProtectedRoute>
+            <WorkspaceDashboardRoute />
+          </ProtectedRoute>
+        }
+      />
       <Route
         path="/"
         element={
