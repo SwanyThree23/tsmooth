@@ -97,4 +97,35 @@ router.get('/stats/:streamKey', authenticate, async (req: AuthRequest, res: Resp
   }
 });
 
+// ── SSE endpoint: stream ingest status changes to DashboardPage ───────────────
+router.get('/watch/:key', authenticate, async (req: AuthRequest, res: Response) => {
+  const { key } = req.params;
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders();
+
+  let lastLive: boolean | null = null;
+  const send = (live: boolean) => {
+    if (live === lastLive) return;
+    lastLive = live;
+    res.write(`data: ${JSON.stringify({ key, live })}\n\n`);
+  };
+
+  const poll = async () => {
+    try {
+      const r = await pool.query<{ live: boolean }>('SELECT live FROM ingest_state WHERE stream_key=$1', [key]);
+      send(r.rows[0]?.live ?? false);
+    } catch { /* ignore */ }
+  };
+
+  await poll();
+  const iv = setInterval(poll, 5000);
+
+  req.on('close', () => {
+    clearInterval(iv);
+    res.end();
+  });
+});
+
 export default router;

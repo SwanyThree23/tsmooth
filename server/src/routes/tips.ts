@@ -1,11 +1,14 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { PrismaClient } from '@prisma/client';
 import Stripe from 'stripe';
+import { Pool } from 'pg';
 import { createError } from '../middleware/errorHandler';
 import { authenticate, AuthRequest } from '../middleware/auth';
+import { autoTriggerAura } from './aura';
 
 const router = Router();
 const prisma = new PrismaClient();
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
 const getStripe = () => {
   const key = process.env.STRIPE_SECRET_KEY;
@@ -88,8 +91,7 @@ router.post('/create-payment-intent', authenticate, async (req: AuthRequest, res
     if (!receiver?.stripeAccountId) throw createError('Creator not connected to Stripe', 400);
 
     const stripe = getStripe();
-    const platformFeePercent = parseInt(process.env.STRIPE_PLATFORM_FEE_PERCENT || '10');
-    const platformFeeCents = Math.round(amountCents * (platformFeePercent / 100));
+    const platformFeeCents = Math.floor(amountCents * 0.10);
 
     const paymentIntent = await stripe.paymentIntents.create({
       amount: amountCents,
@@ -161,6 +163,12 @@ router.post('/webhook', async (req: Request, res: Response, _next: NextFunction)
         receiverId: pi.metadata.receiverId,
         message: pi.metadata.message,
       });
+    }
+    // Auto-trigger AURA for tip event (fire-and-forget)
+    if (pi.metadata.receiverId) {
+      pool.query<{ key_value: string }>('SELECT key_value FROM stream_keys WHERE user_id=$1', [pi.metadata.receiverId])
+        .then(r => { if (r.rows[0]?.key_value) autoTriggerAura(req.app, r.rows[0].key_value, 'tip_received', `$${(pi.amount / 100).toFixed(2)}`).catch(() => {}); })
+        .catch(() => {});
     }
   }
 
