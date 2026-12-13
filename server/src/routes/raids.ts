@@ -12,8 +12,8 @@ router.post('/send', authenticate, async (req: AuthRequest, res: Response, next:
     };
     if (!toStreamKey?.trim()) { res.status(400).json({ error: 'toStreamKey required' }); return; }
 
-    const userRow = await pool.query('SELECT stream_key FROM users WHERE id = $1', [req.user!.id]);
-    const fromStreamKey: string = userRow.rows[0]?.stream_key ?? req.user!.id;
+    const userRow = await pool.query('SELECT key_value FROM stream_keys WHERE user_id = $1', [req.user!.id]);
+    const fromStreamKey: string = userRow.rows[0]?.key_value ?? String(req.user!.id);
 
     const { rows } = await pool.query(
       `INSERT INTO raids (from_stream_key, to_stream_key, viewer_count, message)
@@ -37,8 +37,8 @@ router.post('/send', authenticate, async (req: AuthRequest, res: Response, next:
 
 router.get('/incoming', authenticate, async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
-    const userRow = await pool.query('SELECT stream_key FROM users WHERE id = $1', [req.user!.id]);
-    const streamKey: string = userRow.rows[0]?.stream_key ?? '';
+    const userRow = await pool.query('SELECT key_value FROM stream_keys WHERE user_id = $1', [req.user!.id]);
+    const streamKey: string = userRow.rows[0]?.key_value ?? '';
     if (!streamKey) { res.json({ success: true, data: [] }); return; }
 
     const { rows } = await pool.query(
