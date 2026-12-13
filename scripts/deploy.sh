@@ -39,9 +39,11 @@ npm run build
 
 echo "==> Running DB migrations"
 cd "$APP_DIR"
+# DIRECT_URL skips PgBouncer — required for psql CLI and DDL statements
+MIGRATION_URL="${DIRECT_URL:-${DATABASE_URL%%\?*}}"
 for f in server/migrations/0*.sql; do
   echo "    applying $f"
-  psql "$DATABASE_URL" -f "$f" --single-transaction -q 2>&1 || true
+  psql "$MIGRATION_URL" -f "$f" --single-transaction -q 2>&1 || true
 done
 
 echo "==> Reloading PM2 (zero-downtime)"
