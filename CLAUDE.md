@@ -64,6 +64,7 @@ psql $DATABASE_URL -f server/migrations/022_video_pipeline_stage.sql
 psql $DATABASE_URL -f server/migrations/023_stage_hands_dest_workspace.sql
 psql $DATABASE_URL -f server/migrations/024_text_user_ids.sql
 psql $DATABASE_URL -f server/migrations/025_aura_settings.sql
+psql $DATABASE_URL -f server/migrations/026_publish_secret.sql
 ```
 User IDs are Prisma cuid strings (`"User".id`), so every user reference column is TEXT. There is no `users` table.
 
@@ -99,7 +100,7 @@ Viewer subscription tiers per creator: Fan $5/mo, Supporter $10/mo, Ride or Die 
 - All socket events validate JWT before processing — never trust unauthenticated socket events
 
 ## MediaMTX (RTMP/WHIP/WHEP)
-- RTMP ingest: `rtmp://localhost:1935/live/<streamKey>`
+- RTMP ingest: `rtmp://localhost:1935/live/<streamKey>?s=<publish_secret>` — the stream key is public (watch links); OBS uses the publish key `<key>?s=<secret>`, which MediaMTX checks via `POST /api/ingest/auth`. Never put `publish_secret` in public responses
 - `deploy/mtx-hook.sh` runs on `live/<key>` ready/not-ready: calls the ingest webhook and republishes to `watch/<key>` with Opus audio (WebRTC can't play AAC)
 - Viewers read `watch/<key>`; MediaMTX only allows reads from localhost, so playback must go through the WHEP proxy (paywall). Open UDP 8189 for WebRTC media
 - WHIP publish: `POST /api/whip/:streamKey` (JWT auth, proxies to MediaMTX)
