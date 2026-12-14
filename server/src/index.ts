@@ -198,6 +198,49 @@ io.on('connection', (socket) => {
     else io.emit('tip:received', data);
   });
 
+  // ── Stage: Hand raise / lower / bring ──────────────────────────────
+  socket.on('hand:raise', (data: { roomId?: string; name?: string; participantId?: string }) => {
+    if (data.roomId) {
+      socket.to(data.roomId).emit('hand:raise', {
+        participantId: data.participantId || socket.id,
+        name: data.name || 'Guest',
+        socketId: socket.id,
+        raisedAt: Date.now(),
+      });
+    }
+  });
+  socket.on('hand:lower', (data: { roomId?: string; participantId?: string }) => {
+    if (data.roomId) {
+      socket.to(data.roomId).emit('hand:lower', {
+        participantId: data.participantId || socket.id,
+        socketId: socket.id,
+      });
+    }
+  });
+  socket.on('stage:bring', (data: { roomId?: string; participantId?: string; name?: string }) => {
+    if (data.roomId) {
+      socket.to(data.roomId).emit('stage:bring', {
+        participantId: data.participantId,
+        name: data.name,
+        bringAt: Date.now(),
+      });
+    }
+  });
+  // Participant reports measured round-trip latency
+  socket.on('stage:latency', (data: { roomId?: string; latencyMs?: number; name?: string }) => {
+    if (data.roomId) {
+      socket.to(data.roomId).emit('stage:latency', {
+        socketId: socket.id,
+        name: data.name,
+        latencyMs: data.latencyMs,
+      });
+    }
+  });
+  // Simple ping/pong latency measurement
+  socket.on('ping:latency', (ts: number) => {
+    socket.emit('pong:latency', ts);
+  });
+
   socket.on('disconnect', () => {
     console.log('Client disconnected:', socket.id);
     for (const roomId of streamRoomsJoined) {

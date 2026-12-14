@@ -511,15 +511,18 @@ function OverviewPage() {
   );
 }
 
+const DEFAULT_CARDS = { preview: true, chat: true, activity: true, health: true, stage: true, destinations: false };
+
 function LiveControlPage() {
   const { can, workspace } = useWorkspace();
-  const [cards, setCards] = useState(() => {
+  const [cards, setCards] = useState<Record<string, boolean>>(() => {
     try {
       const saved = localStorage.getItem(`swlive_cards_${workspace?.id}`);
-      return saved ? JSON.parse(saved) : { preview: true, chat: true, activity: true, health: true };
-    } catch { return { preview: true, chat: true, activity: true, health: true }; }
+      return saved ? { ...DEFAULT_CARDS, ...JSON.parse(saved) } : DEFAULT_CARDS;
+    } catch { return DEFAULT_CARDS; }
   });
   const [liveStatus, setLiveStatus] = useState<{ live: boolean; stream_key: string | null; started_at: string | null }>({ live: false, stream_key: null, started_at: null });
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     if (!workspace) return;
@@ -540,41 +543,68 @@ function LiveControlPage() {
     try { localStorage.setItem(`swlive_cards_${workspace?.id}`, JSON.stringify(next)); } catch { /* ignore */ }
   }
 
+  function shareRoom() {
+    const key = liveStatus.stream_key;
+    if (!key) return;
+    const url = `https://seewhylive.online/watch/${key}`;
+    navigator.clipboard.writeText(url).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }).catch(() => {
+      const el = document.createElement('textarea');
+      el.value = url;
+      document.body.appendChild(el);
+      el.select();
+      document.execCommand('copy');
+      document.body.removeChild(el);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    });
+  }
+
+  const CARD_ICONS: Record<string, string> = { preview: '▶', chat: '💬', activity: '⚡', health: '📡', stage: '🎙', destinations: '📡' };
+
   return (
-    <div style={s({ padding: 16, display: 'flex', flexDirection: 'column', gap: 12, height: '100%', overflow: 'hidden' })}>
-      {/* Quick actions */}
+    <div style={s({ padding: 16, display: 'flex', flexDirection: 'column', gap: 10, height: '100%', overflow: 'hidden' })}>
+      {/* Top bar */}
       <div style={s({ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' })}>
-        <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 10, color: C.dim, letterSpacing: '0.08em', textTransform: 'uppercase', marginRight: 4 })}>Quick Actions</span>
+        <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 10, color: C.dim, letterSpacing: '0.08em', textTransform: 'uppercase', marginRight: 2 })}>Actions</span>
         {can('manage:content') && <QAction label="📎 Clip" />}
         {can('moderate:chat') && <QAction label="💬 Follower-Only" />}
         {can('trigger:ad_break') && <QAction label="📢 Ad Break" />}
         {can('edit:stream_metadata') && <QAction label="✏️ Update Title" />}
+        {/* Share room link */}
+        <button
+          onClick={shareRoom}
+          disabled={!liveStatus.stream_key}
+          style={s({
+            fontFamily: 'DM Sans,sans-serif', fontSize: 12,
+            padding: '5px 12px', borderRadius: 5,
+            border: `1px solid ${copied ? C.emerald : C.goldDim}`,
+            background: copied ? `${C.emerald}18` : C.goldSoft,
+            color: copied ? C.emerald : C.gold,
+            cursor: liveStatus.stream_key ? 'pointer' : 'not-allowed',
+          })}
+        >{copied ? '✓ Copied!' : '🔗 Share Room'}</button>
 
-        <div style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
-          {Object.entries({ preview: '▶', chat: '💬', activity: '⚡', health: '📡' }).map(([id, icon]) => (
-            <button
-              key={id}
-              onClick={() => toggleCard(id)}
-              style={s({
-                fontFamily: 'IBM Plex Mono,monospace', fontSize: 10,
-                padding: '3px 8px', borderRadius: 4,
-                border: `1px solid ${cards[id] ? C.goldDim : C.border}`,
-                background: cards[id] ? C.goldSoft : 'transparent',
-                color: cards[id] ? C.gold : C.dim,
-                cursor: 'pointer',
-              })}
-            >
-              {icon}
-            </button>
+        <div style={{ marginLeft: 'auto', display: 'flex', gap: 5 }}>
+          {Object.entries(CARD_ICONS).map(([id, icon]) => (
+            <button key={id} onClick={() => toggleCard(id)} style={s({
+              fontFamily: 'IBM Plex Mono,monospace', fontSize: 10,
+              padding: '3px 7px', borderRadius: 4,
+              border: `1px solid ${cards[id] ? C.goldDim : C.border}`,
+              background: cards[id] ? C.goldSoft : 'transparent',
+              color: cards[id] ? C.gold : C.dim, cursor: 'pointer',
+            })}>{icon}</button>
           ))}
         </div>
       </div>
 
-      {/* Grid */}
+      {/* Grid — dynamic based on active cards */}
       <div style={s({ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gridTemplateRows: '1fr 1fr', gap: 10, flex: 1, minHeight: 0 })}>
         {cards.preview && (
           <div style={{ ...moduleCard, gridColumn: '1 / 3', gridRow: '1 / 3' }}>
-            <CardLabel>▶ Stream Preview</CardLabel>
+            <CardLabel>▶ Stream Preview {liveStatus.live && <span style={{ color: C.crimson, marginLeft: 6 }}>● LIVE</span>}</CardLabel>
             {liveStatus.live && liveStatus.stream_key ? (
               <div style={s({ flex: 1, borderRadius: 5, overflow: 'hidden', background: C.bg0 })}>
                 <video
@@ -586,14 +616,16 @@ function LiveControlPage() {
             ) : (
               <div style={s({ flex: 1, background: C.bg0, borderRadius: 5, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8, color: C.muted })}>
                 <span style={{ fontSize: 28 }}>📡</span>
-                <span style={{ fontSize: 11 }}>Stream offline — start broadcasting to see preview</span>
+                <span style={{ fontSize: 11 }}>Offline — connect OBS/WHIP to <span style={{ color: C.sky, fontFamily: 'IBM Plex Mono,monospace' }}>rtmp://…/live/&lt;key&gt;</span></span>
               </div>
             )}
           </div>
         )}
         {cards.chat && <ChatCard canModerate={can('moderate:chat')} streamKey={liveStatus.stream_key} />}
         {cards.activity && <ActivityCard streamKey={liveStatus.stream_key} />}
-        {cards.health && <HealthCard live={liveStatus.live} startedAt={liveStatus.started_at} />}
+        {cards.health && <HealthCard live={liveStatus.live} startedAt={liveStatus.started_at} streamKey={liveStatus.stream_key} />}
+        {cards.stage && can('moderate:chat') && <StageCard streamKey={liveStatus.stream_key} workspaceId={workspace?.id ?? ''} />}
+        {cards.destinations && can('manage:destinations') && <DestinationsCard workspaceId={workspace?.id ?? ''} streamKeys={[]} />}
       </div>
     </div>
   );
@@ -781,23 +813,310 @@ function ActivityCard({ streamKey }: { streamKey: string | null }) {
   );
 }
 
-function HealthCard({ live, startedAt }: { live: boolean; startedAt: string | null }) {
+function HealthCard({ live, startedAt, streamKey }: { live: boolean; startedAt: string | null; streamKey: string | null }) {
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (!live) return;
+    const id = setInterval(() => setTick(t => t + 1), 1000);
+    return () => clearInterval(id);
+  }, [live]);
+
   const uptime = startedAt && live
     ? (() => {
-        const secs = Math.floor((Date.now() - new Date(startedAt).getTime()) / 1000);
-        const h = Math.floor(secs / 3600), m = Math.floor((secs % 3600) / 60), s2 = secs % 60;
-        return h > 0 ? `${h}h ${m}m` : m > 0 ? `${m}m ${s2}s` : `${s2}s`;
+        void tick;
+        const elapsed = Math.floor((Date.now() - new Date(startedAt).getTime()) / 1000);
+        const h = Math.floor(elapsed / 3600), m = Math.floor((elapsed % 3600) / 60), s2 = elapsed % 60;
+        return h > 0 ? `${h}h ${m}m ${s2}s` : m > 0 ? `${m}m ${s2}s` : `${s2}s`;
       })()
     : '—';
+
+  const ingestUrl = streamKey ? `rtmp://seewhylive.online/live/${streamKey}` : null;
+  const whipUrl = streamKey ? `https://seewhylive.online/api/whip/${streamKey}` : null;
 
   return (
     <div style={moduleCard}>
       <CardLabel>📡 Stream Health</CardLabel>
       <div style={s({ display: 'flex', flexDirection: 'column', gap: 8, flex: 1, justifyContent: 'center' })}>
-        <HealthRow label="Status" value={live ? 'LIVE' : 'Offline'} color={live ? C.crimson : C.dim} />
+        <HealthRow label="Status" value={live ? '● LIVE' : '⚫ Offline'} color={live ? C.crimson : C.dim} />
         <HealthRow label="Uptime" value={uptime} color={live ? C.emerald : undefined} />
-        <HealthRow label="Bitrate" value="—" />
-        <HealthRow label="Resolution" value="—" />
+        {ingestUrl && (
+          <div style={s({ background: C.bg3, borderRadius: 5, padding: '6px 8px', display: 'flex', flexDirection: 'column', gap: 4 })}>
+            <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: C.muted, letterSpacing: '0.08em' })}>RTMP INGEST</div>
+            <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: C.sky, wordBreak: 'break-all' })}>{ingestUrl}</div>
+          </div>
+        )}
+        {whipUrl && (
+          <div style={s({ background: C.bg3, borderRadius: 5, padding: '6px 8px', display: 'flex', flexDirection: 'column', gap: 4 })}>
+            <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: C.muted, letterSpacing: '0.08em' })}>WHIP (OBS 30+)</div>
+            <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: C.amber, wordBreak: 'break-all' })}>{whipUrl}</div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── Stage Card (raised hands + roster) ───────────────────────────────────────
+
+type StageParticipant = {
+  id: string; name: string; role: string; status: string;
+  joined_at: string; promoted_at: string | null;
+  hand_raised_at: string | null; latency_ms: number | null;
+};
+
+function StageCard({ streamKey, workspaceId }: { streamKey: string | null; workspaceId: string }) {
+  const [onStage, setOnStage] = useState<StageParticipant[]>([]);
+  const [waiting, setWaiting] = useState<StageParticipant[]>([]);
+  const [raisedHands, setRaisedHands] = useState<StageParticipant[]>([]);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const loadRoster = useCallback(() => {
+    if (!workspaceId) return;
+    workspaceApi(`/workspaces/${workspaceId}/stage`)
+      .then(d => {
+        if (d?.onStage) setOnStage(d.onStage);
+        if (d?.waiting) setWaiting(d.waiting);
+        if (d?.raisedHands) setRaisedHands(d.raisedHands);
+      })
+      .catch(() => null);
+  }, [workspaceId]);
+
+  useEffect(() => {
+    loadRoster();
+    const id = setInterval(loadRoster, 8_000);
+    return () => clearInterval(id);
+  }, [loadRoster]);
+
+  // Real-time hand raise events
+  useEffect(() => {
+    if (!streamKey) return;
+    const socket = socketService.connect();
+    socket.emit('room:join', `stream:${streamKey}`);
+    const onRaise = () => loadRoster();
+    const onLower = () => loadRoster();
+    socketService.on('hand:raise', onRaise);
+    socketService.on('hand:lower', onLower);
+    socketService.on('stage:roster', onRaise);
+    return () => {
+      socketService.off('hand:raise', onRaise);
+      socketService.off('hand:lower', onLower);
+      socketService.off('stage:roster', onRaise);
+    };
+  }, [streamKey, loadRoster]);
+
+  async function bringOnStage(p: StageParticipant) {
+    setBusy(p.id);
+    try {
+      await fetch(`/api/stage/promote/${p.id}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
+      });
+      loadRoster();
+    } catch { /* ignore */ }
+    setBusy(null);
+  }
+
+  async function dismiss(p: StageParticipant) {
+    setBusy(p.id);
+    try {
+      await fetch(`/api/stage/dismiss/${p.id}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
+      });
+      loadRoster();
+    } catch { /* ignore */ }
+    setBusy(null);
+  }
+
+  function joinAge(ts: string) {
+    const secs = Math.floor((Date.now() - new Date(ts).getTime()) / 1000);
+    if (secs < 60) return `${secs}s`;
+    if (secs < 3600) return `${Math.floor(secs / 60)}m`;
+    return `${Math.floor(secs / 3600)}h`;
+  }
+
+  const allParticipants = [...onStage, ...waiting];
+
+  return (
+    <div style={moduleCard}>
+      <CardLabel>🎙 Stage &amp; Hands</CardLabel>
+      <div style={s({ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 })}>
+        {/* Raised hands queue */}
+        {raisedHands.length > 0 && (
+          <div style={s({ background: `${C.gold}10`, border: `1px solid ${C.goldDim}`, borderRadius: 6, padding: '6px 8px', marginBottom: 4 })}>
+            <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: C.gold, letterSpacing: '0.08em', marginBottom: 4 })}>✋ RAISED HANDS ({raisedHands.length})</div>
+            {raisedHands.map(p => (
+              <div key={p.id} style={s({ display: 'flex', alignItems: 'center', gap: 6, padding: '3px 0' })}>
+                <span style={s({ fontSize: 11, color: C.snow, flex: 1 })}>{p.name}</span>
+                <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: C.muted })}>{joinAge(p.hand_raised_at!)}</span>
+                <button
+                  onClick={() => bringOnStage(p)}
+                  disabled={busy === p.id}
+                  style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, padding: '2px 7px', borderRadius: 3, border: `1px solid ${C.emerald}66`, background: `${C.emerald}18`, color: C.emerald, cursor: 'pointer' })}
+                >Bring on</button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* On stage */}
+        {onStage.length > 0 && (
+          <div style={s({ marginBottom: 4 })}>
+            <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: C.crimson, letterSpacing: '0.08em', marginBottom: 3 })}>● ON STAGE</div>
+            {onStage.map(p => (
+              <div key={p.id} style={s({ display: 'flex', alignItems: 'center', gap: 6, padding: '3px 0' })}>
+                <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: C.crimson })}>●</span>
+                <span style={s({ fontSize: 11, color: C.snow, flex: 1 })}>{p.name}</span>
+                {p.latency_ms != null && <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: p.latency_ms < 100 ? C.emerald : p.latency_ms < 300 ? C.amber : C.crimson })}>{p.latency_ms}ms</span>}
+                <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: C.muted })}>{joinAge(p.joined_at)}</span>
+                <button onClick={() => dismiss(p)} disabled={busy === p.id} style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, padding: '2px 6px', borderRadius: 3, border: `1px solid ${C.crimson}66`, background: `${C.crimson}18`, color: C.crimson, cursor: 'pointer' })}>✕</button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Waiting */}
+        {waiting.length > 0 && (
+          <div>
+            <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: C.sky, letterSpacing: '0.08em', marginBottom: 3 })}>WAITING ({waiting.length})</div>
+            {waiting.map(p => (
+              <div key={p.id} style={s({ display: 'flex', alignItems: 'center', gap: 6, padding: '3px 0' })}>
+                <span style={s({ fontSize: 11, color: C.ghost, flex: 1 })}>{p.name}</span>
+                <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: C.muted })}>{joinAge(p.joined_at)}</span>
+                <button onClick={() => bringOnStage(p)} disabled={busy === p.id} style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, padding: '2px 7px', borderRadius: 3, border: `1px solid ${C.sky}66`, background: `${C.sky}18`, color: C.sky, cursor: 'pointer' })}>→ Stage</button>
+                <button onClick={() => dismiss(p)} disabled={busy === p.id} style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, padding: '2px 6px', borderRadius: 3, border: `1px solid ${C.border}`, background: 'transparent', color: C.muted, cursor: 'pointer' })}>✕</button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {allParticipants.length === 0 && raisedHands.length === 0 && (
+          <EmptyState icon="🎙" text={streamKey ? 'No participants yet' : 'Go live to open stage'} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── Destinations Card (Guest RTMP co-streaming) ───────────────────────────────
+
+type Destination = {
+  id: string; label: string; platform: string; enabled: boolean;
+  reach: number; created_at: string; stream_key: string; stream_label?: string;
+};
+
+const PLATFORM_ICONS: Record<string, string> = {
+  twitch: '🟣', youtube: '🔴', facebook: '🔵', tiktok: '⬛', instagram: '🌸',
+  twitter: '🐦', kick: '🟢', custom: '📡',
+};
+
+function DestinationsCard({ workspaceId }: { workspaceId: string; streamKeys: string[] }) {
+  const [dests, setDests] = useState<Destination[]>([]);
+  const [showAdd, setShowAdd] = useState(false);
+  const [toggling, setToggling] = useState<string | null>(null);
+  const [form, setForm] = useState({ label: '', platform: 'twitch', streamKey: '', rtmpUrl: '', rtmpKey: '' });
+  const [saving, setSaving] = useState(false);
+  const [streamKeys, setStreamKeys] = useState<{ key_value: string; label: string }[]>([]);
+
+  useEffect(() => {
+    if (!workspaceId) return;
+    workspaceApi(`/workspaces/${workspaceId}/destinations`).then(r => Array.isArray(r) ? setDests(r) : null).catch(() => null);
+    workspaceApi(`/workspaces/${workspaceId}/streamkeys`).then(r => Array.isArray(r) ? setStreamKeys(r) : null).catch(() => null);
+  }, [workspaceId]);
+
+  async function toggle(d: Destination) {
+    setToggling(d.id);
+    try {
+      const r = await workspaceApi(`/workspaces/${workspaceId}/destinations/${d.id}/toggle`, { method: 'PATCH' });
+      setDests(prev => prev.map(x => x.id === d.id ? { ...x, enabled: r.enabled } : x));
+    } catch { /* ignore */ }
+    setToggling(null);
+  }
+
+  async function deleteDest(id: string) {
+    try {
+      await workspaceApi(`/workspaces/${workspaceId}/destinations/${id}`, { method: 'DELETE' });
+      setDests(prev => prev.filter(x => x.id !== id));
+    } catch { /* ignore */ }
+  }
+
+  async function addDest() {
+    if (!form.label || !form.rtmpUrl || !form.rtmpKey || !form.streamKey) return;
+    setSaving(true);
+    try {
+      const r = await workspaceApi(`/workspaces/${workspaceId}/destinations`, {
+        method: 'POST',
+        body: JSON.stringify(form),
+      });
+      setDests(prev => [r, ...prev]);
+      setShowAdd(false);
+      setForm({ label: '', platform: 'twitch', streamKey: '', rtmpUrl: '', rtmpKey: '' });
+    } catch { /* ignore */ }
+    setSaving(false);
+  }
+
+  return (
+    <div style={moduleCard}>
+      <div style={s({ display: 'flex', alignItems: 'center', gap: 6 })}>
+        <CardLabel>📡 Destinations</CardLabel>
+        <button
+          onClick={() => setShowAdd(v => !v)}
+          style={s({ marginLeft: 'auto', fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, padding: '2px 8px', borderRadius: 3, border: `1px solid ${C.goldDim}`, background: C.goldSoft, color: C.gold, cursor: 'pointer' })}
+        >{showAdd ? '✕ Cancel' : '+ Add'}</button>
+      </div>
+
+      {showAdd && (
+        <div style={s({ background: C.bg3, borderRadius: 6, padding: 10, display: 'flex', flexDirection: 'column', gap: 6, borderBottom: `1px solid ${C.border}` })}>
+          <div style={s({ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 })}>
+            <input placeholder="Label (e.g. My Twitch)" value={form.label} onChange={e => setForm(f => ({ ...f, label: e.target.value }))}
+              style={s({ background: C.bg2, border: `1px solid ${C.border}`, borderRadius: 4, padding: '5px 7px', color: C.snow, fontSize: 11 })} />
+            <select value={form.platform} onChange={e => setForm(f => ({ ...f, platform: e.target.value }))}
+              style={s({ background: C.bg2, border: `1px solid ${C.border}`, borderRadius: 4, padding: '5px 7px', color: C.snow, fontSize: 11 })}>
+              {Object.keys(PLATFORM_ICONS).map(p => <option key={p} value={p}>{PLATFORM_ICONS[p]} {p}</option>)}
+            </select>
+          </div>
+          <select value={form.streamKey} onChange={e => setForm(f => ({ ...f, streamKey: e.target.value }))}
+            style={s({ background: C.bg2, border: `1px solid ${C.border}`, borderRadius: 4, padding: '5px 7px', color: C.snow, fontSize: 11 })}>
+            <option value="">— Select source stream key —</option>
+            {streamKeys.map(sk => <option key={sk.key_value} value={sk.key_value}>{sk.label} ({sk.key_value.slice(0, 8)}…)</option>)}
+          </select>
+          <input placeholder="RTMP URL (rtmp://live.twitch.tv/live)" value={form.rtmpUrl} onChange={e => setForm(f => ({ ...f, rtmpUrl: e.target.value }))}
+            style={s({ background: C.bg2, border: `1px solid ${C.border}`, borderRadius: 4, padding: '5px 7px', color: C.snow, fontSize: 11 })} />
+          <input placeholder="Stream key (from platform dashboard)" value={form.rtmpKey} onChange={e => setForm(f => ({ ...f, rtmpKey: e.target.value }))} type="password"
+            style={s({ background: C.bg2, border: `1px solid ${C.border}`, borderRadius: 4, padding: '5px 7px', color: C.snow, fontSize: 11 })} />
+          <button onClick={addDest} disabled={saving || !form.label || !form.rtmpUrl || !form.rtmpKey || !form.streamKey}
+            style={s({ background: saving ? C.bg2 : C.gold, border: 'none', borderRadius: 4, color: C.bg0, fontWeight: 700, padding: '6px 0', fontSize: 11, cursor: 'pointer' })}>
+            {saving ? 'Saving…' : '📡 Add Destination'}
+          </button>
+          <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: C.muted })}>Stream key stored encrypted server-side · never exposed in API</div>
+        </div>
+      )}
+
+      <div style={s({ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 })}>
+        {dests.length === 0 && !showAdd
+          ? <EmptyState icon="📡" text="Add a destination to restream to Twitch, YouTube, etc." />
+          : dests.map(d => (
+            <div key={d.id} style={s({ display: 'flex', alignItems: 'center', gap: 7, padding: '5px 4px', borderBottom: `1px solid ${C.border}` })}>
+              <span style={{ fontSize: 14 }}>{PLATFORM_ICONS[d.platform] ?? '📡'}</span>
+              <div style={s({ flex: 1, minWidth: 0 })}>
+                <div style={s({ fontSize: 11, fontWeight: 600, color: C.snow, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' })}>{d.label}</div>
+                <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: C.muted })}>{d.platform} · {d.stream_key?.slice(0, 8)}…</div>
+              </div>
+              {d.reach > 0 && <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: C.sky })}>{(d.reach / 1000).toFixed(0)}K</span>}
+              <button
+                onClick={() => toggle(d)}
+                disabled={toggling === d.id}
+                style={s({
+                  fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, padding: '2px 8px', borderRadius: 3,
+                  border: `1px solid ${d.enabled ? C.emerald : C.border}`,
+                  background: d.enabled ? `${C.emerald}18` : 'transparent',
+                  color: d.enabled ? C.emerald : C.muted, cursor: 'pointer',
+                })}
+              >{toggling === d.id ? '…' : d.enabled ? '● Live' : '○ Off'}</button>
+              <button onClick={() => deleteDest(d.id)} style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, padding: '2px 5px', borderRadius: 3, border: `1px solid ${C.border}`, background: 'transparent', color: C.muted, cursor: 'pointer' })}>✕</button>
+            </div>
+          ))
+        }
       </div>
     </div>
   );

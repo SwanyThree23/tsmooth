@@ -1,11 +1,26 @@
 import { Router, Response } from 'express';
 import { Pool } from 'pg';
+import crypto from 'crypto';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import {
   requireWorkspaceRole,
   getUserWorkspaceRole,
   logAudit,
 } from '../middleware/workspace';
+
+const ALG = 'aes-256-gcm';
+function getEncKey(): Buffer {
+  const hex = process.env.DEST_ENCRYPT_KEY || '';
+  if (hex.length !== 64) throw new Error('DEST_ENCRYPT_KEY not configured');
+  return Buffer.from(hex, 'hex');
+}
+function encryptField(plaintext: string): string {
+  const key = getEncKey();
+  const iv = crypto.randomBytes(16);
+  const cipher = crypto.createCipheriv(ALG, key, iv);
+  const enc = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+  return `${iv.toString('hex')}:${cipher.getAuthTag().toString('hex')}:${enc.toString('hex')}`;
+}
 
 const router = Router();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -406,6 +421,98 @@ router.get('/:id/audit', authenticate, requireWorkspaceRole('manage:workspace'),
     [req.params.id]
   );
   res.json(rows);
+});
+
+// ── Workspace Destinations (RTMP co-streaming) ───────────────────────────────
+// SECURITY: rtmp_url_enc / key_enc never returned to client
+
+// GET /api/workspaces/:id/destinations
+router.get('/:id/destinations', authenticate, requireWorkspaceRole('manage:destinations'), async (req: AuthRequest, res: Response) => {
+  const { rows } = await pool.query(
+    `SELECT d.id, d.label, d.platform, d.enabled, d.reach, d.created_at,
+            sk.key_value AS stream_key, sk.label AS stream_label
+     FROM destinations d
+     JOIN stream_keys sk ON sk.key_value = d.stream_key
+     WHERE d.workspace_id = $1
+     ORDER BY d.created_at DESC`,
+    [req.params.id]
+  );
+  res.json(rows);
+});
+
+// POST /api/workspaces/:id/destinations
+router.post('/:id/destinations', authenticate, requireWorkspaceRole('manage:destinations'), async (req: AuthRequest, res: Response) => {
+  const { label, platform, rtmpUrl, rtmpKey, streamKey, reach } = req.body as {
+    label: string; platform: string; rtmpUrl: string; rtmpKey: string; streamKey: string; reach?: number;
+  };
+  if (!label || !platform || !rtmpUrl || !rtmpKey || !streamKey) {
+    res.status(400).json({ error: 'label, platform, rtmpUrl, rtmpKey, streamKey required' });
+    return;
+  }
+  // Verify streamKey belongs to this workspace
+  const skCheck = await pool.query(
+    `SELECT key_value FROM stream_keys WHERE key_value = $1 AND workspace_id = $2`,
+    [streamKey, req.params.id]
+  );
+  if (!skCheck.rows.length) { res.status(403).json({ error: 'Stream key not in workspace' }); return; }
+
+  if (!process.env.DEST_ENCRYPT_KEY) { res.status(503).json({ error: 'DEST_ENCRYPT_KEY not configured' }); return; }
+  const { rows } = await pool.query(
+    `INSERT INTO destinations (user_id, workspace_id, stream_key, label, platform, rtmp_url_enc, key_enc, reach)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+     RETURNING id, label, platform, enabled, reach, created_at`,
+    [req.user!.id, req.params.id, streamKey, label, platform, encryptField(rtmpUrl), encryptField(rtmpKey), reach ?? 0]
+  );
+  await logAudit({ workspaceId: req.params.id, userId: req.user!.id, action: 'create:destination', metadata: { id: rows[0].id, platform, label } });
+  res.status(201).json(rows[0]);
+});
+
+// PATCH /api/workspaces/:id/destinations/:did/toggle — enable/disable
+router.patch('/:id/destinations/:did/toggle', authenticate, requireWorkspaceRole('manage:destinations'), async (req: AuthRequest, res: Response) => {
+  const { rows } = await pool.query(
+    `UPDATE destinations SET enabled = NOT enabled
+     WHERE id = $1 AND workspace_id = $2
+     RETURNING id, enabled, label, platform`,
+    [req.params.did, req.params.id]
+  );
+  if (!rows.length) { res.status(404).json({ error: 'Not found' }); return; }
+  const io = req.app.get('io');
+  io?.emit('dest:changed', { id: rows[0].id, enabled: rows[0].enabled });
+  res.json(rows[0]);
+});
+
+// DELETE /api/workspaces/:id/destinations/:did
+router.delete('/:id/destinations/:did', authenticate, requireWorkspaceRole('manage:destinations'), async (req: AuthRequest, res: Response) => {
+  const { rowCount } = await pool.query(
+    `DELETE FROM destinations WHERE id = $1 AND workspace_id = $2`,
+    [req.params.did, req.params.id]
+  );
+  if (!rowCount) { res.status(404).json({ error: 'Not found' }); return; }
+  await logAudit({ workspaceId: req.params.id, userId: req.user!.id, action: 'delete:destination', metadata: { id: req.params.did } });
+  res.json({ ok: true });
+});
+
+// GET /api/workspaces/:id/stage — raised hands + roster for host
+router.get('/:id/stage', authenticate, requireWorkspaceRole('moderate:chat'), async (req: AuthRequest, res: Response) => {
+  const skRes = await pool.query(
+    `SELECT key_value FROM stream_keys WHERE workspace_id = $1 ORDER BY created_at LIMIT 1`,
+    [req.params.id]
+  );
+  if (!skRes.rows.length) { res.json({ onStage: [], waiting: [], raisedHands: [] }); return; }
+  const streamKey = skRes.rows[0].key_value;
+  const { rows } = await pool.query(
+    `SELECT id, name, role, status, joined_at, promoted_at, hand_raised_at, latency_ms
+     FROM stage_participants
+     WHERE stream_key = $1 AND status != 'dismissed'
+     ORDER BY joined_at`,
+    [streamKey]
+  );
+  res.json({
+    streamKey,
+    onStage: rows.filter(r => r.status === 'on_stage'),
+    waiting: rows.filter(r => r.status === 'waiting'),
+    raisedHands: rows.filter(r => r.hand_raised_at !== null),
+  });
 });
 
 // POST /api/workspaces/:id/script — AI stream script/outline generator
