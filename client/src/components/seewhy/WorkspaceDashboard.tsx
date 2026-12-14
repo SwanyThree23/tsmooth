@@ -655,6 +655,7 @@ function LiveControlPage() {
   const [liveStatus, setLiveStatus] = useState<{ live: boolean; stream_key: string | null; started_at: string | null }>({ live: false, stream_key: null, started_at: null });
   const [copied, setCopied] = useState(false);
   const [toasts, setToasts] = useState<ArrivalToast[]>([]);
+  const [spotlight, setSpotlight] = useState<{ name: string; reach?: number } | null>(null);
 
   useEffect(() => {
     if (!workspace) return;
@@ -680,10 +681,12 @@ function LiveControlPage() {
       setToasts(t => [...t, { id, name: data?.name ?? 'Someone', event: 'raised hand ✋', color: C.gold }]);
       setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), 4000);
     };
-    const onBring = (data: { name?: string }) => {
+    const onBring = (data: { name?: string; reach?: number }) => {
       const id = ++nextId;
       setToasts(t => [...t, { id, name: data?.name ?? 'Guest', event: 'joined the stage 🎙', color: C.emerald }]);
       setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), 4000);
+      setSpotlight({ name: data?.name ?? 'Guest', reach: data?.reach });
+      setTimeout(() => setSpotlight(null), 3500);
     };
     socketService.on('hand:raise', onRaise);
     socketService.on('stage:bring', onBring);
@@ -731,6 +734,18 @@ function LiveControlPage() {
               <span style={{ fontFamily: 'DM Sans,sans-serif', fontSize: 9, color: C.ghost }}>{t.event}</span>
             </div>
           ))}
+        </div>
+      )}
+      {/* Guest spotlight overlay */}
+      {spotlight && (
+        <div style={{ position: 'absolute', inset: 0, zIndex: 60, display: 'flex', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
+          <div style={{ background: 'rgba(8,7,10,0.82)', backdropFilter: 'blur(14px)', border: `1.5px solid ${C.goldDim}`, borderRadius: 16, padding: '28px 40px', textAlign: 'center', animation: 'swPageEnter 0.25s ease both', boxShadow: `0 0 60px ${C.gold}22` }}>
+            <div style={{ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, letterSpacing: '0.14em', color: C.gold, marginBottom: 8 }}>🎙 NOW ON STAGE</div>
+            <div style={{ fontFamily: 'Bebas Neue,sans-serif', fontSize: 36, letterSpacing: '0.06em', color: C.snow, lineHeight: 1 }}>{spotlight.name}</div>
+            {spotlight.reach != null && (
+              <div style={{ fontFamily: 'IBM Plex Mono,monospace', fontSize: 10, color: C.sky, marginTop: 10 }}>{spotlight.reach.toLocaleString()} reach</div>
+            )}
+          </div>
         </div>
       )}
       {/* Top bar */}
@@ -983,11 +998,21 @@ function ActivityCard({ streamKey }: { streamKey: string | null }) {
 
 function HealthCard({ live, startedAt, streamKey }: { live: boolean; startedAt: string | null; streamKey: string | null }) {
   const [tick, setTick] = useState(0);
+  const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
   useEffect(() => {
     if (!live) return;
     const id = setInterval(() => setTick(t => t + 1), 1000);
     return () => clearInterval(id);
   }, [live]);
+
+  function copyUrl(url: string) {
+    navigator.clipboard.writeText(url).catch(() => {
+      const el = Object.assign(document.createElement('textarea'), { value: url });
+      document.body.appendChild(el); el.select(); document.execCommand('copy'); document.body.removeChild(el);
+    });
+    setCopiedUrl(url);
+    setTimeout(() => setCopiedUrl(u => u === url ? null : u), 1800);
+  }
 
   const uptime = startedAt && live
     ? (() => {
@@ -1009,13 +1034,19 @@ function HealthCard({ live, startedAt, streamKey }: { live: boolean; startedAt: 
         <HealthRow label="Uptime" value={uptime} color={live ? C.emerald : undefined} />
         {ingestUrl && (
           <div style={s({ background: C.bg3, borderRadius: 5, padding: '6px 8px', display: 'flex', flexDirection: 'column', gap: 4 })}>
-            <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: C.muted, letterSpacing: '0.08em' })}>RTMP INGEST</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: C.muted, letterSpacing: '0.08em', flex: 1 })}>RTMP INGEST</span>
+              <button onClick={() => copyUrl(ingestUrl)} style={{ fontFamily: 'IBM Plex Mono,monospace', fontSize: 7, padding: '1px 5px', borderRadius: 3, border: `1px solid ${C.border}`, background: 'transparent', color: copiedUrl === ingestUrl ? C.emerald : C.muted, cursor: 'pointer' }}>{copiedUrl === ingestUrl ? '✓' : '📋'}</button>
+            </div>
             <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: C.sky, wordBreak: 'break-all' })}>{ingestUrl}</div>
           </div>
         )}
         {whipUrl && (
           <div style={s({ background: C.bg3, borderRadius: 5, padding: '6px 8px', display: 'flex', flexDirection: 'column', gap: 4 })}>
-            <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: C.muted, letterSpacing: '0.08em' })}>WHIP (OBS 30+)</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: C.muted, letterSpacing: '0.08em', flex: 1 })}>WHIP (OBS 30+)</span>
+              <button onClick={() => copyUrl(whipUrl)} style={{ fontFamily: 'IBM Plex Mono,monospace', fontSize: 7, padding: '1px 5px', borderRadius: 3, border: `1px solid ${C.border}`, background: 'transparent', color: copiedUrl === whipUrl ? C.emerald : C.muted, cursor: 'pointer' }}>{copiedUrl === whipUrl ? '✓' : '📋'}</button>
+            </div>
             <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: C.amber, wordBreak: 'break-all' })}>{whipUrl}</div>
           </div>
         )}
@@ -1110,6 +1141,18 @@ function StageCard({ streamKey, workspaceId }: { streamKey: string | null; works
   return (
     <div style={moduleCard}>
       <CardLabel>🎙 Stage &amp; Hands</CardLabel>
+      {/* Stage order preview strip */}
+      {onStage.length > 0 && (
+        <div style={s({ display: 'flex', gap: 4, overflowX: 'auto', paddingBottom: 6, marginBottom: 2, flexWrap: 'nowrap' })}>
+          {[...onStage].sort((a, b) => (b.id === pinnedId ? 1 : 0) - (a.id === pinnedId ? 1 : 0)).map((p, i) => (
+            <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 4, background: `${C.bg3}`, border: `1px solid ${pinnedId === p.id ? C.goldDim : C.border}`, borderRadius: 20, padding: '2px 8px 2px 5px', flexShrink: 0 }}>
+              <span style={{ fontFamily: 'IBM Plex Mono,monospace', fontSize: 7, color: C.muted, minWidth: 10 }}>{i + 1}</span>
+              <span style={{ fontSize: 10, color: pinnedId === p.id ? C.gold : C.ghost }}>{p.name.split(' ')[0]}</span>
+              {pinnedId === p.id && <span style={{ fontSize: 8 }}>📌</span>}
+            </div>
+          ))}
+        </div>
+      )}
       <div style={s({ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 })}>
         {/* Raised hands queue */}
         {raisedHands.length > 0 && (
