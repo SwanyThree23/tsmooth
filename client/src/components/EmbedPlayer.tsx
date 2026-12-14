@@ -1,6 +1,10 @@
 import { useState, useEffect, useRef } from 'react';
 import { useParams } from 'react-router-dom';
 import { socketService } from '../services/socket';
+import { connectWhep, WhepError } from '../services/whep';
+
+type PlayerState = 'checking' | 'connecting' | 'playing' | 'locked' | 'offline';
+const TIER_LABEL: Record<string, string> = { fan: 'Fan · $5/mo', supporter: 'Supporter · $10/mo', rideordie: 'Ride or Die · $20/mo' };
 
 interface ChatMsg { id: number; name: string; text: string; }
 
@@ -11,6 +15,63 @@ export default function EmbedPlayer() {
   const [chatInput, setChatInput] = useState('');
   const [copied, setCopied] = useState(false);
   const chatRef = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [player, setPlayer] = useState<PlayerState>('checking');
+  const [lock, setLock] = useState<{ required: string; creatorName: string | null } | null>(null);
+  const [muted, setMuted] = useState(true);
+
+  useEffect(() => {
+    if (!streamKey) return;
+    let cancelled = false;
+    let pc: RTCPeerConnection | null = null;
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    const token = localStorage.getItem('token');
+
+    const scheduleRetry = () => {
+      if (!cancelled) retry = setTimeout(start, 10000);
+    };
+
+    async function start() {
+      pc?.close();
+      pc = null;
+      try {
+        const r = await fetch(`/api/paywall/live/${encodeURIComponent(streamKey!)}`, {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        });
+        if (cancelled) return;
+        if (!r.ok) { setPlayer('offline'); scheduleRetry(); return; }
+        const { data } = await r.json() as { data: { required: string; hasAccess: boolean; creatorName: string | null } };
+        if (!data.hasAccess) { setLock({ required: data.required, creatorName: data.creatorName }); setPlayer('locked'); return; }
+        setPlayer('connecting');
+        const conn = await connectWhep(streamKey!);
+        if (cancelled) { conn.pc.close(); return; }
+        pc = conn.pc;
+        pc.onconnectionstatechange = () => {
+          if (pc && (pc.connectionState === 'failed' || pc.connectionState === 'disconnected')) {
+            setPlayer('offline');
+            scheduleRetry();
+          }
+        };
+        if (videoRef.current) {
+          videoRef.current.srcObject = conn.stream;
+          await videoRef.current.play().catch(() => {});
+        }
+        setPlayer('playing');
+      } catch (err) {
+        if (cancelled) return;
+        if (err instanceof WhepError && err.status === 402) { setPlayer('locked'); return; }
+        setPlayer('offline');
+        scheduleRetry();
+      }
+    }
+
+    start();
+    return () => {
+      cancelled = true;
+      if (retry) clearTimeout(retry);
+      pc?.close();
+    };
+  }, [streamKey]);
 
   // Socket.io: join stream room, receive real viewer count + chat
   useEffect(() => {
@@ -48,6 +109,8 @@ export default function EmbedPlayer() {
       if (ev.data.type === 'CHAT' && typeof ev.data.message === 'string') {
         setMessages(m => [...m, { id: Date.now(), text: ev.data.message, name: 'Viewer' }]);
       }
+      if (ev.data.type === 'PLAY') videoRef.current?.play().catch(() => {});
+      if (ev.data.type === 'PAUSE') videoRef.current?.pause();
     };
     window.addEventListener('message', handler);
     return () => window.removeEventListener('message', handler);
@@ -71,15 +134,56 @@ export default function EmbedPlayer() {
     <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', background: '#000', color: '#fff', fontFamily: 'system-ui, sans-serif' }}>
       {/* Video area */}
       <div style={{ position: 'relative', aspectRatio: '16/9', background: '#111', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-        <div style={{ textAlign: 'center', color: '#555' }}>
-          <div style={{ fontSize: 48 }}>📡</div>
-          <div style={{ fontSize: 14, marginTop: 8 }}>LIVE · {streamKey}</div>
-        </div>
-        {/* LIVE badge */}
-        <div style={{ position: 'absolute', top: 10, left: 10, background: '#dc2626', borderRadius: 5, padding: '3px 8px', fontSize: 11, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
-          <div style={{ width: 6, height: 6, borderRadius: '50%', background: '#fff', animation: 'pulse 1.5s ease infinite' }} />
-          LIVE
-        </div>
+        <video
+          ref={videoRef}
+          autoPlay
+          playsInline
+          muted={muted}
+          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain', background: '#000', display: player === 'playing' ? 'block' : 'none' }}
+        />
+        {player !== 'playing' && (
+          <div style={{ textAlign: 'center', color: '#9ca3af', padding: 20 }}>
+            {player === 'locked' ? (
+              <>
+                <div style={{ fontSize: 40 }}>🔒</div>
+                <div style={{ fontSize: 15, fontWeight: 700, color: '#fbbf24', marginTop: 8 }}>Subscribers only</div>
+                <div style={{ fontSize: 12, marginTop: 4 }}>
+                  {lock ? `This stream needs ${TIER_LABEL[lock.required] ?? 'a subscription'} or higher.` : 'This stream needs a subscription.'}
+                </div>
+                {lock?.creatorName && (
+                  <a
+                    href={`/creator/${encodeURIComponent(lock.creatorName)}`}
+                    target="_top"
+                    style={{ display: 'inline-block', marginTop: 12, background: '#fbbf24', color: '#111', borderRadius: 6, padding: '7px 16px', fontSize: 13, fontWeight: 700, textDecoration: 'none' }}
+                  >
+                    Subscribe
+                  </a>
+                )}
+              </>
+            ) : (
+              <>
+                <div style={{ fontSize: 44 }}>📡</div>
+                <div style={{ fontSize: 13, marginTop: 8 }}>
+                  {player === 'offline' ? 'Stream is offline — retrying…' : 'Connecting…'}
+                </div>
+              </>
+            )}
+          </div>
+        )}
+        {player === 'playing' && muted && (
+          <button
+            onClick={() => { setMuted(false); videoRef.current?.play().catch(() => {}); }}
+            style={{ position: 'absolute', bottom: 10, left: 10, background: 'rgba(0,0,0,.7)', border: '1px solid rgba(255,255,255,.25)', color: '#fff', borderRadius: 5, padding: '4px 10px', fontSize: 11, cursor: 'pointer' }}
+          >
+            🔇 Tap to unmute
+          </button>
+        )}
+        {player === 'playing' && (
+          <div style={{ position: 'absolute', top: 10, left: 10, background: '#dc2626', borderRadius: 5, padding: '3px 8px', fontSize: 11, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
+            <div style={{ width: 6, height: 6, borderRadius: '50%', background: '#fff', animation: 'pulse 1.5s ease infinite' }} />
+            LIVE
+          </div>
+        )}
         {/* Viewer count */}
         <div style={{ position: 'absolute', top: 10, right: 10, background: 'rgba(0,0,0,.6)', borderRadius: 5, padding: '3px 8px', fontSize: 11 }}>
           👁 {viewers.toLocaleString()}

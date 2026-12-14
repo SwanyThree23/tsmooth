@@ -59,3 +59,15 @@ export const authorize = (...roles: string[]) => {
     next();
   };
 };
+
+// Identifies the caller when a valid token is sent; anonymous requests continue without req.user.
+export const optionalAuth = (req: AuthRequest, _res: Response, next: NextFunction) => {
+  const header = req.headers.authorization;
+  const secret = process.env.JWT_SECRET;
+  if (header?.startsWith('Bearer ') && secret) {
+    try {
+      req.user = jwt.verify(header.substring(7), secret) as { id: string; email: string; role: string };
+    } catch { /* invalid or expired token: treat as anonymous */ }
+  }
+  next();
+};
