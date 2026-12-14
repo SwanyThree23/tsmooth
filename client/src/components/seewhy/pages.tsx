@@ -1095,15 +1095,6 @@ export function PKBattlePage() {
     setCoins(cs => [...cs,{id,target}]);
     setTimeout(() => setCoins(cs => cs.filter(c => c.id!==id)), 1600);
     setTipTarget(null);
-    const token = localStorage.getItem('token');
-    const streamId = localStorage.getItem('activeStreamId');
-    if (token && streamId) {
-      fetch('/api/tips', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ amountCents: amount, message: `PK tip for ${target}`, streamId }),
-      }).catch(() => {});
-    }
   };
 
   return (

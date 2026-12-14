@@ -1,45 +1,54 @@
-# MediaMTX config for SeeWhy LIVE
+# MediaMTX config for SeeWhy LIVE (MediaMTX v1.9.x)
 # Installed at: /etc/mediamtx/mediamtx.yml
 # Docs: https://github.com/bluenviron/mediamtx
+#
+# Flow: OBS publishes RTMP to live/<key> → mtx-hook.sh notifies the API and republishes
+# with Opus audio to watch/<key> → viewers read watch/<key> over WebRTC via the API's
+# WHEP proxy, which enforces the creator's paywall.
 
 logLevel: warn
+logDestinations: [file]
 logFile: /var/log/tsmooth/mediamtx.log
 
-# RTMP ingest  — OBS/Streamlabs connects to rtmp://seewhylive.online/live/<streamKey>
-rtmp:
-  enabled: yes
-  address: :1935
-  encryption: no
+# Only local processes (API proxy, transcoder, restream worker) may read; the public may only publish to live/.
+authMethod: internal
+authInternalUsers:
+  - user: any
+    ips: ['127.0.0.1', '::1']
+    permissions:
+      - action: publish
+      - action: read
+      - action: api
+  - user: any
+    permissions:
+      - action: publish
+        path: ~^live/
 
-# WHIP publish / WHEP playback  — WebRTC, requires MediaMTX >= v1.3
-webrtc:
-  enabled: yes
-  address: :8889
+api: yes
+apiAddress: 127.0.0.1:9997
 
-# Internal API — used by /api/ingest/stats/:streamKey
-api:
-  enabled: yes
-  address: 127.0.0.1:9997
+# RTMP ingest — OBS connects to rtmp://seewhylive.online/live with the stream key
+rtmp: yes
+rtmpAddress: :1935
+rtmpEncryption: "no"
 
-# Recording disabled (handled by the app layer with S3)
+# WebRTC: signalling stays on localhost (reached only through /api/whip); media uses UDP 8189 (open it in the firewall)
+webrtc: yes
+webrtcAddress: 127.0.0.1:8889
+webrtcLocalUDPAddress: :8189
+
+# Internal RTSP for the AAC→Opus transcoder
+rtsp: yes
+rtspAddress: 127.0.0.1:8554
+protocols: [tcp]
+
+hls: no
+srt: no
 record: no
 
-# Path defaults — fires webhook to Express on stream start/stop
-pathDefaults:
-  # MediaMTX sends the full RTMP path e.g. "live/abc123".
-  # The ingest hook strips the "live/" prefix automatically.
-  runOnReady: >-
-    curl -sf
-    -X POST http://127.0.0.1:3001/api/ingest/hook
-    -H "Content-Type: application/json"
-    -H "x-mediamtx-secret: $MEDIAMTX_WEBHOOK_SECRET"
-    -d "{\"key\":\"$MTX_PATH\",\"live\":true}"
-  runOnReadyRestart: no
-
-  runOnNotReady: >-
-    curl -sf
-    -X POST http://127.0.0.1:3001/api/ingest/hook
-    -H "Content-Type: application/json"
-    -H "x-mediamtx-secret: $MEDIAMTX_WEBHOOK_SECRET"
-    -d "{\"key\":\"$MTX_PATH\",\"live\":false}"
-  runOnNotReadyRestart: no
+paths:
+  "~^live/[A-Za-z0-9_-]+$":
+    runOnReady: /opt/tsmooth/deploy/mtx-hook.sh ready
+    runOnReadyRestart: yes
+    runOnNotReady: /opt/tsmooth/deploy/mtx-hook.sh notready
+  "~^watch/[A-Za-z0-9_-]+$":

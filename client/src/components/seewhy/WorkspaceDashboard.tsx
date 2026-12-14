@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback, CSSProperties } from '
 import { C, DASHBOARD_CSS } from './design';
 import { WorkspaceProvider, useWorkspace, Workspace, workspaceApi } from '../../context/WorkspaceContext';
 import { socketService } from '../../services/socket';
+import { connectWhep } from '../../services/whep';
 
 // ── Helpers ─────────────────────────────────────────────
 
@@ -957,11 +958,7 @@ function LiveControlPage() {
             <CardLabel>▶ Stream Preview {liveStatus.live && <span style={{ color: C.crimson, marginLeft: 6 }}>● LIVE</span>}</CardLabel>
             {liveStatus.live && liveStatus.stream_key ? (
               <div style={s({ flex: 1, borderRadius: 5, overflow: 'hidden', background: C.bg0 })}>
-                <video
-                  autoPlay muted playsInline
-                  style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-                  src={`/api/whip/whep/${liveStatus.stream_key}`}
-                />
+                <WhepPreview streamKey={liveStatus.stream_key} />
               </div>
             ) : (
               <div style={s({ flex: 1, background: C.bg0, borderRadius: 5, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8, color: C.muted })}>
@@ -3796,28 +3793,28 @@ function MobileNavSheet({ page, setPage, onClose }: { page: string; setPage: (p:
 
 // ── Mini audio player (WHEP) ──────────────────────────────
 
-async function connectWhepAudio(streamKey: string): Promise<{ pc: RTCPeerConnection; stream: MediaStream }> {
-  const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
-  const stream = new MediaStream();
-  pc.ontrack = (e) => { if (e.track.kind === 'audio') stream.addTrack(e.track); };
-  pc.addTransceiver('audio', { direction: 'recvonly' });
-  pc.addTransceiver('video', { direction: 'inactive' });
-  const offer = await pc.createOffer();
-  await pc.setLocalDescription(offer);
-  await new Promise<void>(resolve => {
-    if (pc.iceGatheringState === 'complete') { resolve(); return; }
-    const h = () => { if (pc.iceGatheringState === 'complete') { pc.removeEventListener('icegatheringstatechange', h); resolve(); } };
-    pc.addEventListener('icegatheringstatechange', h);
-    setTimeout(resolve, 2500);
-  });
-  const r = await fetch(`/api/whip/whep/${streamKey}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/sdp' },
-    body: pc.localDescription!.sdp,
-  });
-  if (!r.ok) { pc.close(); throw new Error('WHEP unavailable'); }
-  await pc.setRemoteDescription({ type: 'answer', sdp: await r.text() });
-  return { pc, stream };
+function WhepPreview({ streamKey }: { streamKey: string }) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let pc: RTCPeerConnection | null = null;
+    let cancelled = false;
+    setFailed(false);
+    connectWhep(streamKey)
+      .then(conn => {
+        if (cancelled) { conn.pc.close(); return; }
+        pc = conn.pc;
+        if (videoRef.current) videoRef.current.srcObject = conn.stream;
+      })
+      .catch(() => { if (!cancelled) setFailed(true); });
+    return () => { cancelled = true; pc?.close(); };
+  }, [streamKey]);
+
+  if (failed) {
+    return <div style={s({ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: C.muted, fontSize: 11 })}>Preview unavailable</div>;
+  }
+  return <video ref={videoRef} autoPlay muted playsInline style={{ width: '100%', height: '100%', objectFit: 'contain' }} />;
 }
 
 function MiniAudioPlayer({ streamKey, live, isMobile }: { streamKey: string | null; live: boolean; isMobile: boolean }) {
@@ -3830,7 +3827,7 @@ function MiniAudioPlayer({ streamKey, live, isMobile }: { streamKey: string | nu
     if (!streamKey) return;
     setState('connecting');
     try {
-      const { pc, stream } = await connectWhepAudio(streamKey);
+      const { pc, stream } = await connectWhep(streamKey, { video: false });
       pcRef.current = pc;
       if (audioRef.current) {
         audioRef.current.srcObject = stream;

@@ -1,6 +1,7 @@
 import { Router, Response, NextFunction } from 'express';
 import { Pool } from 'pg';
-import { authenticate, AuthRequest } from '../middleware/auth';
+import { authenticate, optionalAuth, AuthRequest } from '../middleware/auth';
+import { liveAccess } from '../middleware/streamAuth';
 
 const router = Router();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -58,6 +59,15 @@ router.post('/grant', authenticate, async (req: AuthRequest, res: Response, next
     );
 
     res.json({ success: true });
+  } catch (error) { next(error); }
+});
+
+// Public: whether the caller may watch this live stream, and which tier unlocks it.
+router.get('/live/:streamKey', optionalAuth, async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const access = await liveAccess(req.params.streamKey, req.user?.id ?? null);
+    if (!access.exists) { res.status(404).json({ error: 'Stream not found' }); return; }
+    res.json({ success: true, data: { required: access.required, hasAccess: access.hasAccess, creatorName: access.creatorName } });
   } catch (error) { next(error); }
 });
 

@@ -30,7 +30,8 @@
 ```
 DEST_ENCRYPT_KEY=        # AES-256-GCM for destination RTMP keys (openssl rand -hex 32)
 MEDIAMTX_WEBHOOK_SECRET= # for ingest hook verification
-MEDIAMTX_API_URL=        # http://localhost:8889
+MEDIAMTX_API_URL=        # control API, http://127.0.0.1:9997 (stats, key test)
+MEDIAMTX_WEBRTC_URL=     # WHIP/WHEP server, http://127.0.0.1:8889
 DATABASE_URL=
 JWT_SECRET=
 STRIPE_SECRET_KEY=
@@ -99,8 +100,10 @@ Viewer subscription tiers per creator: Fan $5/mo, Supporter $10/mo, Ride or Die 
 
 ## MediaMTX (RTMP/WHIP/WHEP)
 - RTMP ingest: `rtmp://localhost:1935/live/<streamKey>`
+- `deploy/mtx-hook.sh` runs on `live/<key>` ready/not-ready: calls the ingest webhook and republishes to `watch/<key>` with Opus audio (WebRTC can't play AAC)
+- Viewers read `watch/<key>`; MediaMTX only allows reads from localhost, so playback must go through the WHEP proxy (paywall). Open UDP 8189 for WebRTC media
 - WHIP publish: `POST /api/whip/:streamKey` (JWT auth, proxies to MediaMTX)
-- WHEP playback: `POST /api/whip/whep/:streamKey` (public)
+- WHEP playback: `POST /api/whip/whep/:streamKey` (public unless the creator's `paywall_rules.live` requires a tier; optional JWT)
 - Webhook: `POST /api/ingest/hook` (verified by `x-mediamtx-secret`)
 
 ## Restream worker
