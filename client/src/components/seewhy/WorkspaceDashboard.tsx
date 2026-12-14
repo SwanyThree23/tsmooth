@@ -845,6 +845,23 @@ function LiveControlPage() {
     };
   }, [liveStatus.stream_key]);
 
+  const [titleModal, setTitleModal] = useState(false);
+  const [titleInput, setTitleInput] = useState('');
+  const [titleSaving, setTitleSaving] = useState(false);
+  const [titleSaved, setTitleSaved] = useState(false);
+
+  async function updateTitle() {
+    if (!workspace || !titleInput.trim()) return;
+    setTitleSaving(true);
+    await workspaceApi(`/workspaces/${workspace.id}/stream-title`, {
+      method: 'PATCH',
+      body: JSON.stringify({ title: titleInput.trim() }),
+    }).catch(() => null);
+    setTitleSaving(false);
+    setTitleSaved(true);
+    setTimeout(() => { setTitleModal(false); setTitleSaved(false); setTitleInput(''); }, 1200);
+  }
+
   function toggleCard(id: string) {
     const next = { ...cards, [id]: !cards[id] };
     setCards(next);
@@ -903,7 +920,9 @@ function LiveControlPage() {
         {can('manage:content') && <QAction label="📎 Clip" />}
         {can('moderate:chat') && <QAction label="💬 Follower-Only" />}
         {can('trigger:ad_break') && <QAction label="📢 Ad Break" />}
-        {can('edit:stream_metadata') && <QAction label="✏️ Update Title" />}
+        {can('edit:stream_metadata') && (
+          <button onClick={() => setTitleModal(true)} style={s({ fontFamily: 'DM Sans,sans-serif', fontSize: 12, padding: '5px 12px', borderRadius: 5, border: `1px solid ${C.border}`, background: C.bg2, color: C.ghost, cursor: 'pointer' })}>✏️ Update Title</button>
+        )}
         {/* Share room link */}
         <button
           onClick={shareRoom}
@@ -961,6 +980,30 @@ function LiveControlPage() {
         {cards.qa && workspace && can('moderate:chat') && <QACard workspaceId={workspace.id} />}
         {cards.polls && workspace && can('manage:content') && <PollsCard workspaceId={workspace.id} />}
       </div>
+
+      {/* Update Title modal */}
+      {titleModal && (
+        <div style={{ position: 'absolute', inset: 0, zIndex: 80, background: 'rgba(8,7,10,0.72)', backdropFilter: 'blur(8px)', display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={e => { if (e.target === e.currentTarget) setTitleModal(false); }}>
+          <div style={{ background: C.bg2, border: `1px solid ${C.borderHi}`, borderRadius: 12, padding: '24px 28px', width: 360, boxShadow: '0 12px 40px rgba(0,0,0,0.6)' }}>
+            <div style={{ fontFamily: 'Bebas Neue,sans-serif', fontSize: 20, letterSpacing: '0.07em', color: C.snow, marginBottom: 14 }}>Update Stream Title</div>
+            <input
+              autoFocus
+              value={titleInput}
+              onChange={e => setTitleInput(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter') updateTitle(); if (e.key === 'Escape') setTitleModal(false); }}
+              placeholder="New stream title…"
+              maxLength={140}
+              style={{ width: '100%', boxSizing: 'border-box', background: C.bg3, border: `1px solid ${C.borderHi}`, borderRadius: 6, padding: '8px 12px', color: C.snow, fontSize: 13, marginBottom: 14, outline: 'none' }}
+            />
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+              <button onClick={() => setTitleModal(false)} style={{ background: 'none', border: `1px solid ${C.border}`, borderRadius: 6, color: C.dim, padding: '6px 14px', fontSize: 12, cursor: 'pointer' }}>Cancel</button>
+              <button onClick={updateTitle} disabled={titleSaving || !titleInput.trim()} style={{ background: titleSaved ? C.emerald : C.gold, border: 'none', borderRadius: 6, color: C.bg0, padding: '6px 16px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+                {titleSaved ? '✓ Updated' : titleSaving ? 'Saving…' : 'Update'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -2185,6 +2228,189 @@ function SettingsPage() {
           <PlatformIntegrations workspaceId={workspace.id} />
         </>
       )}
+
+      {/* Brand Kit */}
+      {can('manage:workspace') && workspace && (
+        <>
+          <div style={s({ height: 1, background: C.border, margin: '28px 0' })} />
+          <SectionTitle>Brand Kit</SectionTitle>
+          <div style={s({ fontSize: 11, color: C.muted, marginBottom: 14 })}>Logo, colors, and identity shown on your watch page and embed player.</div>
+          <BrandKitSettings workspaceId={workspace.id} />
+        </>
+      )}
+
+      {/* Character Bible */}
+      {can('manage:content') && workspace && (
+        <>
+          <div style={s({ height: 1, background: C.border, margin: '28px 0' })} />
+          <SectionTitle>Character Bible</SectionTitle>
+          <div style={s({ fontSize: 11, color: C.muted, marginBottom: 14 })}>Streaming personas and on-screen characters. Used by AURA AI for context-aware commentary.</div>
+          <CharacterBibleSettings workspaceId={workspace.id} />
+        </>
+      )}
+    </div>
+  );
+}
+
+// ── Brand Kit settings ───────────────────────────────────
+
+type BrandKit = { logo_url?: string; primary_color?: string; accent_color?: string; tagline?: string };
+
+function BrandKitSettings({ workspaceId }: { workspaceId: string }) {
+  const [kit, setKit] = useState<BrandKit>({});
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    workspaceApi(`/workspaces/${workspaceId}/brandkit`)
+      .then(d => { if (d && typeof d === 'object') setKit(d as BrandKit); })
+      .catch(() => null);
+  }, [workspaceId]);
+
+  async function save() {
+    setSaving(true);
+    await workspaceApi(`/workspaces/${workspaceId}/brandkit`, {
+      method: 'PATCH',
+      body: JSON.stringify(kit),
+    }).catch(() => null);
+    setSaving(false); setSaved(true);
+    setTimeout(() => setSaved(false), 2000);
+  }
+
+  const field = (label: string, key: keyof BrandKit, type = 'text', hint?: string) => (
+    <div key={key} style={s({ marginBottom: 14 })}>
+      <label style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, letterSpacing: '0.08em', textTransform: 'uppercase', color: C.muted, display: 'block', marginBottom: 4 })}>{label}</label>
+      <div style={s({ display: 'flex', gap: 8, alignItems: 'center' })}>
+        {type === 'color' && (
+          <input type="color" value={kit[key] ?? '#ffffff'} onChange={e => setKit(prev => ({ ...prev, [key]: e.target.value }))}
+            style={s({ width: 36, height: 32, borderRadius: 4, border: `1px solid ${C.border}`, background: 'none', cursor: 'pointer', padding: 2 })} />
+        )}
+        <input
+          type={type === 'color' ? 'text' : type}
+          value={kit[key] ?? ''}
+          onChange={e => setKit(prev => ({ ...prev, [key]: e.target.value }))}
+          placeholder={hint}
+          style={s({ flex: 1, background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 5, padding: '6px 10px', color: C.snow, fontSize: 12 })}
+        />
+      </div>
+    </div>
+  );
+
+  return (
+    <div style={s({ maxWidth: 480 })}>
+      {field('Logo URL', 'logo_url', 'url', 'https://example.com/logo.png')}
+      {field('Tagline', 'tagline', 'text', 'Your show\'s catchphrase')}
+      {field('Primary Color', 'primary_color', 'color', '#D4AF37')}
+      {field('Accent Color', 'accent_color', 'color', '#7C3AED')}
+      {kit.logo_url && (
+        <div style={s({ marginBottom: 14 })}>
+          <img src={kit.logo_url} alt="Logo preview" style={{ maxHeight: 60, maxWidth: 180, borderRadius: 6, border: `1px solid ${C.border}` }} onError={e => { (e.target as HTMLImageElement).style.display = 'none'; }} />
+        </div>
+      )}
+      <div style={s({ display: 'flex', gap: 10, alignItems: 'center' })}>
+        <button onClick={save} disabled={saving} style={s({ background: C.gold, color: C.bg0, border: 'none', borderRadius: 6, padding: '7px 18px', fontWeight: 600, fontSize: 12, cursor: 'pointer' })}>
+          {saving ? 'Saving…' : 'Save Brand Kit'}
+        </button>
+        {saved && <span style={{ fontSize: 11, color: C.emerald }}>✓ Saved</span>}
+      </div>
+    </div>
+  );
+}
+
+// ── Character Bible settings ─────────────────────────────
+
+const ARCHETYPES = ['Host/Creator', 'Co-host', 'Hype Person', 'Expert Guest', 'Villain', 'Mascot', 'Narrator', 'Other'];
+
+type CharacterEntry = { id: string; name: string; archetype: string; description: string; photo_url: string | null };
+
+function CharacterBibleSettings({ workspaceId }: { workspaceId: string }) {
+  const [chars, setChars] = useState<CharacterEntry[]>([]);
+  const [form, setForm] = useState({ name: '', archetype: 'Host/Creator', description: '', photo_url: '' });
+  const [saving, setSaving] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
+
+  useEffect(() => {
+    workspaceApi(`/workspaces/${workspaceId}/character`)
+      .then(d => { if (Array.isArray(d)) setChars(d); })
+      .catch(() => null);
+  }, [workspaceId]);
+
+  async function save() {
+    if (!form.name.trim()) return;
+    setSaving(true);
+    if (editing) {
+      const updated = await workspaceApi(`/workspaces/${workspaceId}/character/${editing}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ ...form, photo_url: form.photo_url || null }),
+      }).catch(() => null);
+      if (updated) setChars(prev => prev.map(c => c.id === editing ? updated : c));
+      setEditing(null);
+    } else {
+      const c = await workspaceApi(`/workspaces/${workspaceId}/character`, {
+        method: 'POST',
+        body: JSON.stringify({ ...form, photo_url: form.photo_url || null }),
+      }).catch(() => null);
+      if (c) setChars(prev => [...prev, c]);
+    }
+    setForm({ name: '', archetype: 'Host/Creator', description: '', photo_url: '' });
+    setSaving(false);
+  }
+
+  async function del(id: string) {
+    await workspaceApi(`/workspaces/${workspaceId}/character/${id}`, { method: 'DELETE' }).catch(() => null);
+    setChars(prev => prev.filter(c => c.id !== id));
+    if (editing === id) { setEditing(null); setForm({ name: '', archetype: 'Host/Creator', description: '', photo_url: '' }); }
+  }
+
+  function startEdit(c: CharacterEntry) {
+    setEditing(c.id);
+    setForm({ name: c.name, archetype: c.archetype, description: c.description ?? '', photo_url: c.photo_url ?? '' });
+  }
+
+  return (
+    <div>
+      {/* Character cards */}
+      {chars.length > 0 && (
+        <div style={s({ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: 10, marginBottom: 16 })}>
+          {chars.map(c => (
+            <div key={c.id} style={s({ background: C.bg2, border: `1px solid ${editing === c.id ? C.goldDim : C.border}`, borderRadius: 8, padding: '12px 14px' })}>
+              <div style={s({ display: 'flex', gap: 10, marginBottom: 6 })}>
+                {c.photo_url ? (
+                  <img src={c.photo_url} alt={c.name} style={{ width: 36, height: 36, borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }} onError={e => { (e.target as HTMLImageElement).style.display = 'none'; }} />
+                ) : (
+                  <div style={s({ width: 36, height: 36, borderRadius: '50%', background: C.bg3, border: `1px solid ${C.border}`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, flexShrink: 0 })}>🎭</div>
+                )}
+                <div style={{ minWidth: 0 }}>
+                  <div style={s({ fontSize: 13, fontWeight: 600, color: C.snow, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' })}>{c.name}</div>
+                  <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: C.gold })}>{c.archetype}</div>
+                </div>
+              </div>
+              {c.description && <div style={s({ fontSize: 11, color: C.dim, lineHeight: 1.4, marginBottom: 8 })}>{c.description}</div>}
+              <div style={s({ display: 'flex', gap: 5 })}>
+                <button onClick={() => startEdit(c)} style={s({ background: 'none', border: `1px solid ${C.border}`, borderRadius: 4, color: C.sky, fontSize: 9, padding: '2px 7px', cursor: 'pointer' })}>Edit</button>
+                <button onClick={() => del(c.id)} style={s({ background: 'none', border: `1px solid ${C.border}`, borderRadius: 4, color: C.crimson, fontSize: 9, padding: '2px 7px', cursor: 'pointer' })}>Delete</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Add / Edit form */}
+      <div style={s({ background: C.bg2, border: `1px solid ${editing ? C.goldDim : C.border}`, borderRadius: 8, padding: '14px 16px', maxWidth: 480 })}>
+        <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, letterSpacing: '0.08em', textTransform: 'uppercase', color: editing ? C.gold : C.dim, marginBottom: 12 })}>{editing ? 'Edit Character' : '+ New Character'}</div>
+        <div style={s({ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 })}>
+          <input value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} placeholder="Character name" style={s({ background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 5, padding: '6px 10px', color: C.snow, fontSize: 12 })} />
+          <select value={form.archetype} onChange={e => setForm(f => ({ ...f, archetype: e.target.value }))} style={s({ background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 5, padding: '6px 10px', color: C.ghost, fontSize: 12 })}>
+            {ARCHETYPES.map(a => <option key={a} value={a}>{a}</option>)}
+          </select>
+        </div>
+        <input value={form.description} onChange={e => setForm(f => ({ ...f, description: e.target.value }))} placeholder="Personality / backstory (used by AURA AI)" style={s({ width: '100%', boxSizing: 'border-box', background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 5, padding: '6px 10px', color: C.snow, fontSize: 12, marginBottom: 8 })} />
+        <input value={form.photo_url} onChange={e => setForm(f => ({ ...f, photo_url: e.target.value }))} placeholder="Photo URL (optional)" style={s({ width: '100%', boxSizing: 'border-box', background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 5, padding: '6px 10px', color: C.snow, fontSize: 12, marginBottom: 12 })} />
+        <div style={s({ display: 'flex', gap: 8 })}>
+          <button onClick={save} disabled={saving || !form.name.trim()} style={s({ background: C.gold, color: C.bg0, border: 'none', borderRadius: 5, padding: '6px 14px', fontWeight: 600, fontSize: 11, cursor: 'pointer' })}>{saving ? '…' : editing ? 'Save Changes' : '+ Add Character'}</button>
+          {editing && <button onClick={() => { setEditing(null); setForm({ name: '', archetype: 'Host/Creator', description: '', photo_url: '' }); }} style={s({ background: 'none', border: `1px solid ${C.border}`, borderRadius: 5, color: C.dim, padding: '6px 12px', fontSize: 11, cursor: 'pointer' })}>Cancel</button>}
+        </div>
+      </div>
     </div>
   );
 }
@@ -2785,6 +3011,8 @@ function ContentPage() {
   const [posts, setPosts] = useState<VideoPost[]>([]);
   const [loading, setLoading] = useState(true);
   const [moving, setMoving] = useState<string | null>(null);
+  const [newPostTitle, setNewPostTitle] = useState('');
+  const [creatingPost, setCreatingPost] = useState(false);
 
   // Script writer state
   const [topic, setTopic] = useState('');
@@ -2813,6 +3041,18 @@ function ContentPage() {
       setPosts(prev => prev.map(p => p.id === postId ? { ...p, pipeline_stage: stage } : p));
     } catch { /* ignore */ }
     setMoving(null);
+  }
+
+  async function createPost(e: React.FormEvent) {
+    e.preventDefault();
+    if (!workspace || !newPostTitle.trim()) return;
+    setCreatingPost(true);
+    const p = await workspaceApi(`/workspaces/${workspace.id}/videoposts`, {
+      method: 'POST',
+      body: JSON.stringify({ title: newPostTitle.trim() }),
+    }).catch(() => null);
+    if (p) setPosts(prev => [p, ...prev]);
+    setNewPostTitle(''); setCreatingPost(false);
   }
 
   async function generateScript() {
@@ -2848,13 +3088,26 @@ function ContentPage() {
 
   return (
     <div style={s({ padding: 24, height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' })}>
-      <div style={s({ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 20 })}>
+      <div style={s({ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 20, flexWrap: 'wrap' })}>
         <PageTitle style={{ marginBottom: 0 }}>Content</PageTitle>
         <div style={s({ display: 'flex', gap: 6 })}>
           {tabBtn('pipeline', '▤ Pipeline')}
           {tabBtn('schedule', '📅 Schedule')}
           {can('manage:content') && tabBtn('script', '✍️ Script Writer')}
         </div>
+        {can('manage:content') && tab === 'pipeline' && (
+          <form onSubmit={createPost} style={s({ marginLeft: 'auto', display: 'flex', gap: 6 })}>
+            <input
+              value={newPostTitle}
+              onChange={e => setNewPostTitle(e.target.value)}
+              placeholder="New post title…"
+              style={s({ background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 5, padding: '5px 10px', color: C.snow, fontSize: 11, width: 180 })}
+            />
+            <button type="submit" disabled={creatingPost || !newPostTitle.trim()} style={s({ background: C.gold, border: 'none', borderRadius: 5, color: C.bg0, padding: '5px 12px', fontSize: 11, fontWeight: 600, cursor: 'pointer' })}>
+              {creatingPost ? '…' : '+ Post'}
+            </button>
+          </form>
+        )}
       </div>
 
       {tab === 'pipeline' && (
