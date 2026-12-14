@@ -1861,9 +1861,249 @@ type ScriptOutline = {
   raw?: string;
 };
 
+// ── Schedule calendar ──────────────────────────────────────
+
+type ScheduledRoom = {
+  id: string;
+  title: string;
+  scheduled_at: string;
+  duration_mins: number;
+  platforms: string[];
+  tier: string;
+  guest_count: number;
+};
+
+const DAYS_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTH_NAMES = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+
+function ScheduleCalendar({ workspaceId }: { workspaceId: string }) {
+  const today = new Date();
+  const [year, setYear] = useState(today.getFullYear());
+  const [month, setMonth] = useState(today.getMonth()); // 0-based
+  const [rooms, setRooms] = useState<ScheduledRoom[]>([]);
+  const [hover, setHover] = useState<{ day: number; x: number; y: number } | null>(null);
+  const [dragRoom, setDragRoom] = useState<ScheduledRoom | null>(null);
+  const [dragOver, setDragOver] = useState<number | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const monthKey = `${year}-${String(month + 1).padStart(2, '0')}`;
+
+  useEffect(() => {
+    workspaceApi(`/workspaces/${workspaceId}/rooms?month=${monthKey}`)
+      .then(r => { if (Array.isArray(r)) setRooms(r); })
+      .catch(() => null);
+  }, [workspaceId, monthKey]);
+
+  // Build grid: weeks × 7 days
+  const firstDay = new Date(year, month, 1).getDay();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const cells: Array<number | null> = [
+    ...Array(firstDay).fill(null),
+    ...Array.from({ length: daysInMonth }, (_, i) => i + 1),
+  ];
+  while (cells.length % 7 !== 0) cells.push(null);
+
+  const roomsByDay = rooms.reduce<Record<number, ScheduledRoom[]>>((acc, r) => {
+    const d = new Date(r.scheduled_at);
+    if (d.getFullYear() === year && d.getMonth() === month) {
+      const day = d.getDate();
+      acc[day] = [...(acc[day] ?? []), r];
+    }
+    return acc;
+  }, {});
+
+  async function reschedule(room: ScheduledRoom, toDay: number) {
+    const orig = new Date(room.scheduled_at);
+    const next = new Date(year, month, toDay, orig.getHours(), orig.getMinutes(), 0, 0);
+    setSaving(true);
+    try {
+      await workspaceApi(`/workspaces/${workspaceId}/rooms/${room.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ start_time: next.toISOString() }),
+      });
+      setRooms(prev => prev.map(r =>
+        r.id === room.id ? { ...r, scheduled_at: next.toISOString() } : r
+      ));
+    } catch { /* ignore */ }
+    setSaving(false);
+  }
+
+  const prevMonth = () => { if (month === 0) { setYear(y => y - 1); setMonth(11); } else setMonth(m => m - 1); };
+  const nextMonth = () => { if (month === 11) { setYear(y => y + 1); setMonth(0); } else setMonth(m => m + 1); };
+
+  const hoverRooms = hover ? (roomsByDay[hover.day] ?? []) : [];
+
+  return (
+    <div style={s({ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 0, position: 'relative' })}>
+      {/* Header */}
+      <div style={s({ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 })}>
+        <button onClick={prevMonth} style={s({ background: 'none', border: `1px solid ${C.border}`, borderRadius: 4, color: C.ghost, cursor: 'pointer', padding: '3px 8px', fontSize: 14 })}>‹</button>
+
+        <select
+          value={month}
+          onChange={e => setMonth(Number(e.target.value))}
+          style={s({ background: C.bg3, border: `1px solid ${C.borderHi}`, borderRadius: 5, color: C.snow, fontSize: 13, padding: '4px 8px', cursor: 'pointer' })}
+        >
+          {MONTH_NAMES.map((n, i) => <option key={i} value={i}>{n}</option>)}
+        </select>
+
+        <select
+          value={year}
+          onChange={e => setYear(Number(e.target.value))}
+          style={s({ background: C.bg3, border: `1px solid ${C.borderHi}`, borderRadius: 5, color: C.snow, fontSize: 13, padding: '4px 8px', cursor: 'pointer' })}
+        >
+          {Array.from({ length: 5 }, (_, i) => today.getFullYear() - 1 + i).map(y => (
+            <option key={y} value={y}>{y}</option>
+          ))}
+        </select>
+
+        <button onClick={nextMonth} style={s({ background: 'none', border: `1px solid ${C.border}`, borderRadius: 4, color: C.ghost, cursor: 'pointer', padding: '3px 8px', fontSize: 14 })}>›</button>
+
+        {saving && <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: C.amber, marginLeft: 8 })}>Saving…</span>}
+
+        <button
+          onClick={() => {
+            const ics = buildIcs(rooms.map(r => ({
+              title: r.title,
+              start: new Date(r.scheduled_at),
+              durationMin: r.duration_mins,
+              description: r.platforms?.join(', '),
+            })));
+            downloadIcs(ics, `${monthKey}-schedule.ics`);
+          }}
+          style={s({ marginLeft: 'auto', background: 'none', border: `1px solid ${C.border}`, borderRadius: 4, color: C.dim, cursor: 'pointer', padding: '3px 8px', fontSize: 10, fontFamily: 'IBM Plex Mono,monospace' })}
+        >⬇ .ics</button>
+      </div>
+
+      {/* Day-of-week headers */}
+      <div style={s({ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 2, marginBottom: 2 })}>
+        {DAYS_SHORT.map(d => (
+          <div key={d} style={s({ textAlign: 'center', fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, letterSpacing: '0.08em', textTransform: 'uppercase', color: C.muted, padding: '4px 0' })}>{d}</div>
+        ))}
+      </div>
+
+      {/* Calendar grid */}
+      <div style={s({ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 2 })}>
+        {cells.map((day, idx) => {
+          const isToday = day === today.getDate() && month === today.getMonth() && year === today.getFullYear();
+          const dayRooms = day ? (roomsByDay[day] ?? []) : [];
+          const isDragTarget = dragOver === day && day !== null;
+
+          return (
+            <div
+              key={idx}
+              onDragOver={day ? (e) => { e.preventDefault(); setDragOver(day); } : undefined}
+              onDragLeave={day ? () => setDragOver(null) : undefined}
+              onDrop={day && dragRoom ? (e) => {
+                e.preventDefault();
+                setDragOver(null);
+                if (dragRoom) reschedule(dragRoom, day);
+                setDragRoom(null);
+              } : undefined}
+              style={s({
+                minHeight: 72,
+                background: isDragTarget ? `${C.gold}18` : (day ? C.bg2 : 'transparent'),
+                border: isDragTarget ? `1px solid ${C.gold}` : (day ? `1px solid ${C.border}` : 'none'),
+                borderRadius: 5,
+                padding: '4px 5px',
+                cursor: 'default',
+                transition: 'background 0.1s',
+              })}
+            >
+              {day && (
+                <>
+                  <div style={s({
+                    fontFamily: 'IBM Plex Mono,monospace', fontSize: 10,
+                    color: isToday ? C.gold : C.muted,
+                    fontWeight: isToday ? 700 : 400,
+                    marginBottom: 3,
+                    display: 'flex', alignItems: 'center', gap: 3,
+                  })}>
+                    {isToday && <span style={s({ width: 5, height: 5, borderRadius: '50%', background: C.gold, display: 'inline-block' })} />}
+                    {day}
+                  </div>
+                  {dayRooms.map(room => (
+                    <div
+                      key={room.id}
+                      draggable
+                      onDragStart={() => setDragRoom(room)}
+                      onDragEnd={() => { setDragRoom(null); setDragOver(null); }}
+                      onMouseEnter={(e) => {
+                        const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                        setHover({ day, x: rect.right, y: rect.top });
+                      }}
+                      onMouseLeave={() => setHover(null)}
+                      style={s({
+                        background: `${C.violet}22`,
+                        border: `1px solid ${C.violet}55`,
+                        borderRadius: 3, padding: '1px 4px',
+                        fontSize: 9, color: C.violet,
+                        fontFamily: 'IBM Plex Mono,monospace',
+                        cursor: 'grab',
+                        marginBottom: 2,
+                        overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                        userSelect: 'none',
+                      })}
+                    >
+                      {new Date(room.scheduled_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} {room.title}
+                    </div>
+                  ))}
+                </>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Hover preview popup */}
+      {hover && hoverRooms.length > 0 && (
+        <div
+          style={s({
+            position: 'fixed',
+            left: Math.min(hover.x + 8, window.innerWidth - 240),
+            top: hover.y,
+            zIndex: 200,
+            background: C.bg3,
+            border: `1px solid ${C.borderHi}`,
+            borderRadius: 8,
+            padding: 12,
+            width: 220,
+            boxShadow: '0 8px 24px rgba(0,0,0,0.5)',
+            pointerEvents: 'none',
+          })}
+        >
+          {hoverRooms.map(r => (
+            <div key={r.id} style={s({ marginBottom: 10 })}>
+              <div style={s({ fontSize: 12, fontWeight: 600, color: C.snow, marginBottom: 2 })}>{r.title}</div>
+              <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: C.dim, marginBottom: 2 })}>
+                {new Date(r.scheduled_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · {r.duration_mins}min
+              </div>
+              <div style={s({ display: 'flex', gap: 4, flexWrap: 'wrap' })}>
+                {r.platforms?.map(p => (
+                  <span key={p} style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: C.sky, background: `${C.sky}18`, padding: '1px 5px', borderRadius: 10 })}>{p}</span>
+                ))}
+                {r.guest_count > 0 && (
+                  <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: C.emerald, background: `${C.emerald}18`, padding: '1px 5px', borderRadius: 10 })}>{r.guest_count} guests</span>
+                )}
+              </div>
+              {r.tier !== 'public' && (
+                <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: C.amber, background: `${C.amber}18`, padding: '1px 5px', borderRadius: 10 })}>{r.tier}</span>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {rooms.length === 0 && (
+        <EmptyState icon="📅" text="No streams scheduled this month" />
+      )}
+    </div>
+  );
+}
+
 function ContentPage() {
   const { workspace, can } = useWorkspace();
-  const [tab, setTab] = useState<'pipeline' | 'script'>('pipeline');
+  const [tab, setTab] = useState<'pipeline' | 'script' | 'schedule'>('pipeline');
   const [posts, setPosts] = useState<VideoPost[]>([]);
   const [loading, setLoading] = useState(true);
   const [moving, setMoving] = useState<string | null>(null);
@@ -1914,7 +2154,7 @@ function ContentPage() {
     setScriptLoading(false);
   }
 
-  const tabBtn = (id: 'pipeline' | 'script', label: string) => (
+  const tabBtn = (id: 'pipeline' | 'script' | 'schedule', label: string) => (
     <button
       key={id}
       onClick={() => setTab(id)}
@@ -1934,6 +2174,7 @@ function ContentPage() {
         <PageTitle style={{ marginBottom: 0 }}>Content</PageTitle>
         <div style={s({ display: 'flex', gap: 6 })}>
           {tabBtn('pipeline', '▤ Pipeline')}
+          {tabBtn('schedule', '📅 Schedule')}
           {can('manage:content') && tabBtn('script', '✍️ Script Writer')}
         </div>
       </div>
@@ -1993,6 +2234,10 @@ function ContentPage() {
             );
           })}
         </div>
+      )}
+
+      {tab === 'schedule' && workspace && (
+        <ScheduleCalendar workspaceId={workspace.id} />
       )}
 
       {tab === 'script' && (

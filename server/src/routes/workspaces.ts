@@ -516,6 +516,68 @@ router.get('/:id/stage', authenticate, requireWorkspaceRole('moderate:chat'), as
 });
 
 // POST /api/workspaces/:id/script — AI stream script/outline generator
+// GET /api/workspaces/:id/rooms — scheduled streams for workspace owner
+// ?upcoming=true&limit=N  → next N upcoming only
+// ?month=YYYY-MM          → all rooms in that calendar month
+router.get('/:id/rooms', authenticate, requireWorkspaceRole('view:analytics'), async (req: AuthRequest, res: Response) => {
+  try {
+    const wsRow = await pool.query('SELECT owner_id FROM workspaces WHERE id = $1', [req.params.id]);
+    if (!wsRow.rows.length) { res.status(404).json({ error: 'workspace not found' }); return; }
+    const ownerId: number = wsRow.rows[0].owner_id;
+
+    const { upcoming, limit, month } = req.query as { upcoming?: string; limit?: string; month?: string };
+    let rows: Record<string, unknown>[];
+
+    if (upcoming === 'true') {
+      const lim = Math.min(parseInt(limit ?? '10', 10) || 10, 50);
+      const r = await pool.query(
+        `SELECT id, title, description, start_time AS scheduled_at, duration_mins, platforms, tier, registered_count AS guest_count
+         FROM scheduled_streams WHERE user_id = $1 AND start_time >= NOW() ORDER BY start_time ASC LIMIT $2`,
+        [ownerId, lim]
+      );
+      rows = r.rows;
+    } else if (month) {
+      const r = await pool.query(
+        `SELECT id, title, description, start_time AS scheduled_at, duration_mins, platforms, tier, registered_count AS guest_count
+         FROM scheduled_streams WHERE user_id = $1
+           AND date_trunc('month', start_time) = date_trunc('month', $2::timestamptz)
+         ORDER BY start_time ASC`,
+        [ownerId, `${month}-01`]
+      );
+      rows = r.rows;
+    } else {
+      const r = await pool.query(
+        `SELECT id, title, description, start_time AS scheduled_at, duration_mins, platforms, tier, registered_count AS guest_count
+         FROM scheduled_streams WHERE user_id = $1 ORDER BY start_time ASC`,
+        [ownerId]
+      );
+      rows = r.rows;
+    }
+
+    res.json(rows);
+  } catch (err) { throw err; }
+});
+
+// PATCH /api/workspaces/:id/rooms/:rid — reschedule (update start_time)
+router.patch('/:id/rooms/:rid', authenticate, requireWorkspaceRole('manage:content'), async (req: AuthRequest, res: Response) => {
+  try {
+    const wsRow = await pool.query('SELECT owner_id FROM workspaces WHERE id = $1', [req.params.id]);
+    if (!wsRow.rows.length) { res.status(404).json({ error: 'workspace not found' }); return; }
+    const ownerId: number = wsRow.rows[0].owner_id;
+
+    const { start_time } = req.body as { start_time?: string };
+    if (!start_time) { res.status(400).json({ error: 'start_time required' }); return; }
+
+    const { rows } = await pool.query(
+      `UPDATE scheduled_streams SET start_time = $1 WHERE id = $2 AND user_id = $3
+       RETURNING id, title, start_time AS scheduled_at, duration_mins`,
+      [new Date(start_time), req.params.rid, ownerId]
+    );
+    if (!rows.length) { res.status(404).json({ error: 'room not found' }); return; }
+    res.json(rows[0]);
+  } catch (err) { throw err; }
+});
+
 router.post('/:id/script', authenticate, requireWorkspaceRole('manage:content'), async (req: AuthRequest, res: Response) => {
   const { topic, format, tone } = req.body as { topic?: string; format?: string; tone?: string };
   if (!topic?.trim()) { res.status(400).json({ error: 'topic is required' }); return; }
