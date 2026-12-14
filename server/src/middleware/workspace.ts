@@ -52,12 +52,16 @@ export const requireWorkspaceRole =
       res.status(400).json({ error: 'Missing workspaceId' });
       return;
     }
-    const ok = await hasPermission(req.user!.id, workspaceId, action);
-    if (!ok) {
-      res.status(403).json({ error: 'Insufficient workspace role' });
-      return;
+    try {
+      const ok = await hasPermission(req.user!.id, workspaceId, action);
+      if (!ok) {
+        res.status(403).json({ error: 'Insufficient workspace role' });
+        return;
+      }
+      next();
+    } catch (err) {
+      next(err);
     }
-    next();
   };
 
 export async function logAudit(opts: {

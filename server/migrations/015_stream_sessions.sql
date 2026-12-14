@@ -1,6 +1,6 @@
 CREATE TABLE IF NOT EXISTS stream_sessions (
   id          SERIAL       PRIMARY KEY,
-  user_id     INTEGER      NOT NULL,
+  user_id     TEXT      NOT NULL,
   stream_key  TEXT         NOT NULL,
   started_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
   ended_at    TIMESTAMPTZ

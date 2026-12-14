@@ -1,11 +1,20 @@
 import { Router, Response, NextFunction } from 'express';
 import { Pool } from 'pg';
 import { authenticate, AuthRequest } from '../middleware/auth';
+import { canManageStream } from '../middleware/streamAuth';
 
 const router = Router();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
 router.use(authenticate);
+
+async function participantStreamKey(id: string): Promise<{ streamKey: string; userId: string | null } | null> {
+  const { rows } = await pool.query<{ stream_key: string; user_id: string | null }>(
+    'SELECT stream_key, user_id FROM stage_participants WHERE id = $1',
+    [id]
+  );
+  return rows[0] ? { streamKey: rows[0].stream_key, userId: rows[0].user_id } : null;
+}
 
 async function emitRoster(req: AuthRequest, streamKey: string) {
   const result = await pool.query(
@@ -54,13 +63,14 @@ router.post('/join', async (req: AuthRequest, res: Response, next: NextFunction)
 // Promote to on_stage
 router.post('/promote/:id', async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
-    const result = await pool.query(
-      `UPDATE stage_participants SET status = 'on_stage', promoted_at = now()
-       WHERE id = $1 RETURNING stream_key`,
+    const p = await participantStreamKey(req.params.id);
+    if (!p) { res.status(404).json({ error: 'Participant not found' }); return; }
+    if (!(await canManageStream(p.streamKey, req.user!.id, 'moderate:chat'))) { res.status(403).json({ error: 'Not your stream' }); return; }
+    await pool.query(
+      `UPDATE stage_participants SET status = 'on_stage', promoted_at = now() WHERE id = $1`,
       [req.params.id]
     );
-    if (!result.rows.length) { res.status(404).json({ error: 'Participant not found' }); return; }
-    await emitRoster(req, result.rows[0].stream_key);
+    await emitRoster(req, p.streamKey);
     res.json({ success: true });
   } catch (error) { next(error); }
 });
@@ -68,13 +78,14 @@ router.post('/promote/:id', async (req: AuthRequest, res: Response, next: NextFu
 // Dismiss (remove from stage/queue)
 router.post('/dismiss/:id', async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
-    const result = await pool.query(
-      `UPDATE stage_participants SET status = 'dismissed'
-       WHERE id = $1 RETURNING stream_key`,
+    const p = await participantStreamKey(req.params.id);
+    if (!p) { res.status(404).json({ error: 'Participant not found' }); return; }
+    if (!(await canManageStream(p.streamKey, req.user!.id, 'moderate:chat'))) { res.status(403).json({ error: 'Not your stream' }); return; }
+    await pool.query(
+      `UPDATE stage_participants SET status = 'dismissed' WHERE id = $1`,
       [req.params.id]
     );
-    if (!result.rows.length) { res.status(404).json({ error: 'Participant not found' }); return; }
-    await emitRoster(req, result.rows[0].stream_key);
+    await emitRoster(req, p.streamKey);
     res.json({ success: true });
   } catch (error) { next(error); }
 });
@@ -133,9 +144,14 @@ router.post('/latency/:id', async (req: AuthRequest, res: Response, next: NextFu
   try {
     const { latencyMs } = req.body as { latencyMs: number };
     if (typeof latencyMs !== 'number') { res.status(400).json({ error: 'latencyMs required' }); return; }
+    const p = await participantStreamKey(req.params.id);
+    if (!p) { res.status(404).json({ error: 'Participant not found' }); return; }
+    if (p.userId !== req.user!.id && !(await canManageStream(p.streamKey, req.user!.id, 'moderate:chat'))) {
+      res.status(403).json({ error: 'Forbidden' }); return;
+    }
     await pool.query(
       `UPDATE stage_participants SET latency_ms = $1 WHERE id = $2`,
-      [Math.round(latencyMs), req.params.id]
+      [Math.trunc(latencyMs), req.params.id]
     );
     res.json({ success: true });
   } catch (error) { next(error); }

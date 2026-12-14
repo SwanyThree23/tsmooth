@@ -25,25 +25,36 @@ router.get('/check', authenticate, async (req: AuthRequest, res: Response, next:
   } catch (error) { next(error); }
 });
 
-// Grant free preview access (called after countdown ends and user clicks unlock)
+// Grants access only when the server can verify an active subscription to the stream's creator.
+// One-time unlocks are written by the Stripe webhook, never by the client.
 router.post('/grant', authenticate, async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
-    const { streamId, grantedVia, expiresInSeconds } = req.body as {
-      streamId: number; grantedVia: 'subscription'|'one_time'|'free'; expiresInSeconds?: number;
-    };
-    if (!streamId || !grantedVia) { res.status(400).json({ error: 'streamId and grantedVia required' }); return; }
+    const { streamId } = req.body as { streamId?: number };
+    if (!streamId) { res.status(400).json({ error: 'streamId required' }); return; }
     const userId = req.user!.id;
 
-    const expiresAt = expiresInSeconds
-      ? new Date(Date.now() + expiresInSeconds * 1000).toISOString()
-      : null;
+    const session = await pool.query<{ user_id: string }>(
+      'SELECT user_id FROM stream_sessions WHERE id = $1',
+      [streamId]
+    );
+    if (!session.rows[0]) { res.status(404).json({ error: 'Stream not found' }); return; }
+    const creatorId = String(session.rows[0].user_id);
+
+    if (creatorId !== userId) {
+      const sub = await pool.query(
+        `SELECT 1 FROM viewer_subscriptions
+         WHERE creator_user_id = $1 AND viewer_user_id = $2 AND active = true`,
+        [creatorId, userId]
+      );
+      if (!sub.rows.length) { res.status(402).json({ error: 'Subscription required' }); return; }
+    }
 
     await pool.query(
       `INSERT INTO stream_access (user_id, stream_id, granted_via, expires_at)
-       VALUES ($1,$2,$3,$4)
+       VALUES ($1,$2,'subscription',NULL)
        ON CONFLICT (user_id, stream_id)
-       DO UPDATE SET granted_via=$3, expires_at=$4`,
-      [userId, streamId, grantedVia, expiresAt]
+       DO UPDATE SET granted_via='subscription', expires_at=NULL`,
+      [userId, streamId]
     );
 
     res.json({ success: true });

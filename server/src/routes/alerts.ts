@@ -1,5 +1,6 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { authenticate, AuthRequest } from '../middleware/auth';
+import { canManageStream } from '../middleware/streamAuth';
 
 const router = Router();
 
@@ -37,7 +38,7 @@ router.get('/stream/:streamKey', (req: Request, res: Response) => {
 });
 
 // Trigger an alert (host or webhook calls this)
-router.post('/trigger', authenticate, (req: AuthRequest, res: Response, next: NextFunction) => {
+router.post('/trigger', authenticate, async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const { streamKey, type, message, amount, username } = req.body as {
       streamKey: string; type: 'tip' | 'follow' | 'sub' | 'raid';
@@ -45,6 +46,10 @@ router.post('/trigger', authenticate, (req: AuthRequest, res: Response, next: Ne
     };
     if (!streamKey || !type || !username) {
       res.status(400).json({ error: 'streamKey, type, username required' });
+      return;
+    }
+    if (!(await canManageStream(streamKey, req.user!.id, 'manage:alerts'))) {
+      res.status(403).json({ error: 'Not your stream' });
       return;
     }
     const event = { type, username, message, amount, ts: Date.now() };
@@ -56,7 +61,7 @@ router.post('/trigger', authenticate, (req: AuthRequest, res: Response, next: Ne
 });
 
 // Unified chat ingest — external platforms POST here (YouTube/Twitch webhook relay)
-router.post('/chat', authenticate, (req: AuthRequest, res: Response, next: NextFunction) => {
+router.post('/chat', authenticate, async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const { streamKey, source, username, text, avatarUrl } = req.body as {
       streamKey: string; source: 'youtube' | 'twitch' | 'tiktok' | 'kick';
@@ -64,6 +69,10 @@ router.post('/chat', authenticate, (req: AuthRequest, res: Response, next: NextF
     };
     if (!streamKey || !source || !username || !text) {
       res.status(400).json({ error: 'streamKey, source, username, text required' });
+      return;
+    }
+    if (!(await canManageStream(streamKey, req.user!.id, 'moderate:chat'))) {
+      res.status(403).json({ error: 'Not your stream' });
       return;
     }
     const io = req.app.get('io');

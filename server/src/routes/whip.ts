@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { authenticate, AuthRequest } from '../middleware/auth';
+import { canManageStream } from '../middleware/streamAuth';
 
 const router = Router();
 const MTX_URL = process.env.MEDIAMTX_API_URL || 'http://localhost:8889';
@@ -9,7 +10,11 @@ const MTX_URL = process.env.MEDIAMTX_API_URL || 'http://localhost:8889';
 router.post('/:streamKey', authenticate, async (req: AuthRequest, res: Response) => {
   try {
     const { streamKey } = req.params;
-    const upstream = await fetch(`${MTX_URL}/${streamKey}/whip`, {
+    if (!(await canManageStream(streamKey, req.user!.id))) {
+      res.status(403).json({ error: 'Not your stream key' });
+      return;
+    }
+    const upstream = await fetch(`${MTX_URL}/${encodeURIComponent(streamKey)}/whip`, {
       method: 'POST',
       headers: { 'Content-Type': (req.headers['content-type'] as string) || 'application/sdp' },
       body: req.body as Buffer,
@@ -26,7 +31,7 @@ router.post('/:streamKey', authenticate, async (req: AuthRequest, res: Response)
 router.post('/whep/:streamKey', async (req: Request, res: Response) => {
   try {
     const { streamKey } = req.params;
-    const upstream = await fetch(`${MTX_URL}/${streamKey}/whep`, {
+    const upstream = await fetch(`${MTX_URL}/${encodeURIComponent(streamKey)}/whep`, {
       method: 'POST',
       headers: { 'Content-Type': (req.headers['content-type'] as string) || 'application/sdp' },
       body: req.body as Buffer,

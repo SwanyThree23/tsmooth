@@ -1,7 +1,7 @@
 -- Golden Wall entries: public real-time tip/gift wall
 CREATE TABLE IF NOT EXISTS golden_wall_entries (
   id           SERIAL PRIMARY KEY,
-  user_id      INTEGER NOT NULL,
+  user_id      TEXT NOT NULL,
   stream_id    INTEGER NOT NULL,
   amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
   message      TEXT,
@@ -28,8 +28,8 @@ CREATE INDEX IF NOT EXISTS aura_stream_hour_idx ON aura_sessions (stream_id, cre
 -- Creator subscription tiers (viewer → creator)
 CREATE TABLE IF NOT EXISTS creator_sub_tiers (
   id              SERIAL PRIMARY KEY,
-  creator_user_id INTEGER NOT NULL,
-  viewer_user_id  INTEGER NOT NULL,
+  creator_user_id TEXT NOT NULL,
+  viewer_user_id  TEXT NOT NULL,
   tier            TEXT NOT NULL CHECK (tier IN ('Fan','Supporter','Ride or Die')),
   amount_cents    INTEGER NOT NULL,
   stripe_sub_id   TEXT,

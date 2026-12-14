@@ -14,6 +14,7 @@ class SocketService {
       reconnectionDelay: 1000,
       reconnectionDelayMax: 5000,
       reconnectionAttempts: 5,
+      auth: (cb) => cb({ token: localStorage.getItem('token') ?? undefined }),
     });
 
     this.socket.on('connect', () => {

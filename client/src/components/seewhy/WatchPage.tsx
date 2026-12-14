@@ -88,13 +88,16 @@ export default function WatchPage() {
     if (!streamKey || giftSending) return;
     setGiftSending(true);
     try {
-      await fetch('/api/gift-shop/send', {
+      const r = await fetch('/api/gift-shop/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ streamKey, amountCents, giftName, displayName: nameSet ? name : 'Anonymous' }),
       });
-      setGiftSent(`${icon} Sent!`);
-      setTimeout(() => { setGiftSent(null); setShowGift(false); }, 2000);
+      const json = await r.json() as { data?: { checkoutUrl?: string }; error?: string };
+      if (!r.ok || !json.data?.checkoutUrl) { setGiftSent(json.error ?? 'Gifting unavailable'); return; }
+      window.open(json.data.checkoutUrl, '_blank', 'noopener');
+      setGiftSent(`${icon} Finish checkout in the new tab`);
+      setTimeout(() => { setGiftSent(null); setShowGift(false); }, 4000);
     } catch {
       setGiftSent(null);
     } finally {

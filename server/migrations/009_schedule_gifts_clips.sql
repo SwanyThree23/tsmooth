@@ -1,7 +1,7 @@
 -- Scheduled streams
 CREATE TABLE IF NOT EXISTS scheduled_streams (
   id              SERIAL PRIMARY KEY,
-  user_id         INTEGER NOT NULL,
+  user_id         TEXT NOT NULL,
   title           TEXT NOT NULL,
   description     TEXT NOT NULL DEFAULT '',
   start_time      TIMESTAMPTZ NOT NULL,
@@ -16,7 +16,7 @@ CREATE INDEX IF NOT EXISTS sched_user_idx ON scheduled_streams (user_id, start_t
 -- Gift items (creator-defined)
 CREATE TABLE IF NOT EXISTS gift_items (
   id          SERIAL PRIMARY KEY,
-  user_id     INTEGER NOT NULL,
+  user_id     TEXT NOT NULL,
   icon        TEXT NOT NULL DEFAULT '🎁',
   name        TEXT NOT NULL,
   price_cents INTEGER NOT NULL CHECK (price_cents >= 50),
@@ -28,7 +28,7 @@ CREATE INDEX IF NOT EXISTS gifts_user_idx ON gift_items (user_id, active);
 -- Stream clips (trim handles on recording sessions)
 CREATE TABLE IF NOT EXISTS stream_clips (
   id                     SERIAL PRIMARY KEY,
-  user_id                INTEGER NOT NULL,
+  user_id                TEXT NOT NULL,
   recording_session_id   INTEGER,
   title                  TEXT NOT NULL,
   stream_title           TEXT NOT NULL DEFAULT '',
@@ -44,7 +44,7 @@ CREATE INDEX IF NOT EXISTS clips_user_idx ON stream_clips (user_id, created_at D
 -- Per-user stream keys (RTMP credential stored server-side only)
 CREATE TABLE IF NOT EXISTS stream_keys (
   id          SERIAL PRIMARY KEY,
-  user_id     INTEGER NOT NULL UNIQUE,
+  user_id     TEXT NOT NULL UNIQUE,
   key_value   TEXT NOT NULL,
   created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   rotated_at  TIMESTAMPTZ
@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS stream_keys (
 -- User profiles (public-facing page data)
 CREATE TABLE IF NOT EXISTS user_profiles (
   id              SERIAL PRIMARY KEY,
-  user_id         INTEGER NOT NULL UNIQUE,
+  user_id         TEXT NOT NULL UNIQUE,
   handle          TEXT NOT NULL UNIQUE,
   display_name    TEXT NOT NULL DEFAULT '',
   bio             TEXT NOT NULL DEFAULT '',
@@ -67,7 +67,7 @@ CREATE TABLE IF NOT EXISTS user_profiles (
 -- User settings (notification prefs, stream defaults)
 CREATE TABLE IF NOT EXISTS user_settings (
   id               SERIAL PRIMARY KEY,
-  user_id          INTEGER NOT NULL UNIQUE,
+  user_id          TEXT NOT NULL UNIQUE,
   stream_title_tpl TEXT NOT NULL DEFAULT '🔴 LIVE with {name}',
   default_privacy  TEXT NOT NULL DEFAULT 'public',
   email_tips       BOOLEAN NOT NULL DEFAULT TRUE,

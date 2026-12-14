@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import type { Server as IOServer } from 'socket.io';
 import { Pool } from 'pg';
 import { authenticate, AuthRequest } from '../middleware/auth';
+import { canManageStream } from '../middleware/streamAuth';
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 const router = Router();
@@ -40,6 +41,7 @@ router.post('/:streamKey', authenticate, async (req: AuthRequest, res: Response)
   const cleanOpts = options.map((o: string) => o.trim()).filter(Boolean);
   if (cleanOpts.length < 2) { res.status(400).json({ error: 'Need at least 2 non-empty options' }); return; }
   try {
+    if (!(await canManageStream(streamKey, req.user!.id, 'manage:polls'))) { res.status(403).json({ error: 'Not your stream' }); return; }
     await pool.query(`UPDATE stream_polls SET closed=true WHERE stream_key=$1 AND closed=false`, [streamKey]);
     const result = await pool.query(
       `INSERT INTO stream_polls(stream_key, user_id, question, options) VALUES($1,$2,$3,$4) RETURNING id`,
@@ -77,6 +79,7 @@ router.post('/:streamKey/:id/vote', async (req: Request, res: Response) => {
 router.patch('/:streamKey/close', authenticate, async (req: AuthRequest, res: Response) => {
   const { streamKey } = req.params;
   try {
+    if (!(await canManageStream(streamKey, req.user!.id, 'manage:polls'))) { res.status(403).json({ error: 'Not your stream' }); return; }
     await pool.query(`UPDATE stream_polls SET closed=true WHERE stream_key=$1 AND closed=false`, [streamKey]);
     res.json({ ok: true });
   } catch {
@@ -85,9 +88,10 @@ router.patch('/:streamKey/close', authenticate, async (req: AuthRequest, res: Re
 });
 
 router.patch('/:streamKey/:id/close', authenticate, async (req: AuthRequest, res: Response) => {
-  const { id } = req.params;
+  const { streamKey, id } = req.params;
   try {
-    await pool.query(`UPDATE stream_polls SET closed=true WHERE id=$1`, [id]);
+    if (!(await canManageStream(streamKey, req.user!.id, 'manage:polls'))) { res.status(403).json({ error: 'Not your stream' }); return; }
+    await pool.query(`UPDATE stream_polls SET closed=true WHERE id=$1 AND stream_key=$2`, [id, streamKey]);
     res.json({ ok: true });
   } catch {
     res.status(500).json({ error: 'DB error' }); return;

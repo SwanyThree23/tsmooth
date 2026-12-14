@@ -152,7 +152,6 @@ model WatchParty {
   rtmpKey      String?
   createdAt    DateTime           @default(now())
   members      WatchPartyMember[]
-  chatMessages ChatMessage[]      @ignore
 }
 
 model WatchPartyMember {

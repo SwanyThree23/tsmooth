@@ -1,39 +1,63 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { Pool } from 'pg';
 import { authenticate, AuthRequest } from '../middleware/auth';
-import { autoTriggerAura } from './aura';
+import Stripe from 'stripe';
+import { PrismaClient } from '@prisma/client';
+import { createError } from '../middleware/errorHandler';
 
 const router = Router();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+const prisma = new PrismaClient();
 
+const getStripe = () => {
+  const key = process.env.STRIPE_SECRET_KEY;
+  if (!key) throw createError('Stripe not configured', 500);
+  return new Stripe(key, { apiVersion: '2023-10-16' });
+};
+
+// Gifts are paid through Stripe Checkout; the webhook in tips.ts records and broadcasts them once paid.
 router.post('/send', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { streamKey, amountCents, giftName, displayName } = req.body as {
-      streamKey: string; amountCents: number; giftName?: string; displayName?: string;
+      streamKey?: string; amountCents?: number; giftName?: string; displayName?: string;
     };
-    if (!streamKey?.trim() || !amountCents || amountCents < 50) {
-      res.status(400).json({ error: 'streamKey and amountCents (≥50) required' }); return;
+    if (!streamKey?.trim() || !Number.isInteger(amountCents) || (amountCents as number) < 50 || (amountCents as number) > 100000) {
+      res.status(400).json({ error: 'streamKey and integer amountCents (50–100000) required' }); return;
     }
-    const name = displayName?.trim() || 'Anonymous';
-    const gift = giftName?.trim() || '🎁 Gift';
-    const tier = amountCents >= 2000 ? 'Ride or Die' : amountCents >= 500 ? 'Supporter' : 'Fan';
-    const io = req.app.get('io');
-    if (io) {
-      const payload = {
-        id: Date.now(),
-        user: `@${name}`,
-        giftName: gift,
-        amountCents,
-        message: `${gift} from ${name}`,
-        entryType: 'gift' as const,
-        tier,
-        ts: new Date().toISOString(),
-      };
-      io.to(`stream:${streamKey.trim()}`).emit('gift:received', payload);
-      io.to(`stream:${streamKey.trim()}`).emit('golden_wall:entry', payload);
-    }
-    autoTriggerAura(req.app, streamKey.trim(), 'gift_received', `${gift} from ${name}`).catch(() => {});
-    res.json({ success: true });
+    const cents = amountCents as number;
+    const key = streamKey.trim();
+
+    const { rows } = await pool.query<{ owner_id: string | null }>(
+      `SELECT COALESCE(sk.user_id::text, w.owner_id) AS owner_id
+       FROM stream_keys sk LEFT JOIN workspaces w ON w.id = sk.workspace_id
+       WHERE sk.key_value = $1`,
+      [key]
+    );
+    const ownerId = rows[0]?.owner_id;
+    if (!ownerId) { res.status(404).json({ error: 'Stream not found' }); return; }
+    const creator = await prisma.user.findUnique({ where: { id: ownerId } });
+    if (!creator?.stripeAccountId) { res.status(400).json({ error: 'Creator has not connected Stripe yet' }); return; }
+
+    const platformFeeCents = Math.floor(cents * 0.10);
+    const name = (displayName?.trim() || 'Anonymous').slice(0, 40);
+    const gift = (giftName?.trim() || '🎁 Gift').slice(0, 40);
+    const frontend = process.env.FRONTEND_URL || 'http://localhost:5173';
+
+    const session = await getStripe().checkout.sessions.create({
+      mode: 'payment',
+      line_items: [{
+        price_data: { currency: 'usd', unit_amount: cents, product_data: { name: gift } },
+        quantity: 1,
+      }],
+      payment_intent_data: {
+        application_fee_amount: platformFeeCents,
+        transfer_data: { destination: creator.stripeAccountId },
+      },
+      metadata: { kind: 'gift', streamKey: key, giftName: gift, displayName: name, amountCents: String(cents) },
+      success_url: `${frontend}/watch/${encodeURIComponent(key)}?gift=success`,
+      cancel_url:  `${frontend}/watch/${encodeURIComponent(key)}`,
+    });
+    res.json({ success: true, data: { checkoutUrl: session.url } });
   } catch (err) { next(err); }
 });
 

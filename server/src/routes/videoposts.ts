@@ -25,8 +25,8 @@ router.get('/public', async (req: Request, res: Response, next: NextFunction) =>
     const result = await pool.query(
       `SELECT vp.id, vp.title, vp.description, vp.duration_secs, vp.status, vp.paywall, vp.view_count, vp.created_at
        FROM video_posts vp
-       JOIN users u ON u.id = vp.user_id
-       WHERE u.username = $1 AND vp.status = 'ready'
+       JOIN "User" u ON u.id = vp.user_id
+       WHERE u.name = $1 AND vp.status = 'ready'
        ORDER BY vp.created_at DESC
        LIMIT 20`,
       [username]

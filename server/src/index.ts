@@ -1,4 +1,8 @@
 import express from 'express';
+import 'express-async-errors';
+import { Pool } from 'pg';
+import jwt from 'jsonwebtoken';
+import { canManageStream } from './middleware/streamAuth';
 import { createServer } from 'http';
 import { Server } from 'socket.io';
 import cors from 'cors';
@@ -92,8 +96,27 @@ if (process.env.NODE_ENV === 'production') {
 }
 app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
 
-// Socket.io
+// Socket.io — a valid JWT identifies the socket; anonymous viewers may watch and chat but not run host actions.
+io.use((socket, next) => {
+  const token = (socket.handshake.auth as { token?: unknown } | undefined)?.token;
+  const secret = process.env.JWT_SECRET;
+  if (typeof token === 'string' && token && secret) {
+    try {
+      const decoded = jwt.verify(token, secret) as { id?: string };
+      if (decoded.id) socket.data.userId = decoded.id;
+    } catch { /* expired or invalid token: continue as anonymous viewer */ }
+  }
+  next();
+});
+
+async function canHost(userId: string | undefined, roomId: string | undefined): Promise<boolean> {
+  if (!userId || !roomId) return false;
+  if (roomId.startsWith('stream:')) return canManageStream(roomId.slice('stream:'.length), userId, 'moderate:chat');
+  return true;
+}
+
 io.on('connection', (socket) => {
+  const authedUser = (): string | undefined => socket.data.userId as string | undefined;
   console.log('Client connected:', socket.id);
 
   const streamRoomsJoined = new Set<string>();
@@ -122,8 +145,8 @@ io.on('connection', (socket) => {
   });
 
   // Watch party events
-  socket.on('party:sync', (data) => {
-    socket.to(data.roomCode).emit('party:sync', data);
+  socket.on('party:sync', (data: { roomCode?: string }) => {
+    if (authedUser() && data.roomCode) socket.to(data.roomCode).emit('party:sync', data);
   });
 
   // Chat events
@@ -142,29 +165,29 @@ io.on('connection', (socket) => {
     if (data.roomId) socket.to(data.roomId).emit('stage:request', { name: data.name, topic: data.topic, requestId: data.requestId || socket.id });
   });
   // Drama twist voting
-  socket.on('twist:launch', (data: { roomId?: string; poll?: unknown }) => {
-    if (data.roomId) socket.to(data.roomId).emit('twist:launch', { poll: data.poll });
+  socket.on('twist:launch', async (data: { roomId?: string; poll?: unknown }) => {
+    if (data.roomId && await canHost(authedUser(), data.roomId)) socket.to(data.roomId).emit('twist:launch', { poll: data.poll });
   });
   socket.on('twist:vote', (data: { roomId?: string; optionIndex?: number }) => {
     if (data.roomId) socket.to(data.roomId).emit('twist:vote', { optionIndex: data.optionIndex });
   });
   // Watch party synchronized scrubbing
   socket.on('party:seek', (data: { roomId?: string; time?: number }) => {
-    if (data.roomId) socket.to(data.roomId).emit('party:seek', { time: data.time });
+    if (data.roomId && authedUser()) socket.to(data.roomId).emit('party:seek', { time: data.time });
   });
 
   // Audio room relay events
   socket.on('audio:promote', (data: { roomId?: string; name?: string }) => {
-    if (data.roomId) socket.to(`audioroom:${data.roomId}`).emit('audio:promote', data);
+    if (data.roomId && authedUser()) socket.to(`audioroom:${data.roomId}`).emit('audio:promote', data);
   });
   socket.on('audio:mute', (data: { roomId?: string; speakerId?: number }) => {
-    if (data.roomId) socket.to(`audioroom:${data.roomId}`).emit('audio:mute', data);
+    if (data.roomId && authedUser()) socket.to(`audioroom:${data.roomId}`).emit('audio:mute', data);
   });
   socket.on('audio:react', (data: { roomId?: string; emoji?: string }) => {
     if (data.roomId) socket.to(`audioroom:${data.roomId}`).emit('audio:react', { emoji: data.emoji });
   });
   socket.on('audio:end', (data: { roomId?: string }) => {
-    if (data.roomId) socket.to(`audioroom:${data.roomId}`).emit('audio:end', {});
+    if (data.roomId && authedUser()) socket.to(`audioroom:${data.roomId}`).emit('audio:end', {});
   });
 
   // Q&A: viewer asks a question → relay to host room
@@ -173,29 +196,24 @@ io.on('connection', (socket) => {
   });
 
   // Polls: host launches → relay to all viewers; vote tallies → relay to host
-  socket.on('poll:launch', (data: { roomId?: string; pollId?: string; question?: string; options?: string[] }) => {
-    if (data.roomId) socket.to(data.roomId).emit('poll:launch', data);
+  socket.on('poll:launch', async (data: { roomId?: string; pollId?: string; question?: string; options?: string[] }) => {
+    if (data.roomId && await canHost(authedUser(), data.roomId)) socket.to(data.roomId).emit('poll:launch', data);
   });
   socket.on('poll:vote', (data: { roomId?: string; pollId?: string; counts?: number[] }) => {
     if (data.roomId) socket.to(data.roomId).emit('poll:results', data);
   });
-  socket.on('poll:close', (data: { roomId?: string; pollId?: string }) => {
-    if (data.roomId) socket.to(data.roomId).emit('poll:close', data);
+  socket.on('poll:close', async (data: { roomId?: string; pollId?: string }) => {
+    if (data.roomId && await canHost(authedUser(), data.roomId)) socket.to(data.roomId).emit('poll:close', data);
   });
 
-  // Streaming events
-  socket.on('stream:status', (data) => { io.emit('stream:status', data); });
-  socket.on('viewer:count', (data) => { io.emit('viewer:count', data); });
+  // Viewer counts are computed server-side on room join/leave; tips are broadcast only by the Stripe webhook.
+  socket.on('stream:status', (data: { isStreaming?: boolean; platforms?: string[] }) => {
+    const uid = authedUser();
+    if (uid) socket.emit('stream:status', { ...data, userId: uid });
+  });
 
-  // Raid: host sends raid → relay to target room
   socket.on('raid:send', (data: { toStreamKey?: string; from?: string; viewerCount?: number; message?: string }) => {
-    if (data.toStreamKey) socket.to(`stream:${data.toStreamKey}`).emit('raid:incoming', { from: data.from, viewerCount: data.viewerCount, message: data.message, ts: new Date() });
-  });
-
-  // Tip events - broadcast to room
-  socket.on('tip:sent', (data) => {
-    if (data.roomId) socket.to(data.roomId).emit('tip:received', data);
-    else io.emit('tip:received', data);
+    if (data.toStreamKey && authedUser()) socket.to(`stream:${data.toStreamKey}`).emit('raid:incoming', { from: data.from, viewerCount: data.viewerCount, message: data.message, ts: new Date() });
   });
 
   // ── Stage: Hand raise / lower / bring ──────────────────────────────
@@ -217,8 +235,8 @@ io.on('connection', (socket) => {
       });
     }
   });
-  socket.on('stage:bring', (data: { roomId?: string; participantId?: string; name?: string }) => {
-    if (data.roomId) {
+  socket.on('stage:bring', async (data: { roomId?: string; participantId?: string; name?: string }) => {
+    if (data.roomId && await canHost(authedUser(), data.roomId)) {
       socket.to(data.roomId).emit('stage:bring', {
         participantId: data.participantId,
         name: data.name,
@@ -320,19 +338,19 @@ app.get('/api/mediamtx/thumb/:pathName', async (req, res) => {
 });
 
 // Public discover feed — live & recently-live streams with guest channel counts
+const discoverPool = new Pool({ connectionString: process.env.DATABASE_URL });
 app.get('/api/discover', async (_req, res) => {
-  const pool = new (require('pg').Pool)({ connectionString: process.env.DATABASE_URL });
   try {
-    const { rows } = await pool.query(`
+    const { rows } = await discoverPool.query(`
       SELECT
         ss.stream_key,
         ss.started_at,
         ss.ended_at,
-        u.username,
+        u.name AS username,
         (SELECT COUNT(*) FROM stage_participants sp
           WHERE sp.stream_key = ss.stream_key AND sp.status = 'on_stage') AS guest_count
       FROM stream_sessions ss
-      LEFT JOIN users u ON u.id = ss.user_id
+      LEFT JOIN "User" u ON u.id = ss.user_id
       WHERE ss.started_at > NOW() - INTERVAL '24 hours'
       ORDER BY ss.ended_at NULLS FIRST, ss.started_at DESC
       LIMIT 20
@@ -345,7 +363,6 @@ app.get('/api/discover', async (_req, res) => {
       guest_count: parseInt(String(r.guest_count), 10) || 0,
     })));
   } catch { res.json([]); }
-  finally { pool.end(); }
 });
 
 // Restream worker file download

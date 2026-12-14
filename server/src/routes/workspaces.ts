@@ -297,13 +297,30 @@ router.post('/:id/streamkeys', authenticate, requireWorkspaceRole('manage:destin
   const { label } = req.body as { label?: string };
   const keyValue = 'sw_' + require('crypto').randomBytes(14).toString('hex');
   const keyLabel = (label?.trim() || 'Main').slice(0, 40);
-  const { rows } = await pool.query(
-    `INSERT INTO stream_keys (key_value, workspace_id, label)
-     VALUES ($1, $2, $3)
-     ON CONFLICT (workspace_id, label) DO UPDATE SET key_value = EXCLUDED.key_value, rotated_at = NOW()
-     RETURNING id, key_value, label, created_at`,
-    [keyValue, req.params.id, keyLabel]
-  );
+  const client = await pool.connect();
+  let rows;
+  try {
+    await client.query('BEGIN');
+    const prev = await client.query<{ key_value: string }>(
+      'SELECT key_value FROM stream_keys WHERE workspace_id = $1 AND label = $2 FOR UPDATE',
+      [req.params.id, keyLabel]
+    );
+    ({ rows } = await client.query(
+      `INSERT INTO stream_keys (key_value, workspace_id, label)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (workspace_id, label) DO UPDATE SET key_value = EXCLUDED.key_value, rotated_at = NOW()
+       RETURNING id, key_value, label, created_at`,
+      [keyValue, req.params.id, keyLabel]
+    ));
+    const oldKey = prev.rows[0]?.key_value;
+    if (oldKey) await client.query('UPDATE destinations SET stream_key = $1 WHERE stream_key = $2', [keyValue, oldKey]);
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
   await logAudit({ workspaceId: req.params.id, userId: req.user!.id, action: 'streamkey.created', newValue: { label: keyLabel } });
   res.status(201).json(rows[0]);
 });
@@ -539,10 +556,9 @@ router.get('/:id/stage', authenticate, requireWorkspaceRole('moderate:chat'), as
 // ?upcoming=true&limit=N  → next N upcoming only
 // ?month=YYYY-MM          → all rooms in that calendar month
 router.get('/:id/rooms', authenticate, requireWorkspaceRole('view:analytics'), async (req: AuthRequest, res: Response) => {
-  try {
     const wsRow = await pool.query('SELECT owner_id FROM workspaces WHERE id = $1', [req.params.id]);
     if (!wsRow.rows.length) { res.status(404).json({ error: 'workspace not found' }); return; }
-    const ownerId: number = wsRow.rows[0].owner_id;
+    const ownerId: string = wsRow.rows[0].owner_id;
 
     const { upcoming, limit, month } = req.query as { upcoming?: string; limit?: string; month?: string };
     let rows: Record<string, unknown>[];
@@ -574,15 +590,13 @@ router.get('/:id/rooms', authenticate, requireWorkspaceRole('view:analytics'), a
     }
 
     res.json(rows);
-  } catch (err) { throw err; }
 });
 
 // PATCH /api/workspaces/:id/rooms/:rid — reschedule (update start_time)
 router.patch('/:id/rooms/:rid', authenticate, requireWorkspaceRole('manage:content'), async (req: AuthRequest, res: Response) => {
-  try {
     const wsRow = await pool.query('SELECT owner_id FROM workspaces WHERE id = $1', [req.params.id]);
     if (!wsRow.rows.length) { res.status(404).json({ error: 'workspace not found' }); return; }
-    const ownerId: number = wsRow.rows[0].owner_id;
+    const ownerId: string = wsRow.rows[0].owner_id;
 
     const { start_time } = req.body as { start_time?: string };
     if (!start_time) { res.status(400).json({ error: 'start_time required' }); return; }
@@ -594,46 +608,43 @@ router.patch('/:id/rooms/:rid', authenticate, requireWorkspaceRole('manage:conte
     );
     if (!rows.length) { res.status(404).json({ error: 'room not found' }); return; }
     res.json(rows[0]);
-  } catch (err) { throw err; }
 });
 
 // GET /api/workspaces/:id/activity — recent tip/gift events for the workspace owner
 router.get('/:id/activity', authenticate, requireWorkspaceRole('view:analytics'), async (req: AuthRequest, res: Response) => {
-  try {
     const wsRow = await pool.query('SELECT owner_id FROM workspaces WHERE id = $1', [req.params.id]);
     if (!wsRow.rows.length) { res.status(404).json({ error: 'workspace not found' }); return; }
-    const ownerId: number = wsRow.rows[0].owner_id;
+    const ownerId: string = wsRow.rows[0].owner_id;
+    const keys = await workspaceStreamKeys(req.params.id);
     const lim = Math.min(parseInt((req.query.limit as string) ?? '20', 10) || 20, 100);
     const { rows } = await pool.query(
       `SELECT g.id, g.amount_cents, g.message, g.entry_type, g.tier, g.created_at,
-              u.name AS user_name
+              COALESCE(u.name, g.display_name) AS user_name
        FROM golden_wall_entries g
-       LEFT JOIN users u ON u.id = g.user_id
-       WHERE g.user_id = $1
-         OR g.stream_id IN (SELECT id FROM stream_sessions WHERE user_id = $1 LIMIT 500)
-       ORDER BY g.created_at DESC LIMIT $2`,
-      [ownerId, lim]
+       LEFT JOIN "User" u ON u.id = g.user_id
+       WHERE g.stream_key = ANY($1)
+         OR g.stream_id IN (SELECT id FROM stream_sessions WHERE user_id = $2 LIMIT 500)
+       ORDER BY g.created_at DESC LIMIT $3`,
+      [keys, ownerId, lim]
     );
     res.json(rows);
-  } catch (err) { throw err; }
 });
 
 // GET /api/workspaces/:id/sessions — recent stream sessions for the workspace owner
 router.get('/:id/sessions', authenticate, requireWorkspaceRole('view:analytics'), async (req: AuthRequest, res: Response) => {
-  try {
     const wsRow = await pool.query('SELECT owner_id FROM workspaces WHERE id = $1', [req.params.id]);
     if (!wsRow.rows.length) { res.status(404).json({ error: 'workspace not found' }); return; }
-    const ownerId: number = wsRow.rows[0].owner_id;
+    const ownerId: string = wsRow.rows[0].owner_id;
+    const keys = await workspaceStreamKeys(req.params.id);
     const lim = Math.min(parseInt((req.query.limit as string) ?? '10', 10) || 10, 50);
     const { rows } = await pool.query(
       `SELECT id, stream_key, started_at, ended_at,
               EXTRACT(EPOCH FROM (COALESCE(ended_at, NOW()) - started_at))::int AS duration_secs
-       FROM stream_sessions WHERE user_id = $1
-       ORDER BY started_at DESC LIMIT $2`,
-      [ownerId, lim]
+       FROM stream_sessions WHERE stream_key = ANY($1) OR user_id = $2
+       ORDER BY started_at DESC LIMIT $3`,
+      [keys, ownerId, lim]
     );
     res.json(rows);
-  } catch (err) { throw err; }
 });
 
 router.post('/:id/script', authenticate, requireWorkspaceRole('manage:content'), async (req: AuthRequest, res: Response) => {
@@ -859,20 +870,24 @@ router.delete('/:id/chatcmds/:cid', authenticate, requireWorkspaceRole('manage:c
   res.status(204).end();
 });
 
+async function workspaceStreamKeys(workspaceId: string): Promise<string[]> {
+  const { rows } = await pool.query<{ key_value: string }>(
+    'SELECT key_value FROM stream_keys WHERE workspace_id = $1 ORDER BY id',
+    [workspaceId]
+  );
+  return rows.map(r => r.key_value);
+}
+
 // ── Viewer Q&A ─────────────────────────────────────────────
 
 router.get('/:id/qa', authenticate, requireWorkspaceRole('moderate:chat'), async (req: AuthRequest, res: Response) => {
-  const ws = await pool.query(`SELECT stream_keys.key FROM workspaces
-    JOIN workspace_stream_keys wssk ON wssk.workspace_id = workspaces.id
-    JOIN stream_keys ON stream_keys.id = wssk.stream_key_id
-    WHERE workspaces.id=$1 LIMIT 1`, [req.params.id]);
-  const streamKey = ws.rows[0]?.key;
-  if (!streamKey) { res.json([]); return; }
+  const keys = await workspaceStreamKeys(req.params.id);
+  if (!keys.length) { res.json([]); return; }
   const { rows } = await pool.query(
     `SELECT id, display_name, question, answered, pinned, created_at
-     FROM viewer_questions WHERE stream_key=$1
+     FROM viewer_questions WHERE stream_key = ANY($1)
      ORDER BY pinned DESC, answered ASC, created_at DESC LIMIT 50`,
-    [streamKey]
+    [keys]
   );
   res.json(rows);
 });
@@ -880,12 +895,12 @@ router.get('/:id/qa', authenticate, requireWorkspaceRole('moderate:chat'), async
 router.patch('/:id/qa/:qid', authenticate, requireWorkspaceRole('moderate:chat'), async (req: AuthRequest, res: Response) => {
   const { answered, pinned } = req.body as { answered?: boolean; pinned?: boolean };
   const updates: string[] = [];
-  const vals: unknown[] = [req.params.qid];
+  const vals: unknown[] = [req.params.qid, await workspaceStreamKeys(req.params.id)];
   if (answered !== undefined) { updates.push(`answered=$${vals.length + 1}`); vals.push(answered); }
   if (pinned !== undefined) { updates.push(`pinned=$${vals.length + 1}`); vals.push(pinned); }
   if (!updates.length) { res.status(400).json({ error: 'nothing to update' }); return; }
   const { rows } = await pool.query(
-    `UPDATE viewer_questions SET ${updates.join(',')} WHERE id=$1 RETURNING *`,
+    `UPDATE viewer_questions SET ${updates.join(',')} WHERE id=$1 AND stream_key = ANY($2) RETURNING *`,
     vals
   );
   if (!rows.length) { res.status(404).json({ error: 'not found' }); return; }
@@ -895,46 +910,43 @@ router.patch('/:id/qa/:qid', authenticate, requireWorkspaceRole('moderate:chat')
 // ── Polls ──────────────────────────────────────────────────
 
 router.get('/:id/polls', authenticate, requireWorkspaceRole('moderate:chat'), async (req: AuthRequest, res: Response) => {
-  const ws = await pool.query(`SELECT stream_keys.key FROM workspaces
-    JOIN workspace_stream_keys wssk ON wssk.workspace_id = workspaces.id
-    JOIN stream_keys ON stream_keys.id = wssk.stream_key_id
-    WHERE workspaces.id=$1 LIMIT 1`, [req.params.id]);
-  const streamKey = ws.rows[0]?.key;
-  if (!streamKey) { res.json([]); return; }
+  const keys = await workspaceStreamKeys(req.params.id);
+  if (!keys.length) { res.json([]); return; }
   const { rows } = await pool.query(
     `SELECT p.id, p.question, p.options, p.closed, p.created_at,
-       json_agg(json_build_object('option_idx', v.option_idx, 'cnt', COUNT(v.id))) FILTER (WHERE v.id IS NOT NULL) AS votes
+       (SELECT json_agg(json_build_object('option_idx', t.option_idx, 'cnt', t.cnt))
+        FROM (SELECT option_idx, COUNT(*) AS cnt FROM poll_votes WHERE poll_id = p.id GROUP BY option_idx) t
+       ) AS votes
      FROM stream_polls p
-     LEFT JOIN poll_votes v ON v.poll_id = p.id
-     WHERE p.stream_key=$1
-     GROUP BY p.id ORDER BY p.created_at DESC LIMIT 20`,
-    [streamKey]
+     WHERE p.stream_key = ANY($1)
+     ORDER BY p.created_at DESC LIMIT 20`,
+    [keys]
   );
   res.json(rows);
 });
 
-router.post('/:id/polls', authenticate, requireWorkspaceRole('manage:content'), async (req: AuthRequest, res: Response) => {
-  const ws = await pool.query(`SELECT stream_keys.key, workspaces.owner_id FROM workspaces
-    JOIN workspace_stream_keys wssk ON wssk.workspace_id = workspaces.id
-    JOIN stream_keys ON stream_keys.id = wssk.stream_key_id
-    WHERE workspaces.id=$1 LIMIT 1`, [req.params.id]);
-  if (!ws.rows.length) { res.status(404).json({ error: 'not found' }); return; }
+router.post('/:id/polls', authenticate, requireWorkspaceRole('manage:polls'), async (req: AuthRequest, res: Response) => {
+  const keys = await workspaceStreamKeys(req.params.id);
+  if (!keys.length) { res.status(404).json({ error: 'Workspace has no stream key' }); return; }
   const { question, options } = req.body as { question?: string; options?: string[] };
   if (!question?.trim() || !Array.isArray(options) || options.length < 2) {
     res.status(400).json({ error: 'question and at least 2 options required' }); return;
   }
+  const cleanOpts = options.map((o: string) => o.trim()).filter(Boolean).slice(0, 4);
+  if (cleanOpts.length < 2) { res.status(400).json({ error: 'at least 2 non-empty options required' }); return; }
+  await pool.query(`UPDATE stream_polls SET closed=true WHERE stream_key=$1 AND closed=false`, [keys[0]]);
   const { rows } = await pool.query(
-    `INSERT INTO stream_polls (stream_key, user_id, question, options)
-     VALUES ($1, $2, $3, $4) RETURNING *`,
-    [ws.rows[0].key, ws.rows[0].owner_id, question.trim(), options.map((o: string) => o.trim())]
+    `INSERT INTO stream_polls (stream_key, user_id, workspace_id, question, options)
+     VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+    [keys[0], req.user!.id, req.params.id, question.trim(), cleanOpts]
   );
   res.status(201).json(rows[0]);
 });
 
-router.patch('/:id/polls/:pid/close', authenticate, requireWorkspaceRole('manage:content'), async (req: AuthRequest, res: Response) => {
+router.patch('/:id/polls/:pid/close', authenticate, requireWorkspaceRole('manage:polls'), async (req: AuthRequest, res: Response) => {
   const { rows } = await pool.query(
-    `UPDATE stream_polls SET closed=true WHERE id=$1 RETURNING *`,
-    [req.params.pid]
+    `UPDATE stream_polls SET closed=true WHERE id=$1 AND stream_key = ANY($2) RETURNING *`,
+    [req.params.pid, await workspaceStreamKeys(req.params.id)]
   );
   if (!rows.length) { res.status(404).json({ error: 'not found' }); return; }
   res.json(rows[0]);
@@ -943,22 +955,18 @@ router.patch('/:id/polls/:pid/close', authenticate, requireWorkspaceRole('manage
 // ── Raids ──────────────────────────────────────────────────
 
 router.get('/:id/raids', authenticate, requireWorkspaceRole('view:analytics'), async (req: AuthRequest, res: Response) => {
-  const ws = await pool.query(`SELECT stream_keys.key FROM workspaces
-    JOIN workspace_stream_keys wssk ON wssk.workspace_id = workspaces.id
-    JOIN stream_keys ON stream_keys.id = wssk.stream_key_id
-    WHERE workspaces.id=$1 LIMIT 1`, [req.params.id]);
-  const streamKey = ws.rows[0]?.key;
-  if (!streamKey) { res.json({ incoming: [], outgoing: [] }); return; }
+  const keys = await workspaceStreamKeys(req.params.id);
+  if (!keys.length) { res.json({ incoming: [], outgoing: [] }); return; }
   const [inc, out] = await Promise.all([
     pool.query(
       `SELECT id, from_stream_key, viewer_count, message, sent_at
-       FROM raids WHERE to_stream_key=$1 ORDER BY sent_at DESC LIMIT 20`,
-      [streamKey]
+       FROM raids WHERE to_stream_key = ANY($1) ORDER BY sent_at DESC LIMIT 20`,
+      [keys]
     ),
     pool.query(
       `SELECT id, to_stream_key, viewer_count, message, sent_at
-       FROM raids WHERE from_stream_key=$1 ORDER BY sent_at DESC LIMIT 20`,
-      [streamKey]
+       FROM raids WHERE from_stream_key = ANY($1) ORDER BY sent_at DESC LIMIT 20`,
+      [keys]
     ),
   ]);
   res.json({ incoming: inc.rows, outgoing: out.rows });
