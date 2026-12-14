@@ -319,6 +319,35 @@ app.get('/api/mediamtx/thumb/:pathName', async (req, res) => {
   } catch { res.status(502).end(); }
 });
 
+// Public discover feed — live & recently-live streams with guest channel counts
+app.get('/api/discover', async (_req, res) => {
+  const pool = new (require('pg').Pool)({ connectionString: process.env.DATABASE_URL });
+  try {
+    const { rows } = await pool.query(`
+      SELECT
+        ss.stream_key,
+        ss.started_at,
+        ss.ended_at,
+        u.username,
+        (SELECT COUNT(*) FROM stage_participants sp
+          WHERE sp.stream_key = ss.stream_key AND sp.status = 'on_stage') AS guest_count
+      FROM stream_sessions ss
+      LEFT JOIN users u ON u.id = ss.user_id
+      WHERE ss.started_at > NOW() - INTERVAL '24 hours'
+      ORDER BY ss.ended_at NULLS FIRST, ss.started_at DESC
+      LIMIT 20
+    `);
+    res.json(rows.map((r: Record<string, unknown>) => ({
+      stream_key: r.stream_key,
+      started_at: r.started_at,
+      live: r.ended_at === null,
+      username: r.username ?? 'Unknown',
+      guest_count: parseInt(String(r.guest_count), 10) || 0,
+    })));
+  } catch { res.json([]); }
+  finally { pool.end(); }
+});
+
 // Restream worker file download
 app.get('/api/restream-worker/download', (_req, res) => {
   const workerPath = path.join(__dirname, '../../workers/restream.ts');
