@@ -466,6 +466,7 @@ type OverviewData = {
 };
 
 type UpcomingRoom = { id: string; title: string; scheduled_at: string; guest_count?: number };
+type FanoutStats = { total: number; live: number; reach: number };
 
 function formatStartingIn(scheduledAt: string): { label: string; pulsing: boolean } {
   const ms = new Date(scheduledAt).getTime() - Date.now();
@@ -481,6 +482,7 @@ function OverviewPage() {
   const { workspace } = useWorkspace();
   const [data, setData] = useState<OverviewData>({ analytics: null, liveStatus: null, audit: [], posts: [] });
   const [upcomingRooms, setUpcomingRooms] = useState<UpcomingRoom[]>([]);
+  const [fanout, setFanout] = useState<FanoutStats | null>(null);
 
   useEffect(() => {
     if (!workspace) return;
@@ -491,7 +493,8 @@ function OverviewPage() {
       workspaceApi(`/workspaces/${id}/audit`),
       workspaceApi(`/workspaces/${id}/videoposts`),
       workspaceApi(`/workspaces/${id}/rooms?upcoming=true&limit=3`),
-    ]).then(([ana, live, aud, posts, rooms]) => {
+      workspaceApi(`/workspaces/${id}/destinations`),
+    ]).then(([ana, live, aud, posts, rooms, dests]) => {
       setData({
         analytics: ana.status === 'fulfilled' && ana.value?.revenue ? ana.value : null,
         liveStatus: live.status === 'fulfilled' ? live.value : null,
@@ -500,6 +503,15 @@ function OverviewPage() {
       });
       if (rooms.status === 'fulfilled' && Array.isArray(rooms.value)) {
         setUpcomingRooms(rooms.value);
+      }
+      if (dests.status === 'fulfilled' && Array.isArray(dests.value)) {
+        const ds = dests.value as Destination[];
+        const liveDests = ds.filter(d => d.enabled);
+        setFanout({
+          total: ds.length,
+          live: liveDests.length,
+          reach: liveDests.reduce((sum, d) => sum + (d.reach || 0), 0),
+        });
       }
     });
   }, [workspace?.id]);
@@ -543,6 +555,22 @@ function OverviewPage() {
         <StatCard label="Video Posts" value={analytics ? String(analytics.content.post_count) : '—'} />
         {liveStatus && <StatCard label="Stream Status" value={liveStatus.live ? '🔴 LIVE' : '⚫ Offline'} color={liveStatus.live ? C.crimson : C.dim} />}
       </div>
+
+      {/* Fanout summary strip */}
+      {fanout && fanout.total > 0 && (
+        <div style={s({ display: 'flex', gap: 8, marginBottom: 24, flexWrap: 'wrap' })}>
+          {[
+            { label: 'Destinations', value: String(fanout.total), color: C.dim },
+            { label: 'Live Now', value: String(fanout.live), color: fanout.live > 0 ? C.crimson : C.muted },
+            { label: 'Combined Reach', value: fanout.reach > 0 ? fanout.reach.toLocaleString() : '—', color: fanout.reach > 0 ? C.sky : C.muted },
+          ].map(stat => (
+            <div key={stat.label} style={s({ flex: 1, minWidth: 100, background: C.bg2, border: `1px solid ${C.border}`, borderTop: `2px solid ${stat.color}`, borderRadius: 8, padding: '8px 12px' })}>
+              <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, letterSpacing: '0.1em', textTransform: 'uppercase', color: C.dim, marginBottom: 4 })}>{stat.label}</div>
+              <div style={s({ fontFamily: 'Bebas Neue,sans-serif', fontSize: 22, color: stat.color, lineHeight: 1 })}>{stat.value}</div>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Upcoming rooms strip */}
       {upcomingRooms.length > 0 && (
@@ -1251,6 +1279,25 @@ const PLATFORM_ICONS: Record<string, string> = {
   twitter: '🐦', kick: '🟢', custom: '📡',
 };
 
+const SPARK_SAMPLES = 20;
+
+function DestSparkline({ history }: { history: number[] }) {
+  const W = 56, H = 16, PAD = 1;
+  const pts = history.slice(-SPARK_SAMPLES);
+  if (pts.length < 2) return <svg width={W} height={H} />;
+  const xs = pts.map((_, i) => PAD + (i / (pts.length - 1)) * (W - PAD * 2));
+  const ys = pts.map(v => v > 0.5 ? PAD + 1 : H - PAD - 1);
+  const polyline = xs.map((x, i) => `${x},${ys[i]}`).join(' ');
+  const hasFlap = pts.some(v => v < 0.5) && pts.some(v => v > 0.5);
+  const color = hasFlap ? C.amber : (pts[pts.length - 1] > 0.5 ? C.emerald : C.crimson);
+  return (
+    <svg width={W} height={H} style={{ display: 'block', flexShrink: 0 }}>
+      <polyline points={polyline} fill="none" stroke={color} strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" opacity={0.8} />
+      <circle cx={xs[xs.length - 1]} cy={ys[ys.length - 1]} r={2} fill={color} />
+    </svg>
+  );
+}
+
 function DestinationsCard({ workspaceId }: { workspaceId: string; streamKeys: string[] }) {
   const [dests, setDests] = useState<Destination[]>([]);
   const [showAdd, setShowAdd] = useState(false);
@@ -1258,11 +1305,35 @@ function DestinationsCard({ workspaceId }: { workspaceId: string; streamKeys: st
   const [form, setForm] = useState({ label: '', platform: 'twitch', streamKey: '', rtmpUrl: '', rtmpKey: '' });
   const [saving, setSaving] = useState(false);
   const [streamKeys, setStreamKeys] = useState<{ key_value: string; label: string }[]>([]);
+  const [healthHistory, setHealthHistory] = useState<Record<string, number[]>>({});
+  const [thumbErr, setThumbErr] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     if (!workspaceId) return;
     workspaceApi(`/workspaces/${workspaceId}/destinations`).then(r => Array.isArray(r) ? setDests(r) : null).catch(() => null);
     workspaceApi(`/workspaces/${workspaceId}/streamkeys`).then(r => Array.isArray(r) ? setStreamKeys(r) : null).catch(() => null);
+  }, [workspaceId]);
+
+  // Health poll — record enabled state every 5s as a proxy for stream health
+  useEffect(() => {
+    if (!workspaceId) return;
+    const id = setInterval(() => {
+      workspaceApi(`/workspaces/${workspaceId}/destinations`)
+        .then(r => {
+          if (!Array.isArray(r)) return;
+          setDests(r);
+          setHealthHistory(prev => {
+            const next = { ...prev };
+            (r as Destination[]).forEach(d => {
+              const cur = next[d.id] ?? [];
+              next[d.id] = [...cur, d.enabled ? 1 : 0].slice(-SPARK_SAMPLES);
+            });
+            return next;
+          });
+        })
+        .catch(() => null);
+    }, 5_000);
+    return () => clearInterval(id);
   }, [workspaceId]);
 
   async function toggle(d: Destination) {
@@ -1337,24 +1408,41 @@ function DestinationsCard({ workspaceId }: { workspaceId: string; streamKeys: st
         {dests.length === 0 && !showAdd
           ? <EmptyState icon="📡" text="Add a destination to restream to Twitch, YouTube, etc." />
           : dests.map(d => (
-            <div key={d.id} style={s({ display: 'flex', alignItems: 'center', gap: 7, padding: '5px 4px', borderBottom: `1px solid ${C.border}` })}>
-              <span style={{ fontSize: 14 }}>{PLATFORM_ICONS[d.platform] ?? '📡'}</span>
-              <div style={s({ flex: 1, minWidth: 0 })}>
-                <div style={s({ fontSize: 11, fontWeight: 600, color: C.snow, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' })}>{d.label}</div>
-                <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: C.muted })}>{d.platform} · {d.stream_key?.slice(0, 8)}…</div>
+            <div key={d.id} style={s({ display: 'flex', flexDirection: 'column', gap: 4, padding: '6px 4px', borderBottom: `1px solid ${C.border}` })}>
+              {/* Main row */}
+              <div style={s({ display: 'flex', alignItems: 'center', gap: 7 })}>
+                {/* Live thumbnail */}
+                {d.enabled && !thumbErr[d.id] && d.stream_key && (
+                  <img
+                    src={`/api/mediamtx/thumb/${d.stream_key}?t=${Math.floor(Date.now() / 5000)}`}
+                    onError={() => setThumbErr(e => ({ ...e, [d.id]: true }))}
+                    alt=""
+                    style={{ width: 54, height: 30, objectFit: 'cover', borderRadius: 3, border: `1px solid ${C.border}`, flexShrink: 0, background: C.bg3 }}
+                  />
+                )}
+                <span style={{ fontSize: 14, flexShrink: 0 }}>{PLATFORM_ICONS[d.platform] ?? '📡'}</span>
+                <div style={s({ flex: 1, minWidth: 0 })}>
+                  <div style={s({ fontSize: 11, fontWeight: 600, color: C.snow, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' })}>{d.label}</div>
+                  <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: C.muted })}>{d.platform} · {d.stream_key?.slice(0, 8)}…</div>
+                </div>
+                {d.reach > 0 && <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: C.sky })}>{(d.reach / 1000).toFixed(0)}K</span>}
+                <button
+                  onClick={() => toggle(d)}
+                  disabled={toggling === d.id}
+                  style={s({
+                    fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, padding: '2px 8px', borderRadius: 3,
+                    border: `1px solid ${d.enabled ? C.emerald : C.border}`,
+                    background: d.enabled ? `${C.emerald}18` : 'transparent',
+                    color: d.enabled ? C.emerald : C.muted, cursor: 'pointer',
+                  })}
+                >{toggling === d.id ? '…' : d.enabled ? '● Live' : '○ Off'}</button>
+                <button onClick={() => deleteDest(d.id)} style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, padding: '2px 5px', borderRadius: 3, border: `1px solid ${C.border}`, background: 'transparent', color: C.muted, cursor: 'pointer' })}>✕</button>
               </div>
-              {d.reach > 0 && <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: C.sky })}>{(d.reach / 1000).toFixed(0)}K</span>}
-              <button
-                onClick={() => toggle(d)}
-                disabled={toggling === d.id}
-                style={s({
-                  fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, padding: '2px 8px', borderRadius: 3,
-                  border: `1px solid ${d.enabled ? C.emerald : C.border}`,
-                  background: d.enabled ? `${C.emerald}18` : 'transparent',
-                  color: d.enabled ? C.emerald : C.muted, cursor: 'pointer',
-                })}
-              >{toggling === d.id ? '…' : d.enabled ? '● Live' : '○ Off'}</button>
-              <button onClick={() => deleteDest(d.id)} style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, padding: '2px 5px', borderRadius: 3, border: `1px solid ${C.border}`, background: 'transparent', color: C.muted, cursor: 'pointer' })}>✕</button>
+              {/* Sparkline row */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span style={{ fontFamily: 'IBM Plex Mono,monospace', fontSize: 7, color: C.muted }}>health</span>
+                <DestSparkline history={healthHistory[d.id] ?? [d.enabled ? 1 : 0]} />
+              </div>
             </div>
           ))
         }
@@ -1705,13 +1793,38 @@ function SettingsPage() {
           </div>
 
           {/* OBS setup hint */}
-          <div style={s({ background: 'rgba(56,196,245,0.06)', border: `1px solid rgba(56,196,245,0.2)`, borderRadius: 8, padding: '12px 14px' })}>
+          <div style={s({ background: 'rgba(56,196,245,0.06)', border: `1px solid rgba(56,196,245,0.2)`, borderRadius: 8, padding: '12px 14px', marginBottom: 24 })}>
             <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: C.sky, letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: 6 })}>OBS / Streaming Software Setup</div>
             <div style={s({ fontSize: 12, color: C.dim, lineHeight: 1.6 })}>
               In OBS: <strong style={{ color: C.ghost }}>Settings → Stream</strong> → Service: <strong style={{ color: C.ghost }}>Custom</strong><br />
               Server: <code style={{ fontFamily: 'IBM Plex Mono,monospace', color: C.sky }}>{RTMP_HOST}</code><br />
               Stream Key: paste your key above (keep it secret)
             </div>
+          </div>
+
+          {/* Restream worker */}
+          <SectionTitle>Restream Worker</SectionTitle>
+          <div style={s({ background: 'rgba(139,92,246,0.06)', border: `1px solid rgba(139,92,246,0.25)`, borderRadius: 8, padding: '14px 16px' })}>
+            <div style={s({ fontSize: 12, color: C.dim, lineHeight: 1.6, marginBottom: 12 })}>
+              The restream worker runs on your VPS alongside MediaMTX and pushes your live stream to all enabled destinations via FFmpeg.
+            </div>
+            <div style={s({ background: C.bg3, borderRadius: 5, padding: '8px 10px', marginBottom: 12 })}>
+              <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: C.muted, marginBottom: 4, letterSpacing: '0.08em' })}>PM2 START COMMAND</div>
+              <code style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 10, color: C.violet, display: 'block' })}>
+                pm2 start &quot;npx ts-node server/workers/restream.ts&quot; --name restream-worker
+              </code>
+            </div>
+            <a
+              href="/api/restream-worker/download"
+              download="restream-worker.ts"
+              style={s({
+                display: 'inline-flex', alignItems: 'center', gap: 7,
+                fontFamily: 'IBM Plex Mono,monospace', fontSize: 11, fontWeight: 600,
+                padding: '8px 16px', borderRadius: 6,
+                background: 'rgba(139,92,246,0.14)', border: `1px solid rgba(139,92,246,0.4)`,
+                color: C.violet, textDecoration: 'none', cursor: 'pointer',
+              })}
+            >⬇ Download restream-worker.ts</a>
           </div>
         </>
       )}

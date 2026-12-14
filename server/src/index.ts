@@ -305,6 +305,28 @@ app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString(), version: '2.0.0' });
 });
 
+// MediaMTX thumbnail proxy — streams a JPEG snapshot of the named path
+app.get('/api/mediamtx/thumb/:pathName', async (req, res) => {
+  const apiUrl = process.env.MEDIAMTX_API_URL ?? 'http://localhost:9997';
+  const target = `${apiUrl}/v3/paths/${encodeURIComponent(req.params.pathName)}/thumbnail`;
+  try {
+    const r = await fetch(target);
+    if (!r.ok) { res.status(502).end(); return; }
+    const buf = await r.arrayBuffer();
+    res.set('Content-Type', r.headers.get('content-type') ?? 'image/jpeg');
+    res.set('Cache-Control', 'no-store');
+    res.send(Buffer.from(buf));
+  } catch { res.status(502).end(); }
+});
+
+// Restream worker file download
+app.get('/api/restream-worker/download', (_req, res) => {
+  const workerPath = path.join(__dirname, '../../workers/restream.ts');
+  res.download(workerPath, 'restream-worker.ts', err => {
+    if (err) res.status(404).json({ error: 'Worker file not found' });
+  });
+});
+
 if (process.env.NODE_ENV === 'production') {
   app.get('*', (_req, res) => {
     res.sendFile(path.join(__dirname, '../public/index.html'));
