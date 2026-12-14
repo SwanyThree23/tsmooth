@@ -504,6 +504,15 @@ function timeAgo(iso: string): string {
   return `${Math.floor(secs / 86400)}d ago`;
 }
 
+type StreamGoal = { id: string; title: string; target_cents: number; raised_cents: number; active: boolean };
+type ChatCommand = { id: string; trigger: string; response: string };
+type ViewerQuestion = { id: string; display_name: string; question: string; answered: boolean; pinned: boolean; created_at: string };
+type StreamPoll = {
+  id: string; question: string; options: string[]; closed: boolean; created_at: string;
+  votes: { option_idx: number; cnt: string }[] | null;
+};
+type Raid = { id: string; from_stream_key?: string; to_stream_key?: string; viewer_count: number; message?: string; sent_at: string };
+
 function OverviewPage() {
   const { workspace } = useWorkspace();
   const [data, setData] = useState<OverviewData>({ analytics: null, liveStatus: null, audit: [], posts: [] });
@@ -780,7 +789,7 @@ function OverviewPage() {
   );
 }
 
-const DEFAULT_CARDS = { preview: true, chat: true, activity: true, health: true, stage: true, destinations: false };
+const DEFAULT_CARDS = { preview: true, chat: true, activity: true, health: true, stage: true, destinations: false, goals: false, qa: false, polls: false };
 
 type ArrivalToast = { id: number; name: string; event: string; color: string };
 
@@ -861,7 +870,7 @@ function LiveControlPage() {
     });
   }
 
-  const CARD_ICONS: Record<string, string> = { preview: '▶', chat: '💬', activity: '⚡', health: '📡', stage: '🎙', destinations: '📡' };
+  const CARD_ICONS: Record<string, string> = { preview: '▶', chat: '💬', activity: '⚡', health: '📡', stage: '🎙', destinations: '📡', goals: '🎯', qa: '❓', polls: '📊' };
 
   return (
     <div style={s({ padding: 16, display: 'flex', flexDirection: 'column', gap: 10, height: '100%', overflow: 'hidden', position: 'relative' })}>
@@ -948,6 +957,207 @@ function LiveControlPage() {
         {cards.health && <HealthCard live={liveStatus.live} startedAt={liveStatus.started_at} streamKey={liveStatus.stream_key} />}
         {cards.stage && can('moderate:chat') && <StageCard streamKey={liveStatus.stream_key} workspaceId={workspace?.id ?? ''} />}
         {cards.destinations && can('manage:destinations') && <DestinationsCard workspaceId={workspace?.id ?? ''} streamKeys={[]} />}
+        {cards.goals && workspace && <GoalsCard workspaceId={workspace.id} />}
+        {cards.qa && workspace && can('moderate:chat') && <QACard workspaceId={workspace.id} />}
+        {cards.polls && workspace && can('manage:content') && <PollsCard workspaceId={workspace.id} />}
+      </div>
+    </div>
+  );
+}
+
+// ── Goals card ───────────────────────────────────────────
+
+function GoalsCard({ workspaceId }: { workspaceId: string }) {
+  const [goals, setGoals] = useState<StreamGoal[]>([]);
+
+  useEffect(() => {
+    workspaceApi(`/workspaces/${workspaceId}/goals`)
+      .then(d => { if (Array.isArray(d)) setGoals(d.filter((g: StreamGoal) => g.active)); })
+      .catch(() => null);
+  }, [workspaceId]);
+
+  return (
+    <div style={{ ...moduleCard }}>
+      <CardLabel>🎯 Goals</CardLabel>
+      {goals.length === 0 ? (
+        <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <span style={{ fontFamily: 'IBM Plex Mono,monospace', fontSize: 10, color: C.muted }}>No active goals — add one in Settings</span>
+        </div>
+      ) : (
+        <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 10, padding: '4px 0' }}>
+          {goals.map(goal => {
+            const pct = Math.min(100, Math.round((goal.raised_cents / goal.target_cents) * 100));
+            return (
+              <div key={goal.id}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                  <span style={{ fontFamily: 'DM Sans,sans-serif', fontSize: 11, color: C.snow }}>{goal.title}</span>
+                  <span style={{ fontFamily: 'IBM Plex Mono,monospace', fontSize: 10, color: C.gold }}>{pct}%</span>
+                </div>
+                <div style={{ background: C.bg3, borderRadius: 4, height: 6, overflow: 'hidden' }}>
+                  <div style={{ width: `${pct}%`, height: '100%', background: pct >= 100 ? C.emerald : C.gold, borderRadius: 4, transition: 'width 0.5s ease' }} />
+                </div>
+                <div style={{ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: C.dim, marginTop: 3 }}>
+                  ${(goal.raised_cents / 100).toFixed(2)} / ${(goal.target_cents / 100).toFixed(2)}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Q&A card ─────────────────────────────────────────────
+
+function QACard({ workspaceId }: { workspaceId: string }) {
+  const [questions, setQuestions] = useState<ViewerQuestion[]>([]);
+
+  useEffect(() => {
+    const load = () => workspaceApi(`/workspaces/${workspaceId}/qa`)
+      .then(d => { if (Array.isArray(d)) setQuestions(d); })
+      .catch(() => null);
+    load();
+    const id = setInterval(load, 8000);
+    return () => clearInterval(id);
+  }, [workspaceId]);
+
+  async function toggle(q: ViewerQuestion, field: 'answered' | 'pinned') {
+    const updated = await workspaceApi(`/workspaces/${workspaceId}/qa/${q.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ [field]: !q[field] }),
+    }).catch(() => null);
+    if (updated) setQuestions(prev => prev.map(x => x.id === updated.id ? updated : x));
+  }
+
+  const sorted = [...questions].sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
+
+  return (
+    <div style={{ ...moduleCard }}>
+      <CardLabel>❓ Viewer Q&A <span style={{ marginLeft: 6, fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: C.dim }}>{questions.filter(q => !q.answered).length} new</span></CardLabel>
+      {sorted.length === 0 ? (
+        <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <span style={{ fontFamily: 'IBM Plex Mono,monospace', fontSize: 10, color: C.muted }}>No questions yet</span>
+        </div>
+      ) : (
+        <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6, padding: '2px 0' }}>
+          {sorted.map(q => (
+            <div key={q.id} style={{
+              background: q.pinned ? `${C.gold}10` : C.bg3,
+              border: `1px solid ${q.pinned ? C.goldDim : C.border}`,
+              borderRadius: 6, padding: '7px 10px',
+              opacity: q.answered ? 0.5 : 1,
+            }}>
+              <div style={{ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: q.pinned ? C.gold : C.sky, marginBottom: 3 }}>{q.display_name} · {timeAgo(q.created_at)}</div>
+              <div style={{ fontSize: 12, color: C.snow, lineHeight: 1.3 }}>{q.question}</div>
+              <div style={{ display: 'flex', gap: 5, marginTop: 5 }}>
+                <button onClick={() => toggle(q, 'pinned')} style={{ background: 'none', border: `1px solid ${C.border}`, borderRadius: 4, fontSize: 9, color: q.pinned ? C.gold : C.dim, cursor: 'pointer', padding: '1px 6px' }}>{q.pinned ? '📌 Unpin' : '📌 Pin'}</button>
+                <button onClick={() => toggle(q, 'answered')} style={{ background: 'none', border: `1px solid ${C.border}`, borderRadius: 4, fontSize: 9, color: q.answered ? C.emerald : C.dim, cursor: 'pointer', padding: '1px 6px' }}>{q.answered ? '✓ Done' : '✓ Mark answered'}</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Polls card ───────────────────────────────────────────
+
+function PollsCard({ workspaceId }: { workspaceId: string }) {
+  const [polls, setPolls] = useState<StreamPoll[]>([]);
+  const [creating, setCreating] = useState(false);
+  const [q, setQ] = useState('');
+  const [opts, setOpts] = useState(['', '']);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    const load = () => workspaceApi(`/workspaces/${workspaceId}/polls`)
+      .then(d => { if (Array.isArray(d)) setPolls(d); })
+      .catch(() => null);
+    load();
+    const id = setInterval(load, 6000);
+    return () => clearInterval(id);
+  }, [workspaceId]);
+
+  async function createPoll() {
+    const validOpts = opts.map(o => o.trim()).filter(Boolean);
+    if (!q.trim() || validOpts.length < 2) return;
+    setSaving(true);
+    const p = await workspaceApi(`/workspaces/${workspaceId}/polls`, {
+      method: 'POST',
+      body: JSON.stringify({ question: q.trim(), options: validOpts }),
+    }).catch(() => null);
+    if (p) { setPolls(prev => [p, ...prev]); setCreating(false); setQ(''); setOpts(['', '']); }
+    setSaving(false);
+  }
+
+  async function closePoll(id: string) {
+    const updated = await workspaceApi(`/workspaces/${workspaceId}/polls/${id}/close`, { method: 'PATCH' }).catch(() => null);
+    if (updated) setPolls(prev => prev.map(p => p.id === id ? { ...p, closed: true } : p));
+  }
+
+  const activePoll = polls.find(p => !p.closed);
+
+  return (
+    <div style={{ ...moduleCard }}>
+      <CardLabel>📊 Live Poll
+        <button onClick={() => setCreating(c => !c)} style={{ marginLeft: 'auto', background: 'none', border: `1px solid ${C.goldDim}`, borderRadius: 4, color: C.gold, fontSize: 9, padding: '1px 7px', cursor: 'pointer' }}>
+          {creating ? '✕ Cancel' : '+ New'}
+        </button>
+      </CardLabel>
+      <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {creating && (
+          <div style={{ background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 6, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <input value={q} onChange={e => setQ(e.target.value)} placeholder="Poll question…" style={{ background: C.bg2, border: `1px solid ${C.border}`, borderRadius: 4, padding: '5px 8px', color: C.snow, fontSize: 11, width: '100%', boxSizing: 'border-box' }} />
+            {opts.map((o, i) => (
+              <div key={i} style={{ display: 'flex', gap: 4 }}>
+                <input value={o} onChange={e => setOpts(prev => prev.map((v, j) => j === i ? e.target.value : v))} placeholder={`Option ${i + 1}`} style={{ flex: 1, background: C.bg2, border: `1px solid ${C.border}`, borderRadius: 4, padding: '4px 7px', color: C.snow, fontSize: 10 }} />
+                {opts.length > 2 && <button onClick={() => setOpts(p => p.filter((_, j) => j !== i))} style={{ background: 'none', border: `1px solid ${C.border}`, borderRadius: 4, color: C.crimson, fontSize: 9, padding: '0 5px', cursor: 'pointer' }}>✕</button>}
+              </div>
+            ))}
+            {opts.length < 4 && <button onClick={() => setOpts(p => [...p, ''])} style={{ background: 'none', border: `1px solid ${C.border}`, borderRadius: 4, color: C.dim, fontSize: 9, padding: '2px 8px', cursor: 'pointer', alignSelf: 'flex-start' }}>+ Option</button>}
+            <button onClick={createPoll} disabled={saving} style={{ background: C.gold, border: 'none', borderRadius: 4, color: C.bg0, fontSize: 10, padding: '5px 12px', cursor: 'pointer', fontWeight: 600, alignSelf: 'flex-start' }}>
+              {saving ? 'Launching…' : 'Launch Poll'}
+            </button>
+          </div>
+        )}
+        {polls.length === 0 && !creating && (
+          <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <span style={{ fontFamily: 'IBM Plex Mono,monospace', fontSize: 10, color: C.muted }}>No polls yet</span>
+          </div>
+        )}
+        {polls.map(poll => {
+          const totalVotes = (poll.votes ?? []).reduce((s, v) => s + parseInt(String(v.cnt), 10), 0);
+          return (
+            <div key={poll.id} style={{ background: C.bg3, border: `1px solid ${poll.closed ? C.border : C.goldDim}`, borderRadius: 6, padding: '8px 10px' }}>
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6, marginBottom: 6 }}>
+                <span style={{ flex: 1, fontSize: 11, color: C.snow, lineHeight: 1.3 }}>{poll.question}</span>
+                {!poll.closed && poll.id === activePoll?.id && (
+                  <button onClick={() => closePoll(poll.id)} style={{ background: 'none', border: `1px solid ${C.border}`, borderRadius: 4, color: C.crimson, fontSize: 8, padding: '1px 6px', cursor: 'pointer', flexShrink: 0 }}>End</button>
+                )}
+                {poll.closed && <span style={{ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: C.dim }}>ENDED</span>}
+              </div>
+              {poll.options.map((opt, idx) => {
+                const v = (poll.votes ?? []).find(x => x.option_idx === idx);
+                const cnt = v ? parseInt(String(v.cnt), 10) : 0;
+                const pct = totalVotes > 0 ? Math.round((cnt / totalVotes) * 100) : 0;
+                return (
+                  <div key={idx} style={{ marginBottom: 4 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, color: C.ghost, marginBottom: 2 }}>
+                      <span>{opt}</span>
+                      <span style={{ fontFamily: 'IBM Plex Mono,monospace', color: C.gold }}>{pct}%</span>
+                    </div>
+                    <div style={{ background: C.bg2, borderRadius: 3, height: 4 }}>
+                      <div style={{ width: `${pct}%`, height: '100%', background: C.gold, borderRadius: 3, transition: 'width 0.4s ease' }} />
+                    </div>
+                  </div>
+                );
+              })}
+              <div style={{ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: C.muted, marginTop: 4 }}>{totalVotes} votes · {timeAgo(poll.created_at)}</div>
+            </div>
+          );
+        })}
       </div>
     </div>
   );
@@ -1941,6 +2151,26 @@ function SettingsPage() {
         </>
       )}
 
+      {/* Stream Goals */}
+      {can('manage:content') && workspace && (
+        <>
+          <div style={s({ height: 1, background: C.border, margin: '28px 0' })} />
+          <SectionTitle>Stream Goals</SectionTitle>
+          <div style={s({ fontSize: 11, color: C.muted, marginBottom: 14 })}>Fundraising goals displayed in your Live Control panel. Tips and gifts auto-update the raised amount.</div>
+          <GoalsSettings workspaceId={workspace.id} />
+        </>
+      )}
+
+      {/* Chat Commands */}
+      {can('manage:content') && workspace && (
+        <>
+          <div style={s({ height: 1, background: C.border, margin: '28px 0' })} />
+          <SectionTitle>Chat Commands</SectionTitle>
+          <div style={s({ fontSize: 11, color: C.muted, marginBottom: 14 })}>Auto-responses to <span style={{ fontFamily: 'IBM Plex Mono,monospace', color: C.sky }}>!triggers</span> typed in your chat. Max 500 chars per response.</div>
+          <ChatCommandsSettings workspaceId={workspace.id} />
+        </>
+      )}
+
       {/* Platform Integrations */}
       {can('manage:destinations') && workspace && (
         <>
@@ -1954,6 +2184,143 @@ function SettingsPage() {
           </div>
           <PlatformIntegrations workspaceId={workspace.id} />
         </>
+      )}
+    </div>
+  );
+}
+
+// ── Goals settings ───────────────────────────────────────
+
+function GoalsSettings({ workspaceId }: { workspaceId: string }) {
+  const [goals, setGoals] = useState<StreamGoal[]>([]);
+  const [newTitle, setNewTitle] = useState('');
+  const [newTarget, setNewTarget] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState('');
+
+  useEffect(() => {
+    workspaceApi(`/workspaces/${workspaceId}/goals`)
+      .then(d => { if (Array.isArray(d)) setGoals(d); })
+      .catch(() => null);
+  }, [workspaceId]);
+
+  async function create() {
+    const cents = Math.round(parseFloat(newTarget) * 100);
+    if (!newTitle.trim() || isNaN(cents) || cents < 100) { setErr('Enter a title and target ≥ $1.00'); return; }
+    setSaving(true); setErr('');
+    const g = await workspaceApi(`/workspaces/${workspaceId}/goals`, {
+      method: 'POST',
+      body: JSON.stringify({ title: newTitle.trim(), target_cents: cents }),
+    }).catch(() => null);
+    if (g) { setGoals(prev => [g, ...prev]); setNewTitle(''); setNewTarget(''); }
+    setSaving(false);
+  }
+
+  async function toggleActive(g: StreamGoal) {
+    const updated = await workspaceApi(`/workspaces/${workspaceId}/goals/${g.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ active: !g.active }),
+    }).catch(() => null);
+    if (updated) setGoals(prev => prev.map(x => x.id === g.id ? updated : x));
+  }
+
+  async function del(id: string) {
+    await workspaceApi(`/workspaces/${workspaceId}/goals/${id}`, { method: 'DELETE' }).catch(() => null);
+    setGoals(prev => prev.filter(g => g.id !== id));
+  }
+
+  return (
+    <div>
+      <div style={s({ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' })}>
+        <input value={newTitle} onChange={e => setNewTitle(e.target.value)} placeholder="Goal title (e.g. New Mic Fund)" style={s({ flex: 2, minWidth: 160, background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 5, padding: '6px 10px', color: C.snow, fontSize: 12 })} />
+        <input value={newTarget} onChange={e => setNewTarget(e.target.value)} placeholder="Target $" type="number" min="1" step="0.01" style={s({ flex: 1, minWidth: 80, background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 5, padding: '6px 10px', color: C.snow, fontSize: 12 })} />
+        <button onClick={create} disabled={saving} style={s({ background: C.gold, color: C.bg0, border: 'none', borderRadius: 5, padding: '6px 14px', fontWeight: 600, fontSize: 11, cursor: 'pointer' })}>{saving ? '…' : '+ Add'}</button>
+      </div>
+      {err && <div style={s({ fontSize: 11, color: C.crimson, marginBottom: 8 })}>{err}</div>}
+      {goals.length === 0 ? (
+        <EmptyState icon="🎯" text="No goals yet" />
+      ) : (
+        <div style={s({ background: C.bg2, border: `1px solid ${C.border}`, borderRadius: 8, overflow: 'hidden' })}>
+          {goals.map((g, i) => {
+            const pct = Math.min(100, Math.round((g.raised_cents / g.target_cents) * 100));
+            return (
+              <div key={g.id} style={s({ padding: '10px 14px', borderBottom: i < goals.length - 1 ? `1px solid ${C.border}` : 'none' })}>
+                <div style={s({ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 })}>
+                  <span style={s({ flex: 1, fontSize: 13, color: C.snow })}>{g.title}</span>
+                  <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 10, color: C.gold })}>${(g.raised_cents / 100).toFixed(2)} / ${(g.target_cents / 100).toFixed(2)}</span>
+                  <button onClick={() => toggleActive(g)} style={s({ background: 'none', border: `1px solid ${g.active ? C.emerald : C.border}`, borderRadius: 4, color: g.active ? C.emerald : C.muted, fontSize: 9, padding: '2px 7px', cursor: 'pointer' })}>{g.active ? 'Active' : 'Paused'}</button>
+                  <button onClick={() => del(g.id)} style={s({ background: 'none', border: `1px solid ${C.border}`, borderRadius: 4, color: C.crimson, fontSize: 9, padding: '2px 7px', cursor: 'pointer' })}>Delete</button>
+                </div>
+                <div style={s({ background: C.bg3, borderRadius: 4, height: 5, overflow: 'hidden' })}>
+                  <div style={s({ width: `${pct}%`, height: '100%', background: pct >= 100 ? C.emerald : C.gold, borderRadius: 4 })} />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Chat commands settings ────────────────────────────────
+
+function ChatCommandsSettings({ workspaceId }: { workspaceId: string }) {
+  const [cmds, setCmds] = useState<ChatCommand[]>([]);
+  const [trigger, setTrigger] = useState('');
+  const [response, setResponse] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    workspaceApi(`/workspaces/${workspaceId}/chatcmds`)
+      .then(d => { if (Array.isArray(d)) setCmds(d); })
+      .catch(() => null);
+  }, [workspaceId]);
+
+  async function save() {
+    if (!trigger.trim() || !response.trim()) return;
+    setSaving(true);
+    const c = await workspaceApi(`/workspaces/${workspaceId}/chatcmds`, {
+      method: 'POST',
+      body: JSON.stringify({ trigger: trigger.trim(), response: response.trim() }),
+    }).catch(() => null);
+    if (c) {
+      setCmds(prev => {
+        const existing = prev.find(x => x.trigger === c.trigger);
+        return existing ? prev.map(x => x.trigger === c.trigger ? c : x) : [c, ...prev];
+      });
+      setTrigger(''); setResponse('');
+    }
+    setSaving(false);
+  }
+
+  async function del(id: string) {
+    await workspaceApi(`/workspaces/${workspaceId}/chatcmds/${id}`, { method: 'DELETE' }).catch(() => null);
+    setCmds(prev => prev.filter(c => c.id !== id));
+  }
+
+  return (
+    <div>
+      <div style={s({ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' })}>
+        <div style={s({ display: 'flex', alignItems: 'center', gap: 4, background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 5, padding: '0 6px', flexShrink: 0 })}>
+          <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 11, color: C.sky })}>!</span>
+          <input value={trigger} onChange={e => setTrigger(e.target.value.replace(/^!/, ''))} placeholder="command" style={s({ background: 'none', border: 'none', outline: 'none', color: C.snow, fontSize: 12, width: 100 })} />
+        </div>
+        <input value={response} onChange={e => setResponse(e.target.value)} placeholder="Bot reply (max 500 chars)" maxLength={500} style={s({ flex: 1, minWidth: 160, background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 5, padding: '6px 10px', color: C.snow, fontSize: 12 })} />
+        <button onClick={save} disabled={saving} style={s({ background: C.gold, color: C.bg0, border: 'none', borderRadius: 5, padding: '6px 14px', fontWeight: 600, fontSize: 11, cursor: 'pointer' })}>{saving ? '…' : '+ Add'}</button>
+      </div>
+      {cmds.length === 0 ? (
+        <EmptyState icon="💬" text="No chat commands yet" />
+      ) : (
+        <div style={s({ background: C.bg2, border: `1px solid ${C.border}`, borderRadius: 8, overflow: 'hidden' })}>
+          {cmds.map((c, i) => (
+            <div key={c.id} style={s({ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 14px', borderBottom: i < cmds.length - 1 ? `1px solid ${C.border}` : 'none' })}>
+              <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 11, color: C.sky, flexShrink: 0 })}>!{c.trigger}</span>
+              <span style={s({ flex: 1, fontSize: 12, color: C.ghost, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' })}>{c.response}</span>
+              <button onClick={() => del(c.id)} style={s({ background: 'none', border: `1px solid ${C.border}`, borderRadius: 4, color: C.crimson, fontSize: 9, padding: '2px 7px', cursor: 'pointer' })}>Delete</button>
+            </div>
+          ))}
+        </div>
       )}
     </div>
   );
@@ -2675,15 +3042,18 @@ function AnalyticsPage() {
   const { workspace } = useWorkspace();
   const [data, setData] = useState<AnalyticsSummary | null>(null);
   const [sessions, setSessions] = useState<StreamSession[]>([]);
+  const [raids, setRaids] = useState<{ incoming: Raid[]; outgoing: Raid[] }>({ incoming: [], outgoing: [] });
 
   useEffect(() => {
     if (!workspace) return;
     Promise.allSettled([
       workspaceApi(`/workspaces/${workspace.id}/analytics/summary`),
       workspaceApi(`/workspaces/${workspace.id}/sessions?limit=10`),
-    ]).then(([sum, sess]) => {
+      workspaceApi(`/workspaces/${workspace.id}/raids`),
+    ]).then(([sum, sess, raidRes]) => {
       if (sum.status === 'fulfilled' && sum.value?.revenue) setData(sum.value);
       if (sess.status === 'fulfilled' && Array.isArray(sess.value)) setSessions(sess.value);
+      if (raidRes.status === 'fulfilled' && raidRes.value?.incoming) setRaids(raidRes.value);
     });
   }, [workspace?.id]);
 
@@ -2730,7 +3100,7 @@ function AnalyticsPage() {
       {sessions.length > 0 && (
         <>
           <SectionTitle>Recent Sessions</SectionTitle>
-          <div style={s({ background: C.bg2, border: `1px solid ${C.border}`, borderRadius: 8, overflow: 'hidden' })}>
+          <div style={s({ background: C.bg2, border: `1px solid ${C.border}`, borderRadius: 8, overflow: 'hidden', marginBottom: 28 })}>
             {sessions.map((sess, i) => {
               const isLive = !sess.ended_at;
               return (
@@ -2749,6 +3119,35 @@ function AnalyticsPage() {
                 </div>
               );
             })}
+          </div>
+        </>
+      )}
+
+      {/* Raids */}
+      {(raids.incoming.length > 0 || raids.outgoing.length > 0) && (
+        <>
+          <SectionTitle>Raids</SectionTitle>
+          <div style={s({ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 28 })}>
+            {[
+              { label: 'Incoming', data: raids.incoming, keyField: 'from_stream_key' as const, color: C.violet },
+              { label: 'Outgoing', data: raids.outgoing, keyField: 'to_stream_key' as const, color: C.sky },
+            ].map(({ label, data: raidList, keyField, color }) => (
+              <div key={label} style={s({ background: C.bg2, border: `1px solid ${C.border}`, borderRadius: 8, overflow: 'hidden' })}>
+                <div style={s({ padding: '8px 12px', borderBottom: `1px solid ${C.border}`, fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, letterSpacing: '0.08em', textTransform: 'uppercase', color })}>{label} ({raidList.length})</div>
+                {raidList.length === 0 ? (
+                  <div style={s({ padding: '10px 14px', fontSize: 11, color: C.muted, fontFamily: 'IBM Plex Mono,monospace' })}>None yet</div>
+                ) : raidList.map((r, i) => (
+                  <div key={r.id} style={s({ display: 'flex', alignItems: 'center', gap: 8, padding: '9px 14px', borderBottom: i < raidList.length - 1 ? `1px solid ${C.border}` : 'none' })}>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 10, color: C.ghost, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' })}>{r[keyField]?.slice(0, 16)}…</div>
+                      {r.message && <div style={s({ fontSize: 10, color: C.dim, marginTop: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' })}>{r.message}</div>}
+                    </div>
+                    <span style={s({ fontFamily: 'Bebas Neue,sans-serif', fontSize: 20, color, lineHeight: 1, flexShrink: 0 })}>{r.viewer_count}</span>
+                    <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: C.muted, flexShrink: 0 })}>{timeAgo(r.sent_at)}</span>
+                  </div>
+                ))}
+              </div>
+            ))}
           </div>
         </>
       )}

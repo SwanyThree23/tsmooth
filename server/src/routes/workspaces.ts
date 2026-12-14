@@ -668,4 +668,198 @@ Keep hooks punchy, sections actionable. No commentary outside the JSON.`;
   res.json({ outline, topic: topic.trim(), format, tone });
 });
 
+// ── Stream Goals ───────────────────────────────────────────
+
+router.get('/:id/goals', authenticate, requireWorkspaceRole('view:analytics'), async (req: AuthRequest, res: Response) => {
+  const ws = await pool.query(`SELECT owner_id FROM workspaces WHERE id=$1`, [req.params.id]);
+  if (!ws.rows.length) { res.status(404).json({ error: 'not found' }); return; }
+  const { rows } = await pool.query(
+    `SELECT id, title, target_cents, raised_cents, active, created_at
+     FROM stream_goals WHERE user_id=$1 ORDER BY created_at DESC`,
+    [ws.rows[0].owner_id]
+  );
+  res.json(rows);
+});
+
+router.post('/:id/goals', authenticate, requireWorkspaceRole('manage:content'), async (req: AuthRequest, res: Response) => {
+  const ws = await pool.query(`SELECT owner_id FROM workspaces WHERE id=$1`, [req.params.id]);
+  if (!ws.rows.length) { res.status(404).json({ error: 'not found' }); return; }
+  const { title, target_cents } = req.body as { title?: string; target_cents?: number };
+  if (!title?.trim() || !target_cents || target_cents < 100) {
+    res.status(400).json({ error: 'title and target_cents >= 100 required' }); return;
+  }
+  const { rows } = await pool.query(
+    `INSERT INTO stream_goals (user_id, title, target_cents)
+     VALUES ($1, $2, $3) RETURNING *`,
+    [ws.rows[0].owner_id, title.trim(), target_cents]
+  );
+  res.status(201).json(rows[0]);
+});
+
+router.patch('/:id/goals/:gid', authenticate, requireWorkspaceRole('manage:content'), async (req: AuthRequest, res: Response) => {
+  const ws = await pool.query(`SELECT owner_id FROM workspaces WHERE id=$1`, [req.params.id]);
+  if (!ws.rows.length) { res.status(404).json({ error: 'not found' }); return; }
+  const { active, raised_cents } = req.body as { active?: boolean; raised_cents?: number };
+  const updates: string[] = [];
+  const vals: unknown[] = [ws.rows[0].owner_id, req.params.gid];
+  if (active !== undefined) { updates.push(`active=$${vals.length + 1}`); vals.push(active); }
+  if (raised_cents !== undefined && raised_cents >= 0) { updates.push(`raised_cents=$${vals.length + 1}`); vals.push(raised_cents); }
+  if (!updates.length) { res.status(400).json({ error: 'nothing to update' }); return; }
+  const { rows } = await pool.query(
+    `UPDATE stream_goals SET ${updates.join(',')} WHERE user_id=$1 AND id=$2 RETURNING *`,
+    vals
+  );
+  if (!rows.length) { res.status(404).json({ error: 'not found' }); return; }
+  res.json(rows[0]);
+});
+
+router.delete('/:id/goals/:gid', authenticate, requireWorkspaceRole('manage:content'), async (req: AuthRequest, res: Response) => {
+  const ws = await pool.query(`SELECT owner_id FROM workspaces WHERE id=$1`, [req.params.id]);
+  if (!ws.rows.length) { res.status(404).json({ error: 'not found' }); return; }
+  await pool.query(`DELETE FROM stream_goals WHERE user_id=$1 AND id=$2`, [ws.rows[0].owner_id, req.params.gid]);
+  res.status(204).end();
+});
+
+// ── Chat Commands ──────────────────────────────────────────
+
+router.get('/:id/chatcmds', authenticate, requireWorkspaceRole('view:analytics'), async (req: AuthRequest, res: Response) => {
+  const ws = await pool.query(`SELECT owner_id FROM workspaces WHERE id=$1`, [req.params.id]);
+  if (!ws.rows.length) { res.status(404).json({ error: 'not found' }); return; }
+  const { rows } = await pool.query(
+    `SELECT id, trigger, response, created_at FROM chat_commands WHERE user_id=$1 ORDER BY trigger`,
+    [ws.rows[0].owner_id]
+  );
+  res.json(rows);
+});
+
+router.post('/:id/chatcmds', authenticate, requireWorkspaceRole('manage:content'), async (req: AuthRequest, res: Response) => {
+  const ws = await pool.query(`SELECT owner_id FROM workspaces WHERE id=$1`, [req.params.id]);
+  if (!ws.rows.length) { res.status(404).json({ error: 'not found' }); return; }
+  const { trigger, response } = req.body as { trigger?: string; response?: string };
+  if (!trigger?.trim() || !response?.trim()) {
+    res.status(400).json({ error: 'trigger and response required' }); return;
+  }
+  const clean = trigger.trim().replace(/^!/, '');
+  const { rows } = await pool.query(
+    `INSERT INTO chat_commands (user_id, trigger, response)
+     VALUES ($1, $2, $3)
+     ON CONFLICT (user_id, trigger) DO UPDATE SET response = EXCLUDED.response
+     RETURNING *`,
+    [ws.rows[0].owner_id, clean, response.trim()]
+  );
+  res.status(201).json(rows[0]);
+});
+
+router.delete('/:id/chatcmds/:cid', authenticate, requireWorkspaceRole('manage:content'), async (req: AuthRequest, res: Response) => {
+  const ws = await pool.query(`SELECT owner_id FROM workspaces WHERE id=$1`, [req.params.id]);
+  if (!ws.rows.length) { res.status(404).json({ error: 'not found' }); return; }
+  await pool.query(`DELETE FROM chat_commands WHERE user_id=$1 AND id=$2`, [ws.rows[0].owner_id, req.params.cid]);
+  res.status(204).end();
+});
+
+// ── Viewer Q&A ─────────────────────────────────────────────
+
+router.get('/:id/qa', authenticate, requireWorkspaceRole('moderate:chat'), async (req: AuthRequest, res: Response) => {
+  const ws = await pool.query(`SELECT stream_keys.key FROM workspaces
+    JOIN workspace_stream_keys wssk ON wssk.workspace_id = workspaces.id
+    JOIN stream_keys ON stream_keys.id = wssk.stream_key_id
+    WHERE workspaces.id=$1 LIMIT 1`, [req.params.id]);
+  const streamKey = ws.rows[0]?.key;
+  if (!streamKey) { res.json([]); return; }
+  const { rows } = await pool.query(
+    `SELECT id, display_name, question, answered, pinned, created_at
+     FROM viewer_questions WHERE stream_key=$1
+     ORDER BY pinned DESC, answered ASC, created_at DESC LIMIT 50`,
+    [streamKey]
+  );
+  res.json(rows);
+});
+
+router.patch('/:id/qa/:qid', authenticate, requireWorkspaceRole('moderate:chat'), async (req: AuthRequest, res: Response) => {
+  const { answered, pinned } = req.body as { answered?: boolean; pinned?: boolean };
+  const updates: string[] = [];
+  const vals: unknown[] = [req.params.qid];
+  if (answered !== undefined) { updates.push(`answered=$${vals.length + 1}`); vals.push(answered); }
+  if (pinned !== undefined) { updates.push(`pinned=$${vals.length + 1}`); vals.push(pinned); }
+  if (!updates.length) { res.status(400).json({ error: 'nothing to update' }); return; }
+  const { rows } = await pool.query(
+    `UPDATE viewer_questions SET ${updates.join(',')} WHERE id=$1 RETURNING *`,
+    vals
+  );
+  if (!rows.length) { res.status(404).json({ error: 'not found' }); return; }
+  res.json(rows[0]);
+});
+
+// ── Polls ──────────────────────────────────────────────────
+
+router.get('/:id/polls', authenticate, requireWorkspaceRole('moderate:chat'), async (req: AuthRequest, res: Response) => {
+  const ws = await pool.query(`SELECT stream_keys.key FROM workspaces
+    JOIN workspace_stream_keys wssk ON wssk.workspace_id = workspaces.id
+    JOIN stream_keys ON stream_keys.id = wssk.stream_key_id
+    WHERE workspaces.id=$1 LIMIT 1`, [req.params.id]);
+  const streamKey = ws.rows[0]?.key;
+  if (!streamKey) { res.json([]); return; }
+  const { rows } = await pool.query(
+    `SELECT p.id, p.question, p.options, p.closed, p.created_at,
+       json_agg(json_build_object('option_idx', v.option_idx, 'cnt', COUNT(v.id))) FILTER (WHERE v.id IS NOT NULL) AS votes
+     FROM stream_polls p
+     LEFT JOIN poll_votes v ON v.poll_id = p.id
+     WHERE p.stream_key=$1
+     GROUP BY p.id ORDER BY p.created_at DESC LIMIT 20`,
+    [streamKey]
+  );
+  res.json(rows);
+});
+
+router.post('/:id/polls', authenticate, requireWorkspaceRole('manage:content'), async (req: AuthRequest, res: Response) => {
+  const ws = await pool.query(`SELECT stream_keys.key, workspaces.owner_id FROM workspaces
+    JOIN workspace_stream_keys wssk ON wssk.workspace_id = workspaces.id
+    JOIN stream_keys ON stream_keys.id = wssk.stream_key_id
+    WHERE workspaces.id=$1 LIMIT 1`, [req.params.id]);
+  if (!ws.rows.length) { res.status(404).json({ error: 'not found' }); return; }
+  const { question, options } = req.body as { question?: string; options?: string[] };
+  if (!question?.trim() || !Array.isArray(options) || options.length < 2) {
+    res.status(400).json({ error: 'question and at least 2 options required' }); return;
+  }
+  const { rows } = await pool.query(
+    `INSERT INTO stream_polls (stream_key, user_id, question, options)
+     VALUES ($1, $2, $3, $4) RETURNING *`,
+    [ws.rows[0].key, ws.rows[0].owner_id, question.trim(), options.map((o: string) => o.trim())]
+  );
+  res.status(201).json(rows[0]);
+});
+
+router.patch('/:id/polls/:pid/close', authenticate, requireWorkspaceRole('manage:content'), async (req: AuthRequest, res: Response) => {
+  const { rows } = await pool.query(
+    `UPDATE stream_polls SET closed=true WHERE id=$1 RETURNING *`,
+    [req.params.pid]
+  );
+  if (!rows.length) { res.status(404).json({ error: 'not found' }); return; }
+  res.json(rows[0]);
+});
+
+// ── Raids ──────────────────────────────────────────────────
+
+router.get('/:id/raids', authenticate, requireWorkspaceRole('view:analytics'), async (req: AuthRequest, res: Response) => {
+  const ws = await pool.query(`SELECT stream_keys.key FROM workspaces
+    JOIN workspace_stream_keys wssk ON wssk.workspace_id = workspaces.id
+    JOIN stream_keys ON stream_keys.id = wssk.stream_key_id
+    WHERE workspaces.id=$1 LIMIT 1`, [req.params.id]);
+  const streamKey = ws.rows[0]?.key;
+  if (!streamKey) { res.json({ incoming: [], outgoing: [] }); return; }
+  const [inc, out] = await Promise.all([
+    pool.query(
+      `SELECT id, from_stream_key, viewer_count, message, sent_at
+       FROM raids WHERE to_stream_key=$1 ORDER BY sent_at DESC LIMIT 20`,
+      [streamKey]
+    ),
+    pool.query(
+      `SELECT id, to_stream_key, viewer_count, message, sent_at
+       FROM raids WHERE from_stream_key=$1 ORDER BY sent_at DESC LIMIT 20`,
+      [streamKey]
+    ),
+  ]);
+  res.json({ incoming: inc.rows, outgoing: out.rows });
+});
+
 export default router;
