@@ -578,6 +578,45 @@ router.patch('/:id/rooms/:rid', authenticate, requireWorkspaceRole('manage:conte
   } catch (err) { throw err; }
 });
 
+// GET /api/workspaces/:id/activity — recent tip/gift events for the workspace owner
+router.get('/:id/activity', authenticate, requireWorkspaceRole('view:analytics'), async (req: AuthRequest, res: Response) => {
+  try {
+    const wsRow = await pool.query('SELECT owner_id FROM workspaces WHERE id = $1', [req.params.id]);
+    if (!wsRow.rows.length) { res.status(404).json({ error: 'workspace not found' }); return; }
+    const ownerId: number = wsRow.rows[0].owner_id;
+    const lim = Math.min(parseInt((req.query.limit as string) ?? '20', 10) || 20, 100);
+    const { rows } = await pool.query(
+      `SELECT g.id, g.amount_cents, g.message, g.entry_type, g.tier, g.created_at,
+              u.name AS user_name
+       FROM golden_wall_entries g
+       LEFT JOIN users u ON u.id = g.user_id
+       WHERE g.user_id = $1
+         OR g.stream_id IN (SELECT id FROM stream_sessions WHERE user_id = $1 LIMIT 500)
+       ORDER BY g.created_at DESC LIMIT $2`,
+      [ownerId, lim]
+    );
+    res.json(rows);
+  } catch (err) { throw err; }
+});
+
+// GET /api/workspaces/:id/sessions — recent stream sessions for the workspace owner
+router.get('/:id/sessions', authenticate, requireWorkspaceRole('view:analytics'), async (req: AuthRequest, res: Response) => {
+  try {
+    const wsRow = await pool.query('SELECT owner_id FROM workspaces WHERE id = $1', [req.params.id]);
+    if (!wsRow.rows.length) { res.status(404).json({ error: 'workspace not found' }); return; }
+    const ownerId: number = wsRow.rows[0].owner_id;
+    const lim = Math.min(parseInt((req.query.limit as string) ?? '10', 10) || 10, 50);
+    const { rows } = await pool.query(
+      `SELECT id, stream_key, started_at, ended_at,
+              EXTRACT(EPOCH FROM (COALESCE(ended_at, NOW()) - started_at))::int AS duration_secs
+       FROM stream_sessions WHERE user_id = $1
+       ORDER BY started_at DESC LIMIT $2`,
+      [ownerId, lim]
+    );
+    res.json(rows);
+  } catch (err) { throw err; }
+});
+
 router.post('/:id/script', authenticate, requireWorkspaceRole('manage:content'), async (req: AuthRequest, res: Response) => {
   const { topic, format, tone } = req.body as { topic?: string; format?: string; tone?: string };
   if (!topic?.trim()) { res.status(400).json({ error: 'topic is required' }); return; }

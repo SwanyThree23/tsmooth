@@ -478,11 +478,30 @@ function formatStartingIn(scheduledAt: string): { label: string; pulsing: boolea
   return { label: `In ${Math.floor(hours / 24)}d`, pulsing: false };
 }
 
+type ActivityEvent = {
+  id: string;
+  entry_type: 'tip' | 'gift';
+  amount_cents: number;
+  message?: string;
+  tier: string;
+  user_name?: string;
+  created_at: string;
+};
+
+function timeAgo(iso: string): string {
+  const secs = Math.floor((Date.now() - new Date(iso).getTime()) / 1000);
+  if (secs < 60) return `${secs}s ago`;
+  if (secs < 3600) return `${Math.floor(secs / 60)}m ago`;
+  if (secs < 86400) return `${Math.floor(secs / 3600)}h ago`;
+  return `${Math.floor(secs / 86400)}d ago`;
+}
+
 function OverviewPage() {
   const { workspace } = useWorkspace();
   const [data, setData] = useState<OverviewData>({ analytics: null, liveStatus: null, audit: [], posts: [] });
   const [upcomingRooms, setUpcomingRooms] = useState<UpcomingRoom[]>([]);
   const [fanout, setFanout] = useState<FanoutStats | null>(null);
+  const [activity, setActivity] = useState<ActivityEvent[]>([]);
 
   useEffect(() => {
     if (!workspace) return;
@@ -494,7 +513,8 @@ function OverviewPage() {
       workspaceApi(`/workspaces/${id}/videoposts`),
       workspaceApi(`/workspaces/${id}/rooms?upcoming=true&limit=3`),
       workspaceApi(`/workspaces/${id}/destinations`),
-    ]).then(([ana, live, aud, posts, rooms, dests]) => {
+      workspaceApi(`/workspaces/${id}/activity?limit=12`),
+    ]).then(([ana, live, aud, posts, rooms, dests, act]) => {
       setData({
         analytics: ana.status === 'fulfilled' && ana.value?.revenue ? ana.value : null,
         liveStatus: live.status === 'fulfilled' ? live.value : null,
@@ -512,6 +532,9 @@ function OverviewPage() {
           live: liveDests.length,
           reach: liveDests.reduce((sum, d) => sum + (d.reach || 0), 0),
         });
+      }
+      if (act.status === 'fulfilled' && Array.isArray(act.value)) {
+        setActivity(act.value);
       }
     });
   }, [workspace?.id]);
@@ -640,6 +663,41 @@ function OverviewPage() {
                 <div key={st.id} style={s({ flex: 1, background: C.bg2, border: `1px solid ${C.border}`, borderRadius: 8, padding: '10px 14px', textAlign: 'center' })}>
                   <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 20, fontWeight: 700, color: st.color })}>{count}</div>
                   <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, letterSpacing: '0.08em', textTransform: 'uppercase', color: C.muted, marginTop: 4 })}>{st.label}</div>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+
+      {/* Stream Event Feed (tips / gifts) */}
+      {activity.length > 0 && (
+        <>
+          <div style={s({ display: 'flex', alignItems: 'center', marginBottom: 8 })}>
+            <SectionTitle>Event Feed</SectionTitle>
+            <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: C.muted, marginLeft: 8 })}>tips · gifts · subs</span>
+          </div>
+          <div style={s({ background: C.bg2, border: `1px solid ${C.border}`, borderRadius: 8, overflow: 'hidden', marginBottom: 28 })}>
+            {activity.map((ev, i) => {
+              const isTip = ev.entry_type === 'tip';
+              const icon = isTip ? '💰' : '🎁';
+              const color = isTip ? C.gold : C.violet;
+              return (
+                <div key={ev.id} style={s({ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 14px', borderBottom: i < activity.length - 1 ? `1px solid ${C.border}` : 'none' })}>
+                  <span style={{ fontSize: 14, lineHeight: 1 }}>{icon}</span>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <span style={s({ fontSize: 12, color: C.snow, fontWeight: 500 })}>
+                      {ev.user_name ?? 'Anonymous'}{' '}
+                      <span style={{ color }}>
+                        {isTip ? `tipped $${(ev.amount_cents / 100).toFixed(2)}` : `sent a gift ($${(ev.amount_cents / 100).toFixed(2)})`}
+                      </span>
+                    </span>
+                    {ev.message && (
+                      <div style={s({ fontSize: 11, color: C.dim, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginTop: 1 })}>"{ev.message}"</div>
+                    )}
+                  </div>
+                  <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: C.muted, whiteSpace: 'nowrap', flexShrink: 0 })}>{timeAgo(ev.created_at)}</span>
+                  <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color, background: `${color}18`, padding: '1px 5px', borderRadius: 10, flexShrink: 0 })}>{ev.tier}</span>
                 </div>
               );
             })}
@@ -1828,6 +1886,21 @@ function SettingsPage() {
           </div>
         </>
       )}
+
+      {/* Platform Integrations */}
+      {can('manage:destinations') && workspace && (
+        <>
+          <div style={s({ height: 1, background: C.border, margin: '28px 0' })} />
+          <div style={s({ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 })}>
+            <SectionTitle>Platform Integrations</SectionTitle>
+          </div>
+          <div style={s({ fontSize: 11, color: C.muted, marginBottom: 16 })}>
+            Connect streaming platforms to push your live feed, relay chat, and send go-live notifications.
+            SeeWhy never accesses your credentials — integrations go through the Restream Worker.
+          </div>
+          <PlatformIntegrations workspaceId={workspace.id} />
+        </>
+      )}
     </div>
   );
 }
@@ -1838,6 +1911,190 @@ const copyBtn: CSSProperties = {
   border: `1px solid ${C.border}`, background: 'transparent',
   color: C.dim, cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0,
 };
+
+// ── Platform Integrations (AI Studio Connectors-inspired) ──
+
+const PLATFORM_CONNECTORS = [
+  { id: 'youtube',   icon: '📺', label: 'YouTube',       cat: 'Video',        desc: 'Live stream to YouTube and relay live chat', tools: ['Push stream', 'Chat relay', 'Go-live webhook'] },
+  { id: 'twitch',    icon: '💜', label: 'Twitch',        cat: 'Gaming',       desc: 'Push your live feed to Twitch simultaneously', tools: ['Push stream', 'Chat relay', 'Go-live webhook'] },
+  { id: 'tiktok',    icon: '🎵', label: 'TikTok',        cat: 'Short-form',   desc: 'Go live on TikTok at the same time', tools: ['Push stream', 'Chat relay'] },
+  { id: 'facebook',  icon: '📘', label: 'Facebook Live', cat: 'Social',       desc: 'Facebook Live broadcast + page notifications', tools: ['Push stream', 'Chat relay', 'Go-live webhook'] },
+  { id: 'kick',      icon: '⚡', label: 'Kick',          cat: 'Gaming',       desc: 'Stream to your Kick.com audience', tools: ['Push stream', 'Chat relay'] },
+  { id: 'linkedin',  icon: '💼', label: 'LinkedIn Live', cat: 'Professional', desc: 'LinkedIn Live for professional broadcasts', tools: ['Push stream', 'Go-live webhook'] },
+  { id: 'x',         icon: '✖', label: 'X / Twitter',   cat: 'Social',       desc: 'X Live video and tweet-when-live notifications', tools: ['Push stream', 'Go-live webhook'] },
+  { id: 'instagram', icon: '📸', label: 'Instagram',     cat: 'Social',       desc: 'Instagram Live broadcast', tools: ['Push stream', 'Chat relay'] },
+  { id: 'discord',   icon: '🎮', label: 'Discord',       cat: 'Community',    desc: 'Post go-live announcements to a Discord channel', tools: ['Go-live webhook'] },
+] as const;
+
+type PlatformId = typeof PLATFORM_CONNECTORS[number]['id'];
+type PermLevel = 'always' | 'ask' | 'paused';
+type ConnectorState = { connected: boolean; perms: Record<string, PermLevel> };
+type IntegrationsMap = Partial<Record<PlatformId, ConnectorState>>;
+
+function PlatformIntegrations({ workspaceId }: { workspaceId: string }) {
+  const [integrations, setIntegrations] = useState<IntegrationsMap>({});
+  const [filter, setFilter] = useState<'all' | 'connected'>('all');
+  const [search, setSearch] = useState('');
+  const [expanded, setExpanded] = useState<PlatformId | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    workspaceApi(`/workspaces/${workspaceId}`)
+      .then(ws => {
+        if (ws?.brand_colors?.integrations) setIntegrations(ws.brand_colors.integrations);
+      })
+      .catch(() => null);
+  }, [workspaceId]);
+
+  async function persist(next: IntegrationsMap) {
+    setIntegrations(next);
+    setSaving(true);
+    await workspaceApi(`/workspaces/${workspaceId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ brand_colors: { integrations: next } }),
+    }).catch(() => null);
+    setSaving(false);
+  }
+
+  function toggleConnect(id: PlatformId) {
+    const cur = integrations[id];
+    const next = {
+      ...integrations,
+      [id]: cur?.connected
+        ? { ...cur, connected: false }
+        : { connected: true, perms: { 'Push stream': 'ask', 'Chat relay': 'ask', 'Go-live webhook': 'always' } as Record<string, PermLevel> },
+    };
+    persist(next);
+  }
+
+  function setPerm(id: PlatformId, tool: string, level: PermLevel) {
+    const cur = integrations[id] ?? { connected: true, perms: {} };
+    persist({ ...integrations, [id]: { ...cur, perms: { ...cur.perms, [tool]: level } } });
+  }
+
+  const visible = PLATFORM_CONNECTORS
+    .filter(p => filter === 'all' || integrations[p.id]?.connected)
+    .filter(p => !search || p.label.toLowerCase().includes(search.toLowerCase()) || p.cat.toLowerCase().includes(search.toLowerCase()));
+
+  const connectedCount = PLATFORM_CONNECTORS.filter(p => integrations[p.id]?.connected).length;
+
+  return (
+    <div>
+      {/* Controls */}
+      <div style={s({ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 14, flexWrap: 'wrap' })}>
+        <input
+          value={search}
+          onChange={e => setSearch(e.target.value)}
+          placeholder="Search platforms…"
+          style={s({ flex: 1, minWidth: 160, background: C.bg3, border: `1px solid ${C.borderHi}`, borderRadius: 5, padding: '6px 10px', color: C.snow, fontSize: 12 })}
+        />
+        {(['all', 'connected'] as const).map(f => (
+          <button key={f} onClick={() => setFilter(f)} style={s({
+            fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, padding: '4px 10px', borderRadius: 12, cursor: 'pointer',
+            border: `1px solid ${filter === f ? C.goldDim : C.border}`,
+            background: filter === f ? C.goldSoft : 'transparent',
+            color: filter === f ? C.gold : C.dim,
+          })}>
+            {f === 'all' ? `All (${PLATFORM_CONNECTORS.length})` : `Connected (${connectedCount})`}
+          </button>
+        ))}
+        {saving && <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: C.amber })}>Saving…</span>}
+      </div>
+
+      {/* Grid */}
+      <div style={s({ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: 10 })}>
+        {visible.map(p => {
+          const state = integrations[p.id];
+          const isConnected = !!state?.connected;
+          const isExpanded = expanded === p.id;
+
+          return (
+            <div key={p.id} style={s({
+              background: isConnected ? `${C.emerald}08` : C.bg2,
+              border: `1px solid ${isConnected ? `${C.emerald}40` : C.border}`,
+              borderRadius: 8, overflow: 'hidden',
+              transition: 'border-color 0.15s',
+            })}>
+              {/* Card header */}
+              <div style={s({ padding: '12px 14px' })}>
+                <div style={s({ display: 'flex', alignItems: 'flex-start', gap: 10, marginBottom: 8 })}>
+                  <span style={{ fontSize: 22, lineHeight: 1 }}>{p.icon}</span>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={s({ fontSize: 13, fontWeight: 600, color: C.snow, marginBottom: 2 })}>{p.label}</div>
+                    <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: C.muted, background: `${C.muted}18`, padding: '1px 5px', borderRadius: 10 })}>{p.cat}</span>
+                  </div>
+                  {isConnected && (
+                    <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: C.emerald, background: `${C.emerald}18`, padding: '2px 6px', borderRadius: 10, flexShrink: 0 })}>✓ Connected</span>
+                  )}
+                </div>
+                <div style={s({ fontSize: 11, color: C.dim, lineHeight: 1.4, marginBottom: 10 })}>{p.desc}</div>
+                <div style={s({ display: 'flex', gap: 6 })}>
+                  <button
+                    onClick={() => toggleConnect(p.id)}
+                    style={s({
+                      fontFamily: 'IBM Plex Mono,monospace', fontSize: 10, padding: '4px 10px', borderRadius: 5, cursor: 'pointer',
+                      border: `1px solid ${isConnected ? `${C.crimson}60` : `${C.emerald}60`}`,
+                      background: isConnected ? `${C.crimson}10` : `${C.emerald}10`,
+                      color: isConnected ? C.crimson : C.emerald,
+                    })}
+                  >{isConnected ? 'Disconnect' : 'Connect'}</button>
+                  {isConnected && (
+                    <button
+                      onClick={() => setExpanded(isExpanded ? null : p.id)}
+                      style={s({
+                        fontFamily: 'IBM Plex Mono,monospace', fontSize: 10, padding: '4px 10px', borderRadius: 5, cursor: 'pointer',
+                        border: `1px solid ${isExpanded ? C.goldDim : C.border}`,
+                        background: isExpanded ? C.goldSoft : 'transparent',
+                        color: isExpanded ? C.gold : C.dim,
+                      })}
+                    >Permissions ›</button>
+                  )}
+                </div>
+              </div>
+
+              {/* Expanded permissions */}
+              {isExpanded && isConnected && (
+                <div style={s({ borderTop: `1px solid ${C.border}`, padding: '10px 14px', background: C.bg3 })}>
+                  <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: C.dim, letterSpacing: '0.08em', textTransform: 'uppercase', marginBottom: 8 })}>Tool Permissions</div>
+                  {p.tools.map(tool => {
+                    const perm: PermLevel = state?.perms[tool] ?? 'ask';
+                    return (
+                      <div key={tool} style={s({ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 })}>
+                        <span style={s({ flex: 1, fontSize: 11, color: C.ghost })}>{tool}</span>
+                        <div style={s({ display: 'flex', border: `1px solid ${C.border}`, borderRadius: 4, overflow: 'hidden' })}>
+                          {(['always', 'ask', 'paused'] as PermLevel[]).map(level => (
+                            <button
+                              key={level}
+                              onClick={() => setPerm(p.id, tool, level)}
+                              style={s({
+                                fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, padding: '3px 6px', cursor: 'pointer', border: 'none',
+                                background: perm === level
+                                  ? (level === 'always' ? `${C.emerald}30` : level === 'paused' ? `${C.muted}30` : `${C.amber}30`)
+                                  : 'transparent',
+                                color: perm === level
+                                  ? (level === 'always' ? C.emerald : level === 'paused' ? C.muted : C.amber)
+                                  : C.dim,
+                                borderRight: level !== 'paused' ? `1px solid ${C.border}` : 'none',
+                              })}
+                            >{level === 'always' ? 'Always' : level === 'ask' ? 'Ask' : 'Paused'}</button>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {visible.length === 0 && (
+        <EmptyState icon="🔌" text={filter === 'connected' ? 'No platforms connected yet' : 'No results'} />
+      )}
+    </div>
+  );
+}
 
 // ── Content & VODs page ───────────────────────────────────
 
@@ -2352,15 +2609,28 @@ type AnalyticsSummary = {
   content: { total_views: number; post_count: number };
 };
 
+type StreamSession = {
+  id: string;
+  stream_key: string;
+  started_at: string;
+  ended_at: string | null;
+  duration_secs: number;
+};
+
 function AnalyticsPage() {
   const { workspace } = useWorkspace();
   const [data, setData] = useState<AnalyticsSummary | null>(null);
+  const [sessions, setSessions] = useState<StreamSession[]>([]);
 
   useEffect(() => {
     if (!workspace) return;
-    workspaceApi(`/workspaces/${workspace.id}/analytics/summary`)
-      .then(r => r?.revenue ? setData(r) : null)
-      .catch(() => null);
+    Promise.allSettled([
+      workspaceApi(`/workspaces/${workspace.id}/analytics/summary`),
+      workspaceApi(`/workspaces/${workspace.id}/sessions?limit=10`),
+    ]).then(([sum, sess]) => {
+      if (sum.status === 'fulfilled' && sum.value?.revenue) setData(sum.value);
+      if (sess.status === 'fulfilled' && Array.isArray(sess.value)) setSessions(sess.value);
+    });
   }, [workspace?.id]);
 
   function fmtMoney(cents: number) {
@@ -2368,6 +2638,7 @@ function AnalyticsPage() {
   }
 
   function fmtDur(secs: number) {
+    if (secs < 60) return `${secs}s`;
     if (secs < 3600) return `${Math.round(secs / 60)}m`;
     return `${(secs / 3600).toFixed(1)}h`;
   }
@@ -2394,9 +2665,36 @@ function AnalyticsPage() {
           </div>
 
           <SectionTitle>Content</SectionTitle>
-          <div style={s({ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 12 })}>
+          <div style={s({ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 12, marginBottom: 28 })}>
             <StatCard label="Video Posts" value={String(data.content.post_count)} />
             <StatCard label="Total Views" value={data.content.total_views.toLocaleString()} color={C.violet} />
+          </div>
+        </>
+      )}
+
+      {/* Stream sessions history */}
+      {sessions.length > 0 && (
+        <>
+          <SectionTitle>Recent Sessions</SectionTitle>
+          <div style={s({ background: C.bg2, border: `1px solid ${C.border}`, borderRadius: 8, overflow: 'hidden' })}>
+            {sessions.map((sess, i) => {
+              const isLive = !sess.ended_at;
+              return (
+                <div key={sess.id} style={s({ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px', borderBottom: i < sessions.length - 1 ? `1px solid ${C.border}` : 'none' })}>
+                  <span style={s({ fontSize: 11, lineHeight: 1 })}>{isLive ? '🔴' : '⚫'}</span>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 10, color: C.ghost, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' })}>{sess.stream_key}</div>
+                    <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: C.muted, marginTop: 2 })}>
+                      {new Date(sess.started_at).toLocaleDateString()} {new Date(sess.started_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    </div>
+                  </div>
+                  <div style={s({ textAlign: 'right', flexShrink: 0 })}>
+                    <div style={s({ fontFamily: 'Bebas Neue,sans-serif', fontSize: 18, color: isLive ? C.crimson : C.sky, lineHeight: 1 })}>{fmtDur(sess.duration_secs)}</div>
+                    {isLive && <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: C.crimson })}>LIVE</div>}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </>
       )}
