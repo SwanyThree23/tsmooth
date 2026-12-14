@@ -3,6 +3,7 @@ import { Pool } from 'pg';
 import Anthropic from '@anthropic-ai/sdk';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { createError } from '../middleware/errorHandler';
+import { canManageStream } from '../middleware/streamAuth';
 
 const router = Router();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -25,6 +26,32 @@ const TRIGGER_PROMPTS: Record<string, string> = {
   manual:       "The host triggered you manually. Say something engaging about the stream.",
 };
 
+async function streamOwnerPlan(streamKey: string): Promise<{ ownerId: string | null; plan: string }> {
+  const { rows } = await pool.query<{ owner_id: string | null; plan: string | null }>(
+    `SELECT COALESCE(sk.user_id::text, w.owner_id) AS owner_id, ct.plan
+     FROM stream_keys sk
+     LEFT JOIN workspaces w ON w.id = sk.workspace_id
+     LEFT JOIN creator_tiers ct ON ct.user_id::text = COALESCE(sk.user_id::text, w.owner_id)
+     WHERE sk.key_value = $1`,
+    [streamKey],
+  );
+  return { ownerId: rows[0]?.owner_id ?? null, plan: rows[0]?.plan ?? 'free' };
+}
+
+async function authorizeSession(streamId: string, userId: string): Promise<string> {
+  if (!/^\d+$/.test(String(streamId))) throw createError('Stream not found', 404);
+  const { rows } = await pool.query<{ stream_key: string }>(
+    'SELECT stream_key FROM stream_sessions WHERE id = $1',
+    [streamId],
+  );
+  const streamKey = rows[0]?.stream_key;
+  if (!streamKey) throw createError('Stream not found', 404);
+  if (!(await canManageStream(streamKey, userId))) throw createError('Not your stream', 403);
+  return streamKey;
+}
+
+const auraPlan = (plan: string) => plan === 'pro' || plan === 'studio';
+
 router.post('/trigger', async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const { streamId, mode, trigger, context } = req.body as {
@@ -33,6 +60,9 @@ router.post('/trigger', async (req: AuthRequest, res: Response, next: NextFuncti
 
     if (!['SASSY','HYPE','CALM','KIND'].includes(mode)) throw createError('Invalid mode', 400);
     if (!streamId) throw createError('streamId required', 400);
+
+    const streamKey = await authorizeSession(streamId, req.user!.id);
+    if (!auraPlan((await streamOwnerPlan(streamKey)).plan)) throw createError('AURA requires Pro or Studio', 403);
 
     const apiKey = process.env.ANTHROPIC_API_KEY;
     if (!apiKey) throw createError('AURA not configured', 503);
@@ -76,7 +106,8 @@ router.post('/trigger', async (req: AuthRequest, res: Response, next: NextFuncti
     );
 
     const io = req.app.get('io');
-    if (io) io.to(`stream:${streamId}`).emit('aura:message', { mode, text, trigger });
+    // Dashboards join stream:<key>; the AURA page joins stream:<sessionId>.
+    if (io) io.to([`stream:${streamKey}`, `stream:${streamId}`]).emit('aura:message', { mode, text, trigger });
 
     res.json({ success: true, data: { text, callCount: callCount + 1 } });
   } catch (error) {
@@ -87,6 +118,7 @@ router.post('/trigger', async (req: AuthRequest, res: Response, next: NextFuncti
 router.get('/log/:streamId', async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const { streamId } = req.params;
+    await authorizeSession(streamId, req.user!.id);
     const result = await pool.query(
       'SELECT id, mode, trigger_type, response, created_at FROM aura_sessions WHERE stream_id=$1 ORDER BY created_at DESC LIMIT 50',
       [streamId]
@@ -103,6 +135,8 @@ router.post('/logline-prompts', async (req: AuthRequest, res: Response, next: Ne
     const { streamId, logline, mode } = req.body as { streamId: string; logline: string; mode?: string };
     if (!streamId || !logline) { res.status(400).json({ error: 'streamId and logline required' }); return; }
     if (!process.env.ANTHROPIC_API_KEY) { res.status(503).json({ error: 'ANTHROPIC_API_KEY not configured' }); return; }
+    const streamKey = await authorizeSession(streamId, req.user!.id);
+    if (!auraPlan((await streamOwnerPlan(streamKey)).plan)) throw createError('AURA requires Pro or Studio', 403);
 
     const tone = SYSTEM_PROMPTS[mode as string] ?? SYSTEM_PROMPTS.HYPE;
     const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
@@ -142,26 +176,15 @@ export async function autoTriggerAura(
     const apiKey = process.env.ANTHROPIC_API_KEY;
     if (!apiKey) return;
 
-    // Resolve user_id from stream_keys
-    const keyRow = await pool.query<{ user_id: number }>(
-      'SELECT user_id FROM stream_keys WHERE key_value=$1',
-      [streamKey],
-    );
-    if (!keyRow.rows.length) return;
-    const userId = keyRow.rows[0].user_id;
+    const { ownerId, plan } = await streamOwnerPlan(streamKey);
+    if (!ownerId || !auraPlan(plan)) return;
 
-    // Check Pro/Studio tier
-    const tierRow = await pool.query<{ plan: string }>(
-      `SELECT plan FROM creator_tiers WHERE user_id=$1`,
-      [userId],
-    );
-    const plan = tierRow.rows[0]?.plan ?? 'free';
-    if (plan !== 'pro' && plan !== 'studio') return;
-
-    // Get active streamId
+    // stream_end fires after the ingest hook closes the session, so it must accept the latest closed one.
     const sessionRow = await pool.query<{ id: number }>(
-      `SELECT id FROM stream_sessions WHERE user_id=$1 AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1`,
-      [userId],
+      `SELECT id FROM stream_sessions
+       WHERE stream_key = $1 AND ($2 OR ended_at IS NULL)
+       ORDER BY started_at DESC LIMIT 1`,
+      [streamKey, trigger === 'stream_end'],
     );
     if (!sessionRow.rows.length) return;
     const streamId = String(sessionRow.rows[0].id);
@@ -197,7 +220,7 @@ export async function autoTriggerAura(
     );
 
     const io = app.get('io');
-    if (io) io.to(`stream:${streamId}`).emit('aura:message', { mode: 'HYPE', text, trigger });
+    if (io) io.to([`stream:${streamKey}`, `stream:${streamId}`]).emit('aura:message', { mode: 'HYPE', text, trigger });
   } catch (err) {
     console.error('[autoTriggerAura]', err);
   }

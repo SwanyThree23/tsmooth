@@ -1,7 +1,7 @@
 CREATE TABLE IF NOT EXISTS stream_polls (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   stream_key TEXT NOT NULL,
-  user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+  user_id TEXT,
   question TEXT NOT NULL CHECK(length(question) BETWEEN 3 AND 200),
   options TEXT[] NOT NULL,
   closed BOOLEAN NOT NULL DEFAULT false,
@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS poll_votes (
 
 CREATE TABLE IF NOT EXISTS clip_reels (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL,
   title TEXT NOT NULL,
   clip_ids TEXT[] NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()

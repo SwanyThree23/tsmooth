@@ -14,6 +14,7 @@ class SocketService {
       reconnectionDelay: 1000,
       reconnectionDelayMax: 5000,
       reconnectionAttempts: 5,
+      auth: (cb) => cb({ token: localStorage.getItem('token') ?? undefined }),
     });
 
     this.socket.on('connect', () => {
@@ -29,6 +30,13 @@ class SocketService {
     });
 
     return this.socket;
+  }
+
+  // Reconnects the same socket so the handshake carries the current token and existing listeners survive.
+  reauth() {
+    if (!this.socket) return;
+    this.socket.disconnect();
+    this.socket.connect();
   }
 
   disconnect() {

@@ -1,6 +1,6 @@
 CREATE TABLE IF NOT EXISTS video_posts (
   id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  user_id     TEXT NOT NULL,
   stream_key  TEXT NOT NULL,
   title       TEXT NOT NULL,
   description TEXT,

@@ -15,31 +15,45 @@ router.use(authenticate);
 router.get('/', async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const userId = req.user!.id;
-    let { rows } = await pool.query('SELECT key_value FROM stream_keys WHERE user_id = $1', [userId]);
-    if (!rows[0]) {
-      const key = generateKey();
-      await pool.query(
-        'INSERT INTO stream_keys (user_id, key_value) VALUES ($1,$2) ON CONFLICT (user_id) DO NOTHING',
-        [userId, key]
-      );
-      ({ rows } = await pool.query('SELECT key_value FROM stream_keys WHERE user_id = $1', [userId]));
-    }
+    await pool.query(
+      `INSERT INTO stream_keys (user_id, key_value) VALUES ($1,$2)
+       ON CONFLICT (user_id) WHERE workspace_id IS NULL DO NOTHING`,
+      [userId, generateKey()]
+    );
+    const { rows } = await pool.query(
+      'SELECT key_value FROM stream_keys WHERE user_id = $1 AND workspace_id IS NULL',
+      [userId]
+    );
     res.json({ success: true, data: { key: rows[0].key_value } });
   } catch (err) { next(err); }
 });
 
 router.post('/rotate', async (req: AuthRequest, res: Response, next: NextFunction) => {
+  const client = await pool.connect();
   try {
     const userId = req.user!.id;
     const key = generateKey();
-    await pool.query(
+    await client.query('BEGIN');
+    const prev = await client.query<{ key_value: string }>(
+      'SELECT key_value FROM stream_keys WHERE user_id = $1 AND workspace_id IS NULL FOR UPDATE',
+      [userId]
+    );
+    await client.query(
       `INSERT INTO stream_keys (user_id, key_value, rotated_at)
        VALUES ($1,$2,NOW())
-       ON CONFLICT (user_id) DO UPDATE SET key_value=$2, rotated_at=NOW()`,
+       ON CONFLICT (user_id) WHERE workspace_id IS NULL DO UPDATE SET key_value=$2, rotated_at=NOW()`,
       [userId, key]
     );
+    const oldKey = prev.rows[0]?.key_value;
+    if (oldKey) await client.query('UPDATE destinations SET stream_key = $1 WHERE stream_key = $2', [key, oldKey]);
+    await client.query('COMMIT');
     res.json({ success: true, data: { key } });
-  } catch (err) { next(err); }
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    next(err);
+  } finally {
+    client.release();
+  }
 });
 
 router.get('/test', async (_req: AuthRequest, res: Response, next: NextFunction) => {

@@ -132,6 +132,44 @@ router.post('/create-payment-intent', authenticate, async (req: AuthRequest, res
   }
 });
 
+function tierFor(amountCents: number): 'Fan' | 'Supporter' | 'Ride or Die' {
+  return amountCents >= 2000 ? 'Ride or Die' : amountCents >= 500 ? 'Supporter' : 'Fan';
+}
+
+async function recordWallEntry(
+  app: Request['app'],
+  streamKey: string,
+  e: { stripeRef: string; userId: string | null; displayName: string | null; amountCents: number; message: string | null; entryType: 'tip' | 'gift' },
+) {
+  const tier = tierFor(e.amountCents);
+  const session = await pool.query<{ id: number }>(
+    'SELECT id FROM stream_sessions WHERE stream_key=$1 ORDER BY started_at DESC LIMIT 1',
+    [streamKey]
+  );
+  // Stripe retries deliveries; the unique stripe_ref makes a repeat a no-op.
+  const sessionId = session.rows[0]?.id ?? null;
+  const { rows } = await pool.query<{ id: number; created_at: Date }>(
+    `INSERT INTO golden_wall_entries (stripe_ref, user_id, display_name, stream_id, stream_key, amount_cents, message, entry_type, tier)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+     ON CONFLICT (stripe_ref) DO NOTHING
+     RETURNING id, created_at`,
+    [e.stripeRef, e.userId, e.displayName, sessionId, streamKey, e.amountCents, e.message, e.entryType, tier]
+  );
+  if (!rows.length) return null;
+  const payload = {
+    id: rows[0].id,
+    user: `@${e.displayName ?? 'supporter'}`,
+    amountCents: e.amountCents,
+    message: e.message,
+    entryType: e.entryType,
+    tier,
+    ts: rows[0].created_at,
+  };
+  const rooms = sessionId ? [`stream:${streamKey}`, `stream:${sessionId}`] : [`stream:${streamKey}`];
+  app.get('io')?.to(rooms).emit('golden_wall:entry', payload);
+  return payload;
+}
+
 // Stripe webhook for payment confirmation
 router.post('/webhook', async (req: Request, res: Response, _next: NextFunction) => {
   const sig = req.headers['stripe-signature'];
@@ -145,31 +183,97 @@ router.post('/webhook', async (req: Request, res: Response, _next: NextFunction)
   try {
     const stripe = getStripe();
     event = stripe.webhooks.constructEvent(req.body, sig, webhookSecret);
-  } catch (err: any) {
-    return res.status(400).json({ error: `Webhook error: ${err.message}` });
+  } catch (err) {
+    return res.status(400).json({ error: `Webhook error: ${err instanceof Error ? err.message : 'invalid signature'}` });
   }
 
-  if (event.type === 'payment_intent.succeeded') {
-    const pi = event.data.object as Stripe.PaymentIntent;
-    await prisma.tip.updateMany({
-      where: { stripePaymentId: pi.id },
-      data: { status: 'completed' },
-    });
+  try {
+    if (event.type === 'payment_intent.succeeded') {
+      const pi = event.data.object as Stripe.PaymentIntent;
+      if (pi.metadata.receiverId) {
+        await prisma.tip.updateMany({
+          where: { stripePaymentId: pi.id },
+          data: { status: 'completed' },
+        });
+        const keyRow = await pool.query<{ key_value: string }>(
+          'SELECT key_value FROM stream_keys WHERE user_id::text = $1 ORDER BY id LIMIT 1',
+          [pi.metadata.receiverId]
+        );
+        const streamKey = keyRow.rows[0]?.key_value;
+        const recorded = streamKey
+          ? await recordWallEntry(req.app, streamKey, {
+              stripeRef: pi.id,
+              userId: pi.metadata.senderId || null,
+              displayName: null,
+              amountCents: pi.amount,
+              message: pi.metadata.message || null,
+              entryType: 'tip',
+            })
+          : null;
+        if (recorded || !streamKey) {
+          const rooms = [`user:${pi.metadata.receiverId}`, ...(streamKey ? [`stream:${streamKey}`] : [])];
+          req.app.get('io')?.to(rooms).emit('tip:received', {
+            amount: pi.amount / 100,
+            receiverId: pi.metadata.receiverId,
+            message: pi.metadata.message,
+          });
+        }
+        if (recorded && streamKey) {
+          autoTriggerAura(req.app, streamKey, 'tip_received', `$${(pi.amount / 100).toFixed(2)}`).catch(() => {});
+        }
+      }
+    }
 
-    const io = (req.app as any).get('io');
-    if (io) {
-      io.emit('tip:received', {
-        amount: pi.amount / 100,
-        receiverId: pi.metadata.receiverId,
-        message: pi.metadata.message,
-      });
+    if (event.type === 'checkout.session.completed') {
+      const cs = event.data.object as Stripe.Checkout.Session;
+      const md = cs.metadata ?? {};
+      if (md.kind === 'gift' && cs.payment_status === 'paid' && md.streamKey) {
+        const amountCents = cs.amount_total ?? parseInt(md.amountCents ?? '0', 10);
+        const payload = await recordWallEntry(req.app, md.streamKey, {
+          stripeRef: cs.id,
+          userId: null,
+          displayName: md.displayName ?? 'Anonymous',
+          amountCents,
+          message: `${md.giftName} from ${md.displayName}`,
+          entryType: 'gift',
+        });
+        if (payload) {
+          req.app.get('io')?.to(`stream:${md.streamKey}`).emit('gift:received', { ...payload, giftName: md.giftName });
+          autoTriggerAura(req.app, md.streamKey, 'gift_received', `${md.giftName} from ${md.displayName}`).catch(() => {});
+        }
+      }
+      if (md.kind === 'viewer_sub' && md.creatorUserId && md.viewerUserId && md.tier) {
+        const subId = typeof cs.subscription === 'string' ? cs.subscription : cs.subscription?.id ?? null;
+        const existing = await pool.query<{ stripe_sub_id: string | null }>(
+          'SELECT stripe_sub_id FROM viewer_subscriptions WHERE creator_user_id=$1 AND viewer_user_id=$2 AND active=true',
+          [md.creatorUserId, md.viewerUserId]
+        );
+        const current = existing.rows[0]?.stripe_sub_id;
+        if (current && subId && current !== subId) {
+          // A second checkout completed for a creator the viewer already supports: stop the duplicate.
+          await getStripe().subscriptions.cancel(subId);
+          return res.json({ received: true, duplicate: true });
+        }
+        await pool.query(
+          `INSERT INTO viewer_subscriptions (creator_user_id, viewer_user_id, tier, amount_cents, stripe_sub_id, active)
+           VALUES ($1,$2,$3,$4,$5,true)
+           ON CONFLICT (creator_user_id, viewer_user_id)
+           DO UPDATE SET tier=$3, amount_cents=$4, stripe_sub_id=$5, active=true, pending_checkout_id=NULL, updated_at=NOW()`,
+          [md.creatorUserId, md.viewerUserId, md.tier, parseInt(md.amountCents ?? '0', 10), subId]
+        );
+      }
     }
-    // Auto-trigger AURA for tip event (fire-and-forget)
-    if (pi.metadata.receiverId) {
-      pool.query<{ key_value: string }>('SELECT key_value FROM stream_keys WHERE user_id=$1', [pi.metadata.receiverId])
-        .then(r => { if (r.rows[0]?.key_value) autoTriggerAura(req.app, r.rows[0].key_value, 'tip_received', `$${(pi.amount / 100).toFixed(2)}`).catch(() => {}); })
-        .catch(() => {});
+
+    if (event.type === 'customer.subscription.deleted') {
+      const sub = event.data.object as Stripe.Subscription;
+      await pool.query(
+        'UPDATE viewer_subscriptions SET active=false, updated_at=NOW() WHERE stripe_sub_id=$1',
+        [sub.id]
+      );
     }
+  } catch (err) {
+    console.error('[stripe webhook]', err);
+    return res.status(500).json({ error: 'Webhook handler failed' });
   }
 
   return res.json({ received: true });

@@ -57,7 +57,13 @@ psql $DATABASE_URL -f server/migrations/012_polls_reels.sql
 psql $DATABASE_URL -f server/migrations/013_raids.sql
 psql $DATABASE_URL -f server/migrations/014_brandkit_paywall.sql
 psql $DATABASE_URL -f server/migrations/015_stream_sessions.sql
+psql $DATABASE_URL -f server/migrations/016_workspaces.sql
+psql $DATABASE_URL -f server/migrations/021_workspace_stream_keys.sql
+psql $DATABASE_URL -f server/migrations/022_video_pipeline_stage.sql
+psql $DATABASE_URL -f server/migrations/023_stage_hands_dest_workspace.sql
+psql $DATABASE_URL -f server/migrations/024_text_user_ids.sql
 ```
+User IDs are Prisma cuid strings (`"User".id`), so every user reference column is TEXT. There is no `users` table.
 
 ## Platform tiers
 

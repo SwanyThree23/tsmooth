@@ -1,5 +1,6 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { Pool } from 'pg';
+import crypto from 'crypto';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { autoTriggerAura } from './aura';
 
@@ -11,7 +12,14 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 router.post('/hook', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const secret = process.env.MEDIAMTX_WEBHOOK_SECRET;
-    if (secret && req.headers['x-mediamtx-secret'] !== secret) {
+    if (!secret) {
+      res.status(503).json({ error: 'Ingest webhook secret not configured' });
+      return;
+    }
+    const header = req.headers['x-mediamtx-secret'];
+    const given = Buffer.from(typeof header === 'string' ? header : '');
+    const expected = Buffer.from(secret);
+    if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
       res.status(401).json({ error: 'Forbidden' });
       return;
     }
@@ -42,9 +50,8 @@ router.post('/hook', async (req: Request, res: Response, next: NextFunction) => 
       );
     }
 
-    // Broadcast via Socket.io so any subscribed Studio client updates immediately
     const io = req.app.get('io');
-    io?.emit('ingest:status', { key, live });
+    io?.to(`stream:${key}`).emit('ingest:status', { key, live });
 
     autoTriggerAura(req.app, key, live ? 'stream_start' : 'stream_end').catch(() => {});
 
