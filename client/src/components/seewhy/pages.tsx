@@ -2230,6 +2230,30 @@ export function AuraPage() {
   const [voiceTone, setVoiceTone] = useState<VoiceoverTone>('neutral');
   const [moments, setMoments] = useState<{ id:number; ts:string; label:string; }[]>([]);
   const streamId = localStorage.getItem('activeStreamId') || 'demo';
+  const [auraSettingsLoaded, setAuraSettingsLoaded] = useState(false);
+
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    if (!token) return;
+    fetch('/api/user-settings', { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.json())
+      .then((d: { data?: { aura_mode?: AuraMode; aura_enabled?: boolean } | null }) => {
+        if (d.data?.aura_mode) setMode(d.data.aura_mode);
+        if (typeof d.data?.aura_enabled === 'boolean') setEnabled(d.data.aura_enabled);
+      })
+      .catch(() => {})
+      .finally(() => setAuraSettingsLoaded(true));
+  }, []);
+
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    if (!token || !auraSettingsLoaded) return;
+    fetch('/api/user-settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ auraMode: mode, auraEnabled: enabled }),
+    }).catch(() => {});
+  }, [mode, enabled, auraSettingsLoaded]);
 
   useEffect(() => {
     const token = localStorage.getItem('token');

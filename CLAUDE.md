@@ -62,6 +62,7 @@ psql $DATABASE_URL -f server/migrations/021_workspace_stream_keys.sql
 psql $DATABASE_URL -f server/migrations/022_video_pipeline_stage.sql
 psql $DATABASE_URL -f server/migrations/023_stage_hands_dest_workspace.sql
 psql $DATABASE_URL -f server/migrations/024_text_user_ids.sql
+psql $DATABASE_URL -f server/migrations/025_aura_settings.sql
 ```
 User IDs are Prisma cuid strings (`"User".id`), so every user reference column is TEXT. There is no `users` table.
 
