@@ -1,11 +1,41 @@
 import React, { useState, useEffect, useRef, useCallback, CSSProperties } from 'react';
-import { C } from './design';
+import { C, DASHBOARD_CSS } from './design';
 import { WorkspaceProvider, useWorkspace, Workspace, workspaceApi } from '../../context/WorkspaceContext';
 import { socketService } from '../../services/socket';
 
 // ── Helpers ─────────────────────────────────────────────
 
 const s = (obj: CSSProperties): CSSProperties => obj;
+
+// ── Mobile hooks ─────────────────────────────────────────
+
+function useWindowWidth() {
+  const [w, setW] = useState(() => (typeof window !== 'undefined' ? window.innerWidth : 1200));
+  useEffect(() => {
+    const h = () => setW(window.innerWidth);
+    window.addEventListener('resize', h, { passive: true });
+    return () => window.removeEventListener('resize', h);
+  }, []);
+  return w;
+}
+
+function useSwipeNav(pageIds: string[], currentId: string, setPage: (p: string) => void) {
+  const tx = useRef(0);
+  const ty = useRef(0);
+  const onTouchStart = useCallback((e: React.TouchEvent) => {
+    tx.current = e.touches[0].clientX;
+    ty.current = e.touches[0].clientY;
+  }, []);
+  const onTouchEnd = useCallback((e: React.TouchEvent) => {
+    const dx = e.changedTouches[0].clientX - tx.current;
+    const dy = Math.abs(e.changedTouches[0].clientY - ty.current);
+    if (Math.abs(dx) < 52 || dy > 44) return;
+    const idx = pageIds.indexOf(currentId);
+    if (dx < 0 && idx < pageIds.length - 1) setPage(pageIds[idx + 1]);
+    else if (dx > 0 && idx > 0) setPage(pageIds[idx - 1]);
+  }, [pageIds, currentId, setPage]);
+  return { onTouchStart, onTouchEnd };
+}
 
 function initials(name: string) {
   return name.split(' ').map(w => w[0]).join('').toUpperCase().slice(0, 2);
@@ -185,10 +215,10 @@ function LeftRail({ page, setPage }: { page: string; setPage: (p: string) => voi
   const user = JSON.parse(localStorage.getItem('user') ?? '{}');
 
   return (
-    <div style={s({
+    <div className="sw-left-rail" style={s({
       width: 220,
       flexShrink: 0,
-      background: C.bg1,
+      background: `linear-gradient(180deg, ${C.bg1} 0%, ${C.bg0} 100%)`,
       borderRight: `1px solid ${C.border}`,
       display: 'flex',
       flexDirection: 'column',
@@ -248,20 +278,22 @@ function NavItem({ item, active, allowed, onClick }: { item: typeof NAV_ITEMS[0]
   return (
     <button
       onClick={allowed ? onClick : undefined}
+      className={`sw-nav${active ? ' sw-nav-active' : ''}`}
       style={s({
         width: '100%',
-        display: 'flex',
+        display: 'inline-flex',
         alignItems: 'center',
         gap: 9,
         padding: '8px 14px',
-        background: active ? C.goldSoft : 'transparent',
+        background: 'transparent',
         border: 'none',
         cursor: allowed ? 'pointer' : 'default',
         color: active ? C.gold : allowed ? C.ghost : C.muted,
         fontSize: 13,
         opacity: allowed ? 1 : 0.4,
-        borderLeft: active ? `2px solid ${C.gold}` : '2px solid transparent',
-        transition: 'background 0.12s, color 0.12s',
+        borderLeft: active ? `3px solid ${C.gold}` : '3px solid transparent',
+        boxShadow: active ? `inset 24px 0 20px -16px rgba(212,175,55,0.08)` : 'none',
+        transition: 'background 0.12s, color 0.12s, box-shadow 0.12s',
         textAlign: 'left',
       })}
     >
@@ -299,26 +331,15 @@ function RoleBadge({ role }: { role: string }) {
 
 // ── Top Header ───────────────────────────────────────────
 
-function TopHeader({ page, setPage }: { page: string; setPage: (p: string) => void }) {
+function TopHeader({ page, setPage, liveStatus }: { page: string; setPage: (p: string) => void; liveStatus: { live: boolean } }) {
   const { workspace } = useWorkspace();
-  const [live, setLive] = useState(false);
-
-  useEffect(() => {
-    if (!workspace) return;
-    let cancelled = false;
-    const poll = () => {
-      workspaceApi(`/workspaces/${workspace.id}/live-status`)
-        .then(d => { if (!cancelled) setLive(d?.live === true); })
-        .catch(() => null);
-    };
-    poll();
-    const id = setInterval(poll, 10_000);
-    return () => { cancelled = true; clearInterval(id); };
-  }, [workspace?.id]);
+  const live = liveStatus.live;
 
   return (
     <div style={s({
-      background: C.bg1,
+      background: `rgba(15,13,20,0.92)`,
+      backdropFilter: 'blur(12px)',
+      WebkitBackdropFilter: 'blur(12px)',
       borderBottom: `1px solid ${C.border}`,
       padding: '0 16px',
       display: 'flex',
@@ -326,9 +347,12 @@ function TopHeader({ page, setPage }: { page: string; setPage: (p: string) => vo
       gap: 12,
       height: 48,
       flexShrink: 0,
+      position: 'sticky',
+      top: 0,
+      zIndex: 10,
     })}>
       {/* Page breadcrumb */}
-      <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 11, color: C.dim })}>
+      <div className="sw-top-breadcrumb" style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 11, color: C.dim })}>
         {workspace?.slug} <span style={{ color: C.muted }}>/ {page}</span>
       </div>
 
@@ -345,7 +369,7 @@ function TopHeader({ page, setPage }: { page: string; setPage: (p: string) => vo
         {live ? 'LIVE' : 'OFFLINE'}
       </div>
 
-      <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
+      <div className="sw-top-header-actions" style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
         <HeaderAction onClick={() => setPage('live')} label="Live Control" />
         <HeaderAction onClick={() => setPage('team')} label="Team" />
         <NotifBell />
@@ -645,15 +669,16 @@ function QAction({ label }: { label: string }) {
 }
 
 const moduleCard: CSSProperties = {
-  background: C.bg2,
+  background: `linear-gradient(135deg, ${C.bg2} 0%, rgba(23,21,31,0.85) 100%)`,
   border: `1px solid ${C.border}`,
-  borderRadius: 8,
-  padding: 10,
+  borderRadius: 10,
+  padding: 12,
   display: 'flex',
   flexDirection: 'column',
   gap: 6,
   overflow: 'hidden',
   minHeight: 0,
+  boxShadow: '0 2px 12px rgba(0,0,0,0.25)',
 };
 
 function CardLabel({ children }: { children: React.ReactNode }) {
@@ -1940,7 +1965,12 @@ function MonetizationPage() {
 // ── Shared UI ─────────────────────────────────────────────
 
 function PageTitle({ children, style }: { children: React.ReactNode; style?: CSSProperties }) {
-  return <div style={s({ fontFamily: 'Bebas Neue,sans-serif', fontSize: 26, letterSpacing: '0.06em', color: C.snow, marginBottom: 20, ...style })}>{children}</div>;
+  return (
+    <div style={s({ fontFamily: 'Bebas Neue,sans-serif', fontSize: 28, letterSpacing: '0.07em', color: C.snow, marginBottom: 20, display: 'flex', alignItems: 'center', gap: 10, ...style })}>
+      <span style={{ flex: 1 }}>{children}</span>
+      <div style={{ width: 40, height: 2, background: `linear-gradient(90deg, ${C.goldDim}, transparent)`, borderRadius: 1, flexShrink: 0 }} />
+    </div>
+  );
 }
 
 function SectionTitle({ children }: { children: React.ReactNode }) {
@@ -1949,9 +1979,19 @@ function SectionTitle({ children }: { children: React.ReactNode }) {
 
 function StatCard({ label, value, color }: { label: string; value: string; color?: string }) {
   return (
-    <div style={s({ background: C.bg2, border: `1px solid ${C.border}`, borderRadius: 8, padding: '14px 16px' })}>
-      <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, letterSpacing: '0.1em', textTransform: 'uppercase', color: C.dim, marginBottom: 6 })}>{label}</div>
-      <div style={s({ fontFamily: 'Bebas Neue,sans-serif', fontSize: 28, letterSpacing: '0.03em', color: color ?? C.snow })}>{value}</div>
+    <div
+      className="sw-stat-card"
+      style={s({
+        background: `linear-gradient(135deg, ${C.bg2} 0%, ${C.bg1} 100%)`,
+        border: `1px solid ${C.border}`,
+        borderTop: `2px solid ${color ?? C.borderHi}`,
+        borderRadius: 10,
+        padding: '14px 16px',
+        boxShadow: '0 2px 10px rgba(0,0,0,0.3)',
+      })}
+    >
+      <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, letterSpacing: '0.1em', textTransform: 'uppercase', color: C.dim, marginBottom: 8 })}>{label}</div>
+      <div style={s({ fontFamily: 'Bebas Neue,sans-serif', fontSize: 30, letterSpacing: '0.03em', color: color ?? C.snow, lineHeight: 1 })}>{value}</div>
     </div>
   );
 }
@@ -1996,16 +2036,274 @@ function NoWorkspace({ onCreated }: { onCreated: () => void }) {
   );
 }
 
+// ── Bottom nav (mobile) ───────────────────────────────────
+
+const BOTTOM_NAV_ITEMS = NAV_ITEMS.slice(0, 4);
+
+function BottomNav({
+  page, setPage, live, onMore,
+}: {
+  page: string;
+  setPage: (p: string) => void;
+  live: boolean;
+  onMore: () => void;
+}) {
+  const { can } = useWorkspace();
+  const isMoreActive = NAV_ITEMS.slice(4).some(n => n.id === page);
+  return (
+    <div
+      className="sw-bottom-nav"
+      style={s({
+        position: 'fixed', bottom: 0, left: 0, right: 0, zIndex: 80,
+        background: 'rgba(11,9,17,0.97)',
+        backdropFilter: 'blur(20px)',
+        WebkitBackdropFilter: 'blur(20px)',
+        borderTop: `1px solid ${C.borderHi}`,
+        paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+        alignItems: 'stretch',
+      })}
+    >
+      {BOTTOM_NAV_ITEMS.map(item => {
+        const active = page === item.id;
+        const allowed = can(item.action);
+        return (
+          <button
+            key={item.id}
+            className="sw-bnav-item sw-ripple"
+            onClick={allowed ? () => setPage(item.id) : undefined}
+            style={s({
+              flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center',
+              justifyContent: 'center', gap: 3, padding: '10px 4px',
+              background: 'none', border: 'none',
+              cursor: allowed ? 'pointer' : 'default',
+              color: active ? C.gold : (allowed ? C.ghost : C.muted),
+              opacity: allowed ? 1 : 0.4,
+              borderTop: active ? `2px solid ${C.gold}` : '2px solid transparent',
+              marginTop: -1,
+            })}
+          >
+            <span style={{ fontSize: 18, lineHeight: 1 }}>{item.icon}</span>
+            <span style={{ fontFamily: 'IBM Plex Mono,monospace', fontSize: 7, letterSpacing: '0.08em', textTransform: 'uppercase' }}>
+              {item.id === 'live' && live ? '🔴' : item.label.split(' ')[0]}
+            </span>
+          </button>
+        );
+      })}
+      <button
+        className="sw-bnav-item sw-ripple"
+        onClick={onMore}
+        style={s({
+          flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center',
+          justifyContent: 'center', gap: 3, padding: '10px 4px',
+          background: 'none', border: 'none', cursor: 'pointer',
+          color: isMoreActive ? C.gold : C.ghost,
+          borderTop: isMoreActive ? `2px solid ${C.gold}` : '2px solid transparent',
+          marginTop: -1,
+        })}
+      >
+        <span style={{ fontSize: 18, lineHeight: 1 }}>⊹</span>
+        <span style={{ fontFamily: 'IBM Plex Mono,monospace', fontSize: 7, letterSpacing: '0.08em', textTransform: 'uppercase' }}>More</span>
+      </button>
+    </div>
+  );
+}
+
+// ── Mobile nav sheet (drawer) ─────────────────────────────
+
+function MobileNavSheet({ page, setPage, onClose }: { page: string; setPage: (p: string) => void; onClose: () => void }) {
+  const { can } = useWorkspace();
+  const MORE_ITEMS = NAV_ITEMS.slice(4);
+  return (
+    <>
+      <div
+        className="sw-sheet-backdrop"
+        onClick={onClose}
+        style={s({ position: 'fixed', inset: 0, background: 'rgba(8,7,10,0.78)', backdropFilter: 'blur(5px)', WebkitBackdropFilter: 'blur(5px)', zIndex: 88 })}
+      />
+      <div
+        className="sw-sheet-overlay sw-scroll"
+        style={s({
+          position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 89,
+          background: `linear-gradient(180deg, ${C.bg3} 0%, ${C.bg2} 100%)`,
+          borderTop: `1px solid ${C.borderHi}`,
+          borderRadius: '20px 20px 0 0',
+          paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+          maxHeight: '75vh',
+          overflowY: 'auto',
+        })}
+      >
+        <div style={s({ display: 'flex', justifyContent: 'center', padding: '12px 0 6px' })}>
+          <div style={{ width: 40, height: 4, borderRadius: 2, background: C.borderHi }} />
+        </div>
+        <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, letterSpacing: '0.12em', color: C.muted, padding: '10px 20px 4px' })}>MANAGE</div>
+        {MORE_ITEMS.map(item => {
+          const active = page === item.id;
+          const allowed = can(item.action);
+          return (
+            <button
+              key={item.id}
+              className="sw-ripple"
+              onClick={() => { if (allowed) { setPage(item.id); onClose(); } }}
+              style={s({
+                width: '100%', display: 'flex', alignItems: 'center', gap: 14,
+                padding: '14px 20px',
+                background: active ? C.goldSoft : 'transparent',
+                border: 'none', borderBottom: `1px solid ${C.border}`,
+                cursor: allowed ? 'pointer' : 'default',
+                color: active ? C.gold : (allowed ? C.snow : C.muted),
+                fontSize: 14, opacity: allowed ? 1 : 0.4,
+              })}
+            >
+              <span style={{ fontSize: 18, width: 24, textAlign: 'center', flexShrink: 0 }}>{item.icon}</span>
+              <span style={{ flex: 1, textAlign: 'left' }}>{item.label}</span>
+              {active && <span style={{ color: C.gold, fontSize: 14 }}>✓</span>}
+              {!allowed && <span style={{ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: C.muted }}>locked</span>}
+            </button>
+          );
+        })}
+        <div style={{ height: 24 }} />
+      </div>
+    </>
+  );
+}
+
+// ── Mini audio player (WHEP) ──────────────────────────────
+
+async function connectWhepAudio(streamKey: string): Promise<{ pc: RTCPeerConnection; stream: MediaStream }> {
+  const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+  const stream = new MediaStream();
+  pc.ontrack = (e) => { if (e.track.kind === 'audio') stream.addTrack(e.track); };
+  pc.addTransceiver('audio', { direction: 'recvonly' });
+  pc.addTransceiver('video', { direction: 'inactive' });
+  const offer = await pc.createOffer();
+  await pc.setLocalDescription(offer);
+  await new Promise<void>(resolve => {
+    if (pc.iceGatheringState === 'complete') { resolve(); return; }
+    const h = () => { if (pc.iceGatheringState === 'complete') { pc.removeEventListener('icegatheringstatechange', h); resolve(); } };
+    pc.addEventListener('icegatheringstatechange', h);
+    setTimeout(resolve, 2500);
+  });
+  const r = await fetch(`/api/whip/whep/${streamKey}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/sdp' },
+    body: pc.localDescription!.sdp,
+  });
+  if (!r.ok) { pc.close(); throw new Error('WHEP unavailable'); }
+  await pc.setRemoteDescription({ type: 'answer', sdp: await r.text() });
+  return { pc, stream };
+}
+
+function MiniAudioPlayer({ streamKey, live, isMobile }: { streamKey: string | null; live: boolean; isMobile: boolean }) {
+  const [state, setState] = useState<'idle' | 'connecting' | 'playing' | 'error'>('idle');
+  const pcRef = useRef<RTCPeerConnection | null>(null);
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const [vol, setVol] = useState(1);
+
+  async function play() {
+    if (!streamKey) return;
+    setState('connecting');
+    try {
+      const { pc, stream } = await connectWhepAudio(streamKey);
+      pcRef.current = pc;
+      if (audioRef.current) {
+        audioRef.current.srcObject = stream;
+        audioRef.current.volume = vol;
+        await audioRef.current.play();
+      }
+      setState('playing');
+    } catch {
+      setState('error');
+      setTimeout(() => setState('idle'), 3000);
+    }
+  }
+
+  function stop() {
+    pcRef.current?.close();
+    pcRef.current = null;
+    if (audioRef.current) { audioRef.current.srcObject = null; audioRef.current.pause(); }
+    setState('idle');
+  }
+
+  useEffect(() => () => { pcRef.current?.close(); }, []);
+  useEffect(() => { if (audioRef.current) audioRef.current.volume = vol; }, [vol]);
+  useEffect(() => { if (!live && state === 'playing') stop(); }, [live]);
+
+  if (!live || !streamKey) return null;
+
+  const posStyle: CSSProperties = isMobile
+    ? { left: 0, right: 0, bottom: 'calc(60px + env(safe-area-inset-bottom, 0px))' }
+    : { right: 20, bottom: 20, left: 'auto', width: 300, borderRadius: 12 };
+
+  return (
+    <div
+      className="sw-mini-player sw-glass"
+      style={s({
+        position: 'fixed',
+        ...posStyle,
+        background: 'rgba(17,15,24,0.95)',
+        border: `1px solid ${C.goldDim}`,
+        zIndex: 83,
+        display: 'flex', alignItems: 'center', gap: 10,
+        padding: '8px 14px',
+      })}
+    >
+      <audio ref={audioRef} />
+      <LiveDot />
+      <div style={s({ flex: 1, minWidth: 0 })}>
+        <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: C.crimson, letterSpacing: '0.08em' })}>LIVE AUDIO</div>
+        <div style={s({ fontSize: 11, color: C.ghost, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' })}>{streamKey.slice(0, 14)}…</div>
+      </div>
+      <input
+        type="range" min={0} max={1} step={0.05} value={vol}
+        onChange={e => setVol(Number(e.target.value))}
+        style={{ width: 48, accentColor: C.gold, cursor: 'pointer' } as CSSProperties}
+        title="Volume"
+      />
+      <button
+        className="sw-ripple"
+        onClick={state === 'playing' ? stop : play}
+        disabled={state === 'connecting'}
+        style={s({
+          width: 36, height: 36, borderRadius: '50%', border: 'none', cursor: 'pointer',
+          background: state === 'playing' ? `rgba(240,62,62,0.15)` : C.goldSoft,
+          color: state === 'playing' ? C.crimson : (state === 'error' ? C.amber : C.gold),
+          fontSize: 14, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+        })}
+      >
+        {state === 'connecting' ? '⌛' : state === 'playing' ? '⏸' : state === 'error' ? '⚠' : '▶'}
+      </button>
+    </div>
+  );
+}
+
 // ── Root dashboard shell ──────────────────────────────────
 
 function DashboardShell() {
   const { workspace, loading, refresh } = useWorkspace();
   const [page, setPage] = useState('overview');
+  const [showMore, setShowMore] = useState(false);
+  const [liveStatus, setLiveStatus] = useState<{ live: boolean; stream_key: string | null }>({ live: false, stream_key: null });
+  const isMobile = useWindowWidth() < 768;
+  const pageIds = NAV_ITEMS.map(n => n.id);
+  const { onTouchStart, onTouchEnd } = useSwipeNav(pageIds, page, setPage);
+
+  useEffect(() => {
+    if (!workspace) return;
+    let cancelled = false;
+    const poll = () => {
+      workspaceApi(`/workspaces/${workspace.id}/live-status`)
+        .then(d => { if (!cancelled && d) setLiveStatus({ live: d.live === true, stream_key: d.stream_key ?? null }); })
+        .catch(() => null);
+    };
+    poll();
+    const id = setInterval(poll, 10_000);
+    return () => { cancelled = true; clearInterval(id); };
+  }, [workspace?.id]);
 
   if (loading) {
     return (
       <div style={s({ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', background: C.bg0 })}>
-        <div style={s({ fontFamily: 'Bebas Neue,sans-serif', fontSize: 20, color: C.goldDim, letterSpacing: '0.08em' })}>Loading…</div>
+        <div style={s({ fontFamily: 'Bebas Neue,sans-serif', fontSize: 20, color: C.goldDim, letterSpacing: '0.08em', animation: 'blink 1.4s ease-in-out infinite' })}>Loading…</div>
       </div>
     );
   }
@@ -2027,12 +2325,26 @@ function DashboardShell() {
       <div style={s({ display: 'flex', flex: 1, minHeight: 0 })}>
         <LeftRail page={page} setPage={setPage} />
         <div style={s({ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 })}>
-          <TopHeader page={page} setPage={setPage} />
-          <div style={s({ flex: 1, overflowY: 'auto' })}>
+          <TopHeader page={page} setPage={setPage} liveStatus={liveStatus} />
+          <div
+            key={page}
+            className="sw-page-content sw-scroll sw-page-enter"
+            style={s({ flex: 1, overflowY: 'auto' })}
+            onTouchStart={onTouchStart}
+            onTouchEnd={onTouchEnd}
+          >
             {pageMap[page] ?? <OverviewPage />}
           </div>
         </div>
       </div>
+
+      {isMobile && (
+        <BottomNav page={page} setPage={setPage} live={liveStatus.live} onMore={() => setShowMore(true)} />
+      )}
+      {isMobile && showMore && (
+        <MobileNavSheet page={page} setPage={setPage} onClose={() => setShowMore(false)} />
+      )}
+      <MiniAudioPlayer streamKey={liveStatus.stream_key} live={liveStatus.live} isMobile={isMobile} />
     </div>
   );
 }
@@ -2042,6 +2354,7 @@ function DashboardShell() {
 export default function WorkspaceDashboard({ slug }: { slug?: string }) {
   return (
     <WorkspaceProvider slug={slug}>
+      <style>{DASHBOARD_CSS}</style>
       <DashboardShell />
     </WorkspaceProvider>
   );

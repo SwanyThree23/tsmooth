@@ -109,3 +109,47 @@ export function getUserColor(u: string) {
   if (!_map[u]) _map[u] = USER_COLORS[_idx++ % USER_COLORS.length];
   return _map[u];
 }
+
+export const DASHBOARD_CSS = `
+/* ── Mobile layout ── */
+@media (max-width: 767px) {
+  .sw-left-rail { display: none !important; }
+  .sw-bottom-nav { display: flex !important; }
+  .sw-top-breadcrumb { display: none !important; }
+  .sw-top-header-actions { display: none !important; }
+  .sw-page-content { padding-bottom: calc(60px + env(safe-area-inset-bottom, 0px)) !important; }
+}
+@media (min-width: 768px) {
+  .sw-bottom-nav { display: none !important; }
+  .sw-mobile-menu-btn { display: none !important; }
+  .sw-mini-player { right: 20px; bottom: 20px; left: auto !important; width: 300px; border-radius: 12px; }
+}
+/* ── Premium stat card ── */
+.sw-stat-card { transition: transform 0.15s ease, box-shadow 0.15s ease; }
+.sw-stat-card:hover { transform: translateY(-3px); box-shadow: 0 12px 36px rgba(0,0,0,0.5) !important; }
+/* ── Active nav glow ── */
+.sw-nav-active { background: linear-gradient(90deg,rgba(212,175,55,0.1) 0%,transparent 100%) !important; }
+/* ── Bottom nav item tap ── */
+.sw-bnav-item { transition: color 0.12s, transform 0.1s; }
+.sw-bnav-item:active { transform: scale(0.88); }
+/* ── Bottom sheet ── */
+.sw-sheet-backdrop { animation: fadeIn 0.15s ease both; }
+.sw-sheet-overlay { animation: swSheetIn 0.25s cubic-bezier(0.32,0.72,0,1) both; }
+@keyframes swSheetIn { from { transform: translateY(100%) } to { transform: translateY(0) } }
+/* ── Mini audio player ── */
+.sw-mini-player { animation: swPlayerIn 0.3s cubic-bezier(0.32,0.72,0,1) both; }
+@keyframes swPlayerIn { from { transform: translateY(80%); opacity: 0 } to { transform: translateY(0); opacity: 1 } }
+/* ── Page swipe transition ── */
+.sw-page-enter { animation: swPageEnter 0.2s cubic-bezier(0.25,0.46,0.45,0.94) both; }
+@keyframes swPageEnter { from { opacity: 0; transform: translateX(14px) } to { opacity: 1; transform: translateX(0) } }
+/* ── Scrollbar polish ── */
+.sw-scroll::-webkit-scrollbar { width: 4px; height: 4px; }
+.sw-scroll::-webkit-scrollbar-track { background: transparent; }
+.sw-scroll::-webkit-scrollbar-thumb { background: rgba(74,68,104,0.5); border-radius: 2px; }
+/* ── Glass card ── */
+.sw-glass { backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+/* ── Ripple tap feedback ── */
+.sw-ripple { position: relative; overflow: hidden; }
+.sw-ripple::after { content:''; position:absolute; inset:0; background:radial-gradient(circle,rgba(212,175,55,0.14) 0%,transparent 70%); opacity:0; transition:opacity 0.25s; }
+.sw-ripple:active::after { opacity:1; }
+`;
