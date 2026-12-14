@@ -332,6 +332,25 @@ router.get('/:id/videoposts', authenticate, requireWorkspaceRole('view:analytics
   res.json(rows);
 });
 
+// POST /api/workspaces/:id/videoposts — create new video post in draft
+router.post('/:id/videoposts', authenticate, requireWorkspaceRole('manage:content'), async (req: AuthRequest, res: Response) => {
+  const { title, description } = req.body as { title?: string; description?: string };
+  if (!title?.trim()) { res.status(400).json({ error: 'title required' }); return; }
+  const sk = await pool.query(
+    `SELECT key_value FROM stream_keys WHERE workspace_id=$1 LIMIT 1`,
+    [req.params.id]
+  );
+  if (!sk.rows.length) { res.status(400).json({ error: 'No stream key on workspace' }); return; }
+  const { rows } = await pool.query(
+    `INSERT INTO video_posts (stream_key, title, description, pipeline_stage, status, view_count)
+     VALUES ($1, $2, $3, 'draft', 'active', 0)
+     RETURNING id, title, description, pipeline_stage, status, view_count, created_at`,
+    [sk.rows[0].key_value, title.trim(), (description ?? '').trim()]
+  );
+  await logAudit({ workspaceId: req.params.id, userId: req.user!.id, action: 'create:videopost', metadata: { id: rows[0].id, title } });
+  res.status(201).json({ ...rows[0], stream_key: sk.rows[0].key_value });
+});
+
 // PATCH /api/workspaces/:id/videoposts/:vid — update pipeline stage
 router.patch('/:id/videoposts/:vid', authenticate, requireWorkspaceRole('manage:content'), async (req: AuthRequest, res: Response) => {
   const { pipeline_stage } = req.body as { pipeline_stage?: string };
@@ -666,6 +685,89 @@ Keep hooks punchy, sections actionable. No commentary outside the JSON.`;
   }
 
   res.json({ outline, topic: topic.trim(), format, tone });
+});
+
+// ── Character Bible ────────────────────────────────────────
+
+router.get('/:id/character', authenticate, requireWorkspaceRole('view:analytics'), async (req: AuthRequest, res: Response) => {
+  const ws = await pool.query(`SELECT owner_id FROM workspaces WHERE id=$1`, [req.params.id]);
+  if (!ws.rows.length) { res.status(404).json({ error: 'not found' }); return; }
+  const { rows } = await pool.query(
+    `SELECT id, name, archetype, description, photo_url, created_at FROM character_bible WHERE user_id=$1 ORDER BY created_at`,
+    [ws.rows[0].owner_id]
+  );
+  res.json(rows);
+});
+
+router.post('/:id/character', authenticate, requireWorkspaceRole('manage:content'), async (req: AuthRequest, res: Response) => {
+  const ws = await pool.query(`SELECT owner_id FROM workspaces WHERE id=$1`, [req.params.id]);
+  if (!ws.rows.length) { res.status(404).json({ error: 'not found' }); return; }
+  const { name, archetype, description, photo_url } = req.body as { name?: string; archetype?: string; description?: string; photo_url?: string };
+  if (!name?.trim()) { res.status(400).json({ error: 'name required' }); return; }
+  const { rows } = await pool.query(
+    `INSERT INTO character_bible (user_id, name, archetype, description, photo_url)
+     VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+    [ws.rows[0].owner_id, name.trim(), (archetype ?? 'Host/Creator').trim(), (description ?? '').trim(), photo_url ?? null]
+  );
+  res.status(201).json(rows[0]);
+});
+
+router.patch('/:id/character/:cid', authenticate, requireWorkspaceRole('manage:content'), async (req: AuthRequest, res: Response) => {
+  const ws = await pool.query(`SELECT owner_id FROM workspaces WHERE id=$1`, [req.params.id]);
+  if (!ws.rows.length) { res.status(404).json({ error: 'not found' }); return; }
+  const { name, archetype, description, photo_url } = req.body as { name?: string; archetype?: string; description?: string; photo_url?: string };
+  const updates: string[] = ['updated_at = NOW()'];
+  const vals: unknown[] = [ws.rows[0].owner_id, req.params.cid];
+  if (name !== undefined) { updates.push(`name=$${vals.length + 1}`); vals.push(name.trim()); }
+  if (archetype !== undefined) { updates.push(`archetype=$${vals.length + 1}`); vals.push(archetype.trim()); }
+  if (description !== undefined) { updates.push(`description=$${vals.length + 1}`); vals.push(description.trim()); }
+  if (photo_url !== undefined) { updates.push(`photo_url=$${vals.length + 1}`); vals.push(photo_url || null); }
+  const { rows } = await pool.query(
+    `UPDATE character_bible SET ${updates.join(',')} WHERE user_id=$1 AND id=$2 RETURNING *`,
+    vals
+  );
+  if (!rows.length) { res.status(404).json({ error: 'not found' }); return; }
+  res.json(rows[0]);
+});
+
+router.delete('/:id/character/:cid', authenticate, requireWorkspaceRole('manage:content'), async (req: AuthRequest, res: Response) => {
+  const ws = await pool.query(`SELECT owner_id FROM workspaces WHERE id=$1`, [req.params.id]);
+  if (!ws.rows.length) { res.status(404).json({ error: 'not found' }); return; }
+  await pool.query(`DELETE FROM character_bible WHERE user_id=$1 AND id=$2`, [ws.rows[0].owner_id, req.params.cid]);
+  res.status(204).end();
+});
+
+// ── Brand Kit ──────────────────────────────────────────────
+
+router.get('/:id/brandkit', authenticate, requireWorkspaceRole('view:analytics'), async (req: AuthRequest, res: Response) => {
+  const ws = await pool.query(`SELECT owner_id FROM workspaces WHERE id=$1`, [req.params.id]);
+  if (!ws.rows.length) { res.status(404).json({ error: 'not found' }); return; }
+  const { rows } = await pool.query(`SELECT brand_kit FROM user_profiles WHERE user_id=$1`, [ws.rows[0].owner_id]);
+  res.json(rows[0]?.brand_kit ?? {});
+});
+
+router.patch('/:id/brandkit', authenticate, requireWorkspaceRole('manage:workspace'), async (req: AuthRequest, res: Response) => {
+  const ws = await pool.query(`SELECT owner_id FROM workspaces WHERE id=$1`, [req.params.id]);
+  if (!ws.rows.length) { res.status(404).json({ error: 'not found' }); return; }
+  const kit = req.body as Record<string, unknown>;
+  await pool.query(
+    `INSERT INTO user_profiles (user_id, brand_kit)
+     VALUES ($1, $2)
+     ON CONFLICT (user_id) DO UPDATE SET brand_kit = EXCLUDED.brand_kit`,
+    [ws.rows[0].owner_id, JSON.stringify(kit)]
+  );
+  res.json(kit);
+});
+
+// ── Stream metadata (title update) ────────────────────────
+
+router.patch('/:id/stream-title', authenticate, requireWorkspaceRole('edit:stream_metadata'), async (req: AuthRequest, res: Response) => {
+  const { title } = req.body as { title?: string };
+  if (!title?.trim()) { res.status(400).json({ error: 'title required' }); return; }
+  const sk = await pool.query(`SELECT key_value FROM stream_keys WHERE workspace_id=$1 LIMIT 1`, [req.params.id]);
+  if (!sk.rows.length) { res.status(400).json({ error: 'No stream key' }); return; }
+  await logAudit({ workspaceId: req.params.id, userId: req.user!.id, action: 'update:stream_title', metadata: { title } });
+  res.json({ ok: true, title: title.trim(), stream_key: sk.rows[0].key_value });
 });
 
 // ── Stream Goals ───────────────────────────────────────────
