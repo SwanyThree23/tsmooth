@@ -1,6 +1,7 @@
 import { Router, Response, NextFunction } from 'express';
 import { Pool } from 'pg';
 import { authenticate, AuthRequest } from '../middleware/auth';
+import { canManageStream } from '../middleware/streamAuth';
 
 const router = Router();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -10,6 +11,7 @@ router.post('/start', authenticate, async (req: AuthRequest, res: Response, next
     const userId = req.user!.id;
     const { streamKey } = req.body as { streamKey?: string };
     if (!streamKey) { res.status(400).json({ error: 'streamKey required' }); return; }
+    if (!(await canManageStream(streamKey, userId))) { res.status(403).json({ error: 'Not your stream key' }); return; }
 
     const existing = await pool.query<{ id: number }>(
       `SELECT id FROM stream_sessions WHERE user_id=$1 AND stream_key=$2 AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1`,
@@ -21,7 +23,9 @@ router.post('/start', authenticate, async (req: AuthRequest, res: Response, next
     }
 
     const r = await pool.query<{ id: number }>(
-      `INSERT INTO stream_sessions (user_id, stream_key) VALUES ($1, $2) RETURNING id`,
+      `INSERT INTO stream_sessions (user_id, stream_key, workspace_id)
+       SELECT $1, $2, workspace_id FROM stream_keys WHERE key_value = $2
+       RETURNING id`,
       [userId, streamKey]
     );
     res.json({ success: true, data: { id: r.rows[0].id } });
