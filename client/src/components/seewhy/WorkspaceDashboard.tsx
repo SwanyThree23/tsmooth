@@ -389,27 +389,108 @@ function NotifBell() {
 
 // ── Pages ────────────────────────────────────────────────
 
+type OverviewData = {
+  analytics: { revenue: { gross_cents: number; creator_cents: number }; streams: { total: number }; content: { post_count: number; total_views: number } } | null;
+  liveStatus: { live: boolean; stream_key: string | null } | null;
+  audit: { action: string; user_name: string; created_at: string }[];
+  posts: { pipeline_stage: string; view_count: number; title: string }[];
+};
+
 function OverviewPage() {
   const { workspace } = useWorkspace();
-  const [audit, setAudit] = useState<{ action: string; user_name: string; created_at: string }[]>([]);
+  const [data, setData] = useState<OverviewData>({ analytics: null, liveStatus: null, audit: [], posts: [] });
 
   useEffect(() => {
     if (!workspace) return;
-    workspaceApi(`/workspaces/${workspace.id}/audit`)
-      .then(rows => Array.isArray(rows) ? setAudit(rows.slice(0, 10)) : null)
-      .catch(() => null);
+    const id = workspace.id;
+    Promise.allSettled([
+      workspaceApi(`/workspaces/${id}/analytics/summary`),
+      workspaceApi(`/workspaces/${id}/live-status`),
+      workspaceApi(`/workspaces/${id}/audit`),
+      workspaceApi(`/workspaces/${id}/videoposts`),
+    ]).then(([ana, live, aud, posts]) => {
+      setData({
+        analytics: ana.status === 'fulfilled' && ana.value?.revenue ? ana.value : null,
+        liveStatus: live.status === 'fulfilled' ? live.value : null,
+        audit: aud.status === 'fulfilled' && Array.isArray(aud.value) ? aud.value.slice(0, 8) : [],
+        posts: posts.status === 'fulfilled' && Array.isArray(posts.value) ? posts.value : [],
+      });
+    });
   }, [workspace?.id]);
 
+  const { analytics, liveStatus, audit, posts } = data;
+
+  // Build "Today's Plan" action items
+  const plan: { icon: string; text: string; done: boolean; color?: string }[] = [];
+  if (liveStatus?.live) {
+    plan.push({ icon: '🔴', text: 'You\'re live right now!', done: true, color: C.crimson });
+  } else {
+    plan.push({ icon: '📡', text: 'Go live — open Stream Key in Settings and connect OBS', done: false });
+  }
+  const reviewCount = posts.filter(p => p.pipeline_stage === 'draft').length;
+  if (reviewCount > 0) {
+    plan.push({ icon: '✏️', text: `${reviewCount} piece${reviewCount > 1 ? 's' : ''} in Draft — move to Review when ready`, done: false, color: C.amber });
+  }
+  const topPost = posts.length > 0 ? [...posts].sort((a, b) => b.view_count - a.view_count)[0] : null;
+  if (topPost) {
+    plan.push({ icon: '🏆', text: `Top content: "${topPost.title || 'Untitled'}" (${topPost.view_count.toLocaleString()} views)`, done: true, color: C.gold });
+  }
+  if (!analytics || analytics.revenue.gross_cents === 0) {
+    plan.push({ icon: '💳', text: 'Set up Stripe Connect to receive paywall & tip revenue', done: false });
+  } else {
+    plan.push({ icon: '💰', text: `Earned $${(analytics.revenue.creator_cents / 100).toFixed(2)} this month`, done: true, color: C.emerald });
+  }
+  if (plan.length < 4) {
+    plan.push({ icon: '✍️', text: 'Use the Script Writer to plan your next stream', done: false });
+  }
+
   return (
-    <div style={s({ padding: 24 })}>
+    <div style={s({ padding: 24, overflowY: 'auto', height: '100%' })}>
       <PageTitle>Overview</PageTitle>
-      <div style={s({ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 12, marginBottom: 24 })}>
-        <StatCard label="Workspace Plan" value={workspace?.plan?.toUpperCase() ?? '—'} color={planColor(workspace?.plan ?? '')} />
-        <StatCard label="Members" value="—" />
-        <StatCard label="Streams this month" value="—" />
-        <StatCard label="Total revenue" value="$—" color={C.emerald} />
+
+      {/* Stats row */}
+      <div style={s({ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: 12, marginBottom: 28 })}>
+        <StatCard label="Plan" value={workspace?.plan?.toUpperCase() ?? '—'} color={planColor(workspace?.plan ?? '')} />
+        <StatCard label="Total Streams" value={analytics ? String(analytics.streams.total) : '—'} />
+        <StatCard label="Total Views" value={analytics ? analytics.content.total_views.toLocaleString() : '—'} color={C.sky} />
+        <StatCard label="Creator Revenue" value={analytics ? `$${(analytics.revenue.creator_cents / 100).toFixed(2)}` : '$—'} color={C.emerald} />
+        <StatCard label="Video Posts" value={analytics ? String(analytics.content.post_count) : '—'} />
+        {liveStatus && <StatCard label="Stream Status" value={liveStatus.live ? '🔴 LIVE' : '⚫ Offline'} color={liveStatus.live ? C.crimson : C.dim} />}
       </div>
 
+      {/* Today's Plan */}
+      <SectionTitle>Today's Plan</SectionTitle>
+      <div style={s({ background: C.bg2, border: `1px solid ${C.border}`, borderRadius: 8, overflow: 'hidden', marginBottom: 28 })}>
+        {plan.map((item, i) => (
+          <div key={i} style={s({ display: 'flex', alignItems: 'flex-start', gap: 12, padding: '11px 16px', borderBottom: i < plan.length - 1 ? `1px solid ${C.border}` : 'none' })}>
+            <span style={{ fontSize: 14, marginTop: 1 }}>{item.icon}</span>
+            <span style={s({ fontSize: 13, color: item.done ? (item.color ?? C.ghost) : C.snow, flex: 1, lineHeight: 1.4, textDecoration: item.done ? 'none' : 'none' })}>
+              {item.text}
+            </span>
+            <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: item.done ? C.emerald : C.muted, whiteSpace: 'nowrap', marginTop: 3 })}>{item.done ? '✓ done' : '→ action'}</span>
+          </div>
+        ))}
+      </div>
+
+      {/* Pipeline snapshot */}
+      {posts.length > 0 && (
+        <>
+          <SectionTitle>Content Pipeline</SectionTitle>
+          <div style={s({ display: 'flex', gap: 8, marginBottom: 28 })}>
+            {PIPELINE_STAGES.map(st => {
+              const count = posts.filter(p => (p.pipeline_stage || 'draft') === st.id).length;
+              return (
+                <div key={st.id} style={s({ flex: 1, background: C.bg2, border: `1px solid ${C.border}`, borderRadius: 8, padding: '10px 14px', textAlign: 'center' })}>
+                  <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 20, fontWeight: 700, color: st.color })}>{count}</div>
+                  <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, letterSpacing: '0.08em', textTransform: 'uppercase', color: C.muted, marginTop: 4 })}>{st.label}</div>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+
+      {/* Recent activity */}
       <SectionTitle>Recent Activity</SectionTitle>
       {audit.length === 0 ? (
         <EmptyState icon="📋" text="No activity yet" />
@@ -1063,14 +1144,38 @@ const copyBtn: CSSProperties = {
 
 type VideoPost = {
   id: string; title: string; description: string | null;
-  duration_secs: number | null; status: string; paywall: boolean;
-  view_count: number; created_at: string; stream_key: string;
+  duration_secs: number | null; status: string; pipeline_stage: string;
+  paywall: boolean; view_count: number; created_at: string; stream_key: string;
+};
+
+const PIPELINE_STAGES = [
+  { id: 'draft',     label: 'Draft',     color: C.dim,     icon: '✏️' },
+  { id: 'review',    label: 'Review',    color: C.sky,     icon: '👁️' },
+  { id: 'approved',  label: 'Approved',  color: C.emerald, icon: '✅' },
+  { id: 'published', label: 'Published', color: C.gold,    icon: '🚀' },
+];
+
+type ScriptOutline = {
+  hook?: string; intro?: string;
+  sections?: { title: string; points: string[]; duration?: string }[];
+  cta?: string; hashtags?: string[];
+  raw?: string;
 };
 
 function ContentPage() {
-  const { workspace } = useWorkspace();
+  const { workspace, can } = useWorkspace();
+  const [tab, setTab] = useState<'pipeline' | 'script'>('pipeline');
   const [posts, setPosts] = useState<VideoPost[]>([]);
   const [loading, setLoading] = useState(true);
+  const [moving, setMoving] = useState<string | null>(null);
+
+  // Script writer state
+  const [topic, setTopic] = useState('');
+  const [format, setFormat] = useState('stream');
+  const [tone, setTone] = useState('casual');
+  const [scriptLoading, setScriptLoading] = useState(false);
+  const [outline, setOutline] = useState<ScriptOutline | null>(null);
+  const [scriptErr, setScriptErr] = useState('');
 
   useEffect(() => {
     if (!workspace) return;
@@ -1080,55 +1185,215 @@ function ContentPage() {
       .finally(() => setLoading(false));
   }, [workspace?.id]);
 
-  function fmtDur(secs: number | null) {
-    if (!secs) return '—';
-    const m = Math.floor(secs / 60), s2 = secs % 60;
-    return `${m}:${String(s2).padStart(2, '0')}`;
+  async function moveStage(postId: string, stage: string) {
+    if (!workspace) return;
+    setMoving(postId);
+    try {
+      await workspaceApi(`/workspaces/${workspace.id}/videoposts/${postId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ pipeline_stage: stage }),
+      });
+      setPosts(prev => prev.map(p => p.id === postId ? { ...p, pipeline_stage: stage } : p));
+    } catch { /* ignore */ }
+    setMoving(null);
   }
 
-  const statusColor: Record<string, string> = {
-    ready: C.emerald, processing: C.amber, uploading: C.sky, error: C.crimson,
-  };
+  async function generateScript() {
+    if (!topic.trim() || !workspace) return;
+    setScriptLoading(true);
+    setScriptErr('');
+    setOutline(null);
+    try {
+      const r = await workspaceApi(`/workspaces/${workspace.id}/script`, {
+        method: 'POST',
+        body: JSON.stringify({ topic: topic.trim(), format, tone }),
+      });
+      setOutline(r?.outline ?? null);
+    } catch (e: unknown) {
+      setScriptErr(e instanceof Error ? e.message : 'Failed to generate script');
+    }
+    setScriptLoading(false);
+  }
+
+  const tabBtn = (id: 'pipeline' | 'script', label: string) => (
+    <button
+      key={id}
+      onClick={() => setTab(id)}
+      style={s({
+        fontFamily: 'IBM Plex Mono,monospace', fontSize: 11,
+        padding: '5px 14px', borderRadius: 5, cursor: 'pointer',
+        border: `1px solid ${tab === id ? C.goldDim : C.border}`,
+        background: tab === id ? C.goldSoft : 'transparent',
+        color: tab === id ? C.gold : C.dim,
+      })}
+    >{label}</button>
+  );
 
   return (
-    <div style={s({ padding: 24 })}>
-      <PageTitle>Content &amp; VODs</PageTitle>
-      {loading ? (
-        <EmptyState icon="⏳" text="Loading…" />
-      ) : posts.length === 0 ? (
-        <EmptyState icon="▤" text="No video posts yet. Upload from the SeeWhy Live module." />
-      ) : (
-        <div style={s({ background: C.bg2, border: `1px solid ${C.border}`, borderRadius: 8, overflow: 'hidden' })}>
-          <div style={s({ display: 'grid', gridTemplateColumns: '1fr auto auto auto', gap: 0, padding: '8px 14px', borderBottom: `1px solid ${C.border}` })}>
-            <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, letterSpacing: '0.1em', textTransform: 'uppercase', color: C.muted })}>Title</span>
-            <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, letterSpacing: '0.1em', textTransform: 'uppercase', color: C.muted, textAlign: 'right', paddingRight: 24 })}>Views</span>
-            <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, letterSpacing: '0.1em', textTransform: 'uppercase', color: C.muted, textAlign: 'right', paddingRight: 24 })}>Duration</span>
-            <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, letterSpacing: '0.1em', textTransform: 'uppercase', color: C.muted, textAlign: 'right' })}>Status</span>
-          </div>
-          {posts.map((p, i) => (
-            <div key={p.id} style={s({
-              display: 'grid', gridTemplateColumns: '1fr auto auto auto',
-              alignItems: 'center', padding: '12px 14px', gap: 0,
-              borderBottom: i < posts.length - 1 ? `1px solid ${C.border}` : 'none',
-            })}>
-              <div>
-                <div style={s({ fontSize: 13, color: C.snow, fontWeight: 500 })}>{p.title || 'Untitled'}</div>
-                {p.paywall && <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: C.gold, background: 'rgba(212,175,55,0.1)', padding: '1px 5px', borderRadius: 3, marginTop: 2, display: 'inline-block' })}>PAYWALL</span>}
-                <div style={s({ fontSize: 11, color: C.muted, marginTop: 2 })}>{new Date(p.created_at).toLocaleDateString()}</div>
+    <div style={s({ padding: 24, height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' })}>
+      <div style={s({ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 20 })}>
+        <PageTitle style={{ marginBottom: 0 }}>Content</PageTitle>
+        <div style={s({ display: 'flex', gap: 6 })}>
+          {tabBtn('pipeline', '▤ Pipeline')}
+          {can('manage:content') && tabBtn('script', '✍️ Script Writer')}
+        </div>
+      </div>
+
+      {tab === 'pipeline' && (
+        loading ? <EmptyState icon="⏳" text="Loading…" /> :
+        <div style={s({ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10, flex: 1, minHeight: 0, overflowY: 'auto' })}>
+          {PIPELINE_STAGES.map(stage => {
+            const stagePosts = posts.filter(p => (p.pipeline_stage || 'draft') === stage.id);
+            return (
+              <div key={stage.id} style={s({
+                background: C.bg2, border: `1px solid ${C.border}`, borderRadius: 8,
+                display: 'flex', flexDirection: 'column', minHeight: 200,
+              })}>
+                {/* Column header */}
+                <div style={s({
+                  padding: '8px 12px', borderBottom: `2px solid ${stage.color}44`,
+                  display: 'flex', alignItems: 'center', gap: 6,
+                })}>
+                  <span style={{ fontSize: 12 }}>{stage.icon}</span>
+                  <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 10, letterSpacing: '0.08em', textTransform: 'uppercase', color: stage.color, fontWeight: 700 })}>{stage.label}</span>
+                  <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: C.muted, marginLeft: 'auto' })}>{stagePosts.length}</span>
+                </div>
+                {/* Cards */}
+                <div style={s({ flex: 1, overflowY: 'auto', padding: 8, display: 'flex', flexDirection: 'column', gap: 6 })}>
+                  {stagePosts.length === 0 ? (
+                    <div style={s({ textAlign: 'center', color: C.muted, fontSize: 10, padding: '12px 0', fontFamily: 'IBM Plex Mono,monospace' })}>Empty</div>
+                  ) : stagePosts.map(p => (
+                    <div key={p.id} style={s({
+                      background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 6, padding: '8px 10px',
+                      opacity: moving === p.id ? 0.5 : 1,
+                    })}>
+                      <div style={s({ fontSize: 12, fontWeight: 600, color: C.snow, marginBottom: 4, lineHeight: 1.3 })}>{p.title || 'Untitled'}</div>
+                      <div style={s({ fontSize: 10, color: C.muted, marginBottom: 6 })}>{new Date(p.created_at).toLocaleDateString()} · {p.view_count} views</div>
+                      {p.paywall && <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: C.gold, background: `${C.gold}18`, padding: '1px 5px', borderRadius: 3, marginRight: 4 })}>PAYWALL</span>}
+                      {/* Move buttons */}
+                      <div style={s({ display: 'flex', gap: 3, marginTop: 6, flexWrap: 'wrap' })}>
+                        {PIPELINE_STAGES.filter(st => st.id !== stage.id).map(st => (
+                          <button
+                            key={st.id}
+                            onClick={() => moveStage(p.id, st.id)}
+                            disabled={moving === p.id}
+                            style={s({
+                              fontFamily: 'IBM Plex Mono,monospace', fontSize: 8,
+                              padding: '2px 6px', borderRadius: 3, cursor: 'pointer',
+                              border: `1px solid ${st.color}66`,
+                              background: `${st.color}11`,
+                              color: st.color,
+                            })}
+                          >→ {st.label}</button>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
-              <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 12, color: C.ghost, textAlign: 'right', paddingRight: 24 })}>{p.view_count.toLocaleString()}</div>
-              <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 12, color: C.dim, textAlign: 'right', paddingRight: 24 })}>{fmtDur(p.duration_secs)}</div>
-              <div style={s({ textAlign: 'right' })}>
-                <span style={s({
-                  fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, letterSpacing: '0.08em',
-                  textTransform: 'uppercase', padding: '2px 7px', borderRadius: 3,
-                  color: statusColor[p.status] ?? C.dim,
-                  background: `${statusColor[p.status] ?? C.dim}18`,
-                  border: `1px solid ${statusColor[p.status] ?? C.dim}44`,
-                })}>{p.status}</span>
-              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {tab === 'script' && (
+        <div style={s({ display: 'flex', gap: 20, flex: 1, minHeight: 0, overflow: 'hidden' })}>
+          {/* Input panel */}
+          <div style={s({ width: 280, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 12 })}>
+            <SectionTitle>Generate Script Outline</SectionTitle>
+            <div>
+              <label style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, letterSpacing: '0.08em', textTransform: 'uppercase', color: C.muted, display: 'block', marginBottom: 4 })}>Topic / Title</label>
+              <input
+                value={topic}
+                onChange={e => setTopic(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') generateScript(); }}
+                placeholder="e.g. How I built my streaming setup"
+                style={s({ width: '100%', background: C.bg3, border: `1px solid ${C.borderHi}`, borderRadius: 6, padding: '8px 10px', color: C.snow, fontSize: 12, boxSizing: 'border-box' })}
+              />
             </div>
-          ))}
+            <div>
+              <label style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, letterSpacing: '0.08em', textTransform: 'uppercase', color: C.muted, display: 'block', marginBottom: 4 })}>Format</label>
+              <select value={format} onChange={e => setFormat(e.target.value)}
+                style={s({ width: '100%', background: C.bg3, border: `1px solid ${C.borderHi}`, borderRadius: 6, padding: '8px 10px', color: C.snow, fontSize: 12 })}>
+                <option value="stream">Live stream segment</option>
+                <option value="reel">Short-form reel (60–90s)</option>
+                <option value="youtube">Long-form YouTube</option>
+              </select>
+            </div>
+            <div>
+              <label style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, letterSpacing: '0.08em', textTransform: 'uppercase', color: C.muted, display: 'block', marginBottom: 4 })}>Tone</label>
+              <select value={tone} onChange={e => setTone(e.target.value)}
+                style={s({ width: '100%', background: C.bg3, border: `1px solid ${C.borderHi}`, borderRadius: 6, padding: '8px 10px', color: C.snow, fontSize: 12 })}>
+                <option value="casual">Casual &amp; conversational</option>
+                <option value="hype">High-energy &amp; hype</option>
+                <option value="educational">Educational &amp; informative</option>
+                <option value="professional">Professional &amp; polished</option>
+              </select>
+            </div>
+            <button
+              onClick={generateScript}
+              disabled={scriptLoading || !topic.trim()}
+              style={s({
+                background: scriptLoading || !topic.trim() ? C.bg3 : C.gold,
+                color: scriptLoading || !topic.trim() ? C.dim : C.bg0,
+                border: 'none', borderRadius: 6, padding: '10px 0',
+                fontSize: 13, fontWeight: 700, cursor: scriptLoading ? 'wait' : 'pointer',
+                width: '100%',
+              })}
+            >{scriptLoading ? 'Generating…' : '✍️ Generate Outline'}</button>
+            {scriptErr && <div style={s({ fontSize: 11, color: C.crimson })}>{scriptErr}</div>}
+          </div>
+
+          {/* Output panel */}
+          <div style={s({ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 10 })}>
+            {!outline ? (
+              <EmptyState icon="✍️" text="Enter a topic and generate your stream outline" />
+            ) : outline.raw ? (
+              <pre style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 11, color: C.snow, whiteSpace: 'pre-wrap', background: C.bg2, borderRadius: 8, padding: 16 })}>{outline.raw}</pre>
+            ) : (
+              <>
+                {outline.hook && (
+                  <div style={s({ background: C.bg2, border: `1px solid ${C.goldDim}`, borderRadius: 8, padding: 14 })}>
+                    <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, letterSpacing: '0.1em', textTransform: 'uppercase', color: C.gold, marginBottom: 6 })}>🎣 Hook</div>
+                    <div style={s({ fontSize: 13, color: C.snow, fontStyle: 'italic', lineHeight: 1.5 })}>"{outline.hook}"</div>
+                  </div>
+                )}
+                {outline.intro && (
+                  <div style={s({ background: C.bg2, border: `1px solid ${C.border}`, borderRadius: 8, padding: 14 })}>
+                    <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, letterSpacing: '0.1em', textTransform: 'uppercase', color: C.sky, marginBottom: 6 })}>📣 Intro</div>
+                    <div style={s({ fontSize: 12, color: C.ghost, lineHeight: 1.5 })}>{outline.intro}</div>
+                  </div>
+                )}
+                {outline.sections?.map((sec, i) => (
+                  <div key={i} style={s({ background: C.bg2, border: `1px solid ${C.border}`, borderRadius: 8, padding: 14 })}>
+                    <div style={s({ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 })}>
+                      <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: C.dim })}>{String(i + 1).padStart(2, '0')}</span>
+                      <span style={s({ fontSize: 13, fontWeight: 600, color: C.snow })}>{sec.title}</span>
+                      {sec.duration && <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: C.amber, marginLeft: 'auto' })}>{sec.duration}</span>}
+                    </div>
+                    <ul style={s({ margin: 0, paddingLeft: 16 })}>
+                      {sec.points.map((pt, j) => (
+                        <li key={j} style={s({ fontSize: 12, color: C.ghost, marginBottom: 3, lineHeight: 1.4 })}>{pt}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+                {outline.cta && (
+                  <div style={s({ background: C.bg2, border: `1px solid ${C.emerald}44`, borderRadius: 8, padding: 14 })}>
+                    <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, letterSpacing: '0.1em', textTransform: 'uppercase', color: C.emerald, marginBottom: 6 })}>🏁 CTA</div>
+                    <div style={s({ fontSize: 12, color: C.ghost, lineHeight: 1.5 })}>{outline.cta}</div>
+                  </div>
+                )}
+                {outline.hashtags && outline.hashtags.length > 0 && (
+                  <div style={s({ display: 'flex', gap: 6, flexWrap: 'wrap' })}>
+                    {outline.hashtags.map((tag, i) => (
+                      <span key={i} style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 10, color: C.sky, background: `${C.sky}18`, padding: '2px 8px', borderRadius: 12 })}>#{tag.replace(/^#/, '')}</span>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
         </div>
       )}
     </div>
@@ -1355,8 +1620,8 @@ function MonetizationPage() {
 
 // ── Shared UI ─────────────────────────────────────────────
 
-function PageTitle({ children }: { children: React.ReactNode }) {
-  return <div style={s({ fontFamily: 'Bebas Neue,sans-serif', fontSize: 26, letterSpacing: '0.06em', color: C.snow, marginBottom: 20 })}>{children}</div>;
+function PageTitle({ children, style }: { children: React.ReactNode; style?: CSSProperties }) {
+  return <div style={s({ fontFamily: 'Bebas Neue,sans-serif', fontSize: 26, letterSpacing: '0.06em', color: C.snow, marginBottom: 20, ...style })}>{children}</div>;
 }
 
 function SectionTitle({ children }: { children: React.ReactNode }) {

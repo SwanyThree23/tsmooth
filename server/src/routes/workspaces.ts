@@ -306,7 +306,7 @@ router.delete('/:id/streamkeys/:kid', authenticate, requireWorkspaceRole('manage
 router.get('/:id/videoposts', authenticate, requireWorkspaceRole('view:analytics'), async (req, res) => {
   const { rows } = await pool.query(
     `SELECT vp.id, vp.title, vp.description, vp.duration_secs, vp.status,
-            vp.paywall, vp.view_count, vp.created_at, sk.key_value AS stream_key
+            vp.pipeline_stage, vp.paywall, vp.view_count, vp.created_at, sk.key_value AS stream_key
      FROM video_posts vp
      JOIN stream_keys sk ON sk.key_value = vp.stream_key
      WHERE sk.workspace_id = $1
@@ -315,6 +315,29 @@ router.get('/:id/videoposts', authenticate, requireWorkspaceRole('view:analytics
     [req.params.id]
   );
   res.json(rows);
+});
+
+// PATCH /api/workspaces/:id/videoposts/:vid — update pipeline stage
+router.patch('/:id/videoposts/:vid', authenticate, requireWorkspaceRole('manage:content'), async (req: AuthRequest, res: Response) => {
+  const { pipeline_stage } = req.body as { pipeline_stage?: string };
+  const validStages = ['draft', 'review', 'approved', 'published'];
+  if (!pipeline_stage || !validStages.includes(pipeline_stage)) {
+    res.status(400).json({ error: 'Invalid pipeline_stage' });
+    return;
+  }
+  const { rows } = await pool.query(
+    `UPDATE video_posts vp
+     SET pipeline_stage = $1
+     FROM stream_keys sk
+     WHERE vp.id = $2
+       AND vp.stream_key = sk.key_value
+       AND sk.workspace_id = $3
+     RETURNING vp.id, vp.pipeline_stage`,
+    [pipeline_stage, req.params.vid, req.params.id]
+  );
+  if (!rows.length) { res.status(404).json({ error: 'Not found' }); return; }
+  await logAudit({ workspaceId: req.params.id, userId: req.user!.id, action: 'update:videoposts', metadata: { id: req.params.vid, pipeline_stage } });
+  res.json(rows[0]);
 });
 
 // GET /api/workspaces/:id/analytics/summary — aggregate revenue + sessions for workspace
@@ -383,6 +406,58 @@ router.get('/:id/audit', authenticate, requireWorkspaceRole('manage:workspace'),
     [req.params.id]
   );
   res.json(rows);
+});
+
+// POST /api/workspaces/:id/script — AI stream script/outline generator
+router.post('/:id/script', authenticate, requireWorkspaceRole('manage:content'), async (req: AuthRequest, res: Response) => {
+  const { topic, format, tone } = req.body as { topic?: string; format?: string; tone?: string };
+  if (!topic?.trim()) { res.status(400).json({ error: 'topic is required' }); return; }
+
+  const apiKey = process.env.ANTHROPIC_API_KEY;
+  if (!apiKey) { res.status(503).json({ error: 'AI script writer not configured' }); return; }
+
+  const fmtLabel = format === 'reel' ? 'Short-form reel (60–90s)' :
+                   format === 'youtube' ? 'Long-form YouTube video (8–15 min)' :
+                   'Live stream segment (10–20 min)';
+  const toneLabel = tone === 'hype' ? 'high-energy and hype' :
+                    tone === 'educational' ? 'educational and informative' :
+                    tone === 'casual' ? 'casual and conversational' :
+                    'professional and polished';
+
+  const systemPrompt = `You are a professional content strategist helping a live-streaming creator plan their content.
+Generate a structured content outline. Format your response as JSON with this exact shape:
+{
+  "hook": "Opening 1–2 sentences to grab attention",
+  "intro": "Brief intro / who you are / what today covers",
+  "sections": [
+    { "title": "Section title", "points": ["point 1", "point 2"], "duration": "~X min" }
+  ],
+  "cta": "Closing call-to-action",
+  "hashtags": ["tag1", "tag2", "tag3"]
+}
+Keep hooks punchy, sections actionable. No commentary outside the JSON.`;
+
+  const userPrompt = `Format: ${fmtLabel}\nTone: ${toneLabel}\nTopic: ${topic.trim()}`;
+
+  const { default: Anthropic } = await import('@anthropic-ai/sdk');
+  const client = new Anthropic({ apiKey });
+  const msg = await client.messages.create({
+    model: 'claude-sonnet-4-6',
+    max_tokens: 1024,
+    system: systemPrompt,
+    messages: [{ role: 'user', content: userPrompt }],
+  });
+
+  const rawText = msg.content[0].type === 'text' ? msg.content[0].text : '';
+  let outline: unknown;
+  try {
+    const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+    outline = jsonMatch ? JSON.parse(jsonMatch[0]) : { raw: rawText };
+  } catch {
+    outline = { raw: rawText };
+  }
+
+  res.json({ outline, topic: topic.trim(), format, tone });
 });
 
 export default router;
