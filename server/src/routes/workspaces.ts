@@ -282,6 +282,7 @@ router.post('/accept-invite/:token', authenticate, async (req, res) => {
 router.get('/:id/streamkeys', authenticate, requireWorkspaceRole('manage:destinations'), async (req, res) => {
   const { rows } = await pool.query(
     `SELECT id, key_value, label, created_at, rotated_at,
+            key_value || '?s=' || publish_secret AS publish_key,
             COALESCE(ist.live, false) AS live
      FROM stream_keys sk
      LEFT JOIN ingest_state ist ON ist.stream_key = sk.key_value
@@ -308,8 +309,9 @@ router.post('/:id/streamkeys', authenticate, requireWorkspaceRole('manage:destin
     ({ rows } = await client.query(
       `INSERT INTO stream_keys (key_value, workspace_id, label)
        VALUES ($1, $2, $3)
-       ON CONFLICT (workspace_id, label) DO UPDATE SET key_value = EXCLUDED.key_value, rotated_at = NOW()
-       RETURNING id, key_value, label, created_at`,
+       ON CONFLICT (workspace_id, label) DO UPDATE SET key_value = EXCLUDED.key_value, rotated_at = NOW(),
+         publish_secret = encode(gen_random_bytes(16), 'hex')
+       RETURNING id, key_value, label, created_at, key_value || '?s=' || publish_secret AS publish_key`,
       [keyValue, req.params.id, keyLabel]
     ));
     const oldKey = prev.rows[0]?.key_value;

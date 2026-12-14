@@ -1413,7 +1413,7 @@ function HealthCard({ live, startedAt, streamKey }: { live: boolean; startedAt: 
       })()
     : '—';
 
-  const ingestUrl = streamKey ? `rtmp://seewhylive.online/live/${streamKey}` : null;
+  const ingestUrl = streamKey ? 'rtmp://seewhylive.online/live' : null;
   const whipUrl = streamKey ? `https://seewhylive.online/api/whip/${streamKey}` : null;
 
   return (
@@ -2022,7 +2022,7 @@ function KeyAgeRing({ createdAt }: { createdAt: string }) {
 
 // ── Settings Page ─────────────────────────────────────────
 
-type StreamKey = { id: number; key_value: string; label: string; created_at: string; live: boolean };
+type StreamKey = { id: number; key_value: string; publish_key: string; label: string; created_at: string; live: boolean };
 
 function SettingsPage() {
   const { workspace, can, refresh } = useWorkspace();
@@ -2059,7 +2059,7 @@ function SettingsPage() {
     const r = await workspaceApi(`/workspaces/${workspace.id}/streamkeys`, {
       method: 'POST', body: JSON.stringify({ label: newLabel || 'Main' }),
     });
-    if (r.id) { setKeys(prev => [...prev, r]); setNewLabel(''); }
+    if (r.id) { setKeys(prev => [...prev.filter(k => k.id !== r.id), r]); setNewLabel(''); }
     setCreating(false);
   }
 
@@ -2126,12 +2126,12 @@ function SettingsPage() {
                   <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: C.dim, marginBottom: 3, letterSpacing: '0.08em', textTransform: 'uppercase' })}>Stream Key</div>
                   <div style={s({ display: 'flex', gap: 6, alignItems: 'center' })}>
                     <code style={s({ flex: 1, fontFamily: 'IBM Plex Mono,monospace', fontSize: 11, color: revealed[k.id] ? C.gold : C.dim, background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 4, padding: '5px 8px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' })}>
-                      {revealed[k.id] ? k.key_value : '••••••••••••••••••••••••••••••'}
+                      {revealed[k.id] ? k.publish_key : '••••••••••••••••••••••••••••••'}
                     </code>
                     <button onClick={() => setRevealed(r => ({ ...r, [k.id]: !r[k.id] }))} style={copyBtn}>
                       {revealed[k.id] ? 'Hide' : 'Show'}
                     </button>
-                    {revealed[k.id] && <button onClick={() => copyText(k.key_value)} style={copyBtn}>Copy</button>}
+                    {revealed[k.id] && <button onClick={() => copyText(k.publish_key)} style={copyBtn}>Copy</button>}
                     <button onClick={() => deleteKey(k.id)} style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 10, padding: '4px 8px', borderRadius: 4, border: `1px solid ${C.border}`, background: 'transparent', color: C.crimson, cursor: 'pointer' })}>Delete</button>
                   </div>
                 </div>

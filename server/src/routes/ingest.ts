@@ -61,6 +61,30 @@ router.post('/hook', async (req: Request, res: Response, next: NextFunction) => 
   }
 });
 
+// ── MediaMTX HTTP auth (authMethod: http) ─────────────────────────────────────
+// Local processes (API proxy, transcoder, restream worker) may do anything; from outside,
+// only publishing to live/<key> with that key's secret (?s=…) is allowed.
+const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+router.post('/auth', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { ip, action, path, query } = req.body as { ip?: string; action?: string; path?: string; query?: string };
+    if (ip && LOOPBACK.has(ip)) { res.sendStatus(200); return; }
+    const m = typeof path === 'string' ? /^live\/([A-Za-z0-9_-]+)$/.exec(path) : null;
+    const given = new URLSearchParams(query ?? '').get('s') ?? '';
+    if (action !== 'publish' || !m || !given) { res.sendStatus(401); return; }
+    const { rows } = await pool.query<{ publish_secret: string }>(
+      'SELECT publish_secret FROM stream_keys WHERE key_value = $1',
+      [m[1]]
+    );
+    const expected = Buffer.from(rows[0]?.publish_secret ?? '');
+    const got = Buffer.from(given);
+    const ok = expected.length > 0 && expected.length === got.length && crypto.timingSafeEqual(expected, got);
+    res.sendStatus(ok ? 200 : 401);
+  } catch (error) {
+    next(error);
+  }
+});
+
 // ── Poll endpoint for Studio pill (JWT authenticated) ─────────────────────────
 router.get('/status', authenticate, async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {

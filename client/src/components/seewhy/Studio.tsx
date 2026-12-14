@@ -19,13 +19,7 @@ function AudioMeter({ level }: { level: number }) {
   );
 }
 
-// ── Keyless RTMP credential generator ───────────────────────────────────────
-function genKey(): string {
-  const seg = () => Math.random().toString(36).slice(2, 8).toUpperCase();
-  return `${seg()}-${seg()}-${seg()}`;
-}
-
-const RTMP_HOST = 'rtmp://live.seewhylive.online/stream';
+const RTMP_HOST = 'rtmp://seewhylive.online/live';
 
 function downloadOBSProfile(url: string, key: string) {
   const profile = {
@@ -270,7 +264,29 @@ function ConfettiBurst({ onDone }: { onDone: () => void }) {
 }
 
 export function StudioPage() {
-  const [streamKey, setStreamKey] = useState(genKey);
+  const [streamKey, setStreamKey] = useState('');
+  const [publishKey, setPublishKey] = useState('');
+  const [keyError, setKeyError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    if (!token) { setKeyError('Sign in to get your stream key'); return; }
+    fetch('/api/stream-key', { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.json())
+      .then((d: { success?: boolean; data?: { key: string; publishKey: string } }) => {
+        if (d.success && d.data) { setStreamKey(d.data.key); setPublishKey(d.data.publishKey); }
+        else setKeyError('Could not load your stream key');
+      })
+      .catch(() => setKeyError('Could not load your stream key'));
+  }, []);
+
+  const rotateKey = async () => {
+    const token = localStorage.getItem('token');
+    if (!token || !confirm('Rotate your stream key? OBS will need the new key.')) return;
+    const r = await fetch('/api/stream-key/rotate', { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+    const d = await r.json() as { success?: boolean; data?: { key: string; publishKey: string } };
+    if (d.success && d.data) { setStreamKey(d.data.key); setPublishKey(d.data.publishKey); }
+  };
   const [ingress, setIngress] = useState<'idle' | 'connecting' | 'live'>('idle');
   const [isLive, setIsLive] = useState(false);
   const [goLiveError, setGoLiveError] = useState<string | null>(null);
@@ -326,6 +342,7 @@ export function StudioPage() {
 
   // Persist stream key to localStorage so PanelPage RTMP pill can read it
   useEffect(() => {
+    if (!streamKey) return;
     try { localStorage.setItem('sw-stream-key', streamKey); } catch { /* storage blocked */ }
   }, [streamKey]);
 
@@ -548,7 +565,7 @@ export function StudioPage() {
     setIngress('idle');
 
     const token = localStorage.getItem('token');
-    if (!token) return;
+    if (!token || !streamKey) return;
 
     const check = async () => {
       try {
@@ -571,7 +588,7 @@ export function StudioPage() {
   }, [streamKey]);
 
   const allChecked = Object.values(checklist).every(Boolean);
-  const canGoLive = allChecked && previewStream !== null;
+  const canGoLive = allChecked && previewStream !== null && streamKey !== '';
   const checkItem = (k: keyof typeof checklist) => setChecklist(p => ({ ...p, [k]: !p[k] }));
 
   const goLive = useCallback(async () => {
@@ -666,8 +683,8 @@ export function StudioPage() {
 
       {/* RTMP Credentials */}
       <Card style={{ marginBottom: 16 }}>
-        <Lbl>Keyless RTMP Ingest</Lbl>
-        <div style={{ fontSize: 11, color: C.ghost, marginBottom: 10 }}>No vendor account required — credentials generated on-device.</div>
+        <Lbl>RTMP Ingest</Lbl>
+        <div style={{ fontSize: 11, color: C.ghost, marginBottom: 10 }}>Paste the server and stream key into OBS → Settings → Stream → Custom. Keep the stream key private.</div>
         <div style={{ marginBottom: 8 }}>
           <div style={{ fontSize: 11, color: C.dim, marginBottom: 4, fontFamily: "'IBM Plex Mono'" }}>RTMP URL</div>
           <div style={{ background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 7, padding: '8px 12px', fontFamily: "'IBM Plex Mono'", fontSize: 12, color: C.sky, wordBreak: 'break-all' }}>{RTMP_HOST}</div>
@@ -675,9 +692,9 @@ export function StudioPage() {
         <div style={{ marginBottom: 12 }}>
           <div style={{ fontSize: 11, color: C.dim, marginBottom: 4, fontFamily: "'IBM Plex Mono'" }}>STREAM KEY</div>
           <div style={{ display: 'flex', gap: 8 }}>
-            <div style={{ flex: 1, background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 7, padding: '8px 12px', fontFamily: "'IBM Plex Mono'", fontSize: 11, color: C.gold }}>{streamKey}</div>
-            <Btn variant="ghost" size="sm" aria-label="Regenerate stream key" onClick={() => setStreamKey(genKey())}>Regen</Btn>
-            <Btn variant="sky" size="sm" aria-label="Download OBS profile JSON" onClick={() => downloadOBSProfile(RTMP_HOST, streamKey)}>Send to OBS ↓</Btn>
+            <div style={{ flex: 1, background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 7, padding: '8px 12px', fontFamily: "'IBM Plex Mono'", fontSize: 11, color: keyError ? C.crimson : C.gold, wordBreak: 'break-all' }}>{keyError ?? (publishKey || 'Loading…')}</div>
+            <Btn variant="ghost" size="sm" aria-label="Rotate stream key" onClick={rotateKey} disabled={!publishKey}>Rotate</Btn>
+            <Btn variant="sky" size="sm" aria-label="Download OBS profile JSON" onClick={() => downloadOBSProfile(RTMP_HOST, publishKey)} disabled={!publishKey}>Send to OBS ↓</Btn>
           </div>
         </div>
         <Divider />

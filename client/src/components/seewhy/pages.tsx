@@ -5240,6 +5240,7 @@ const SW_SOFTWARE_GUIDES = {
 export function StreamKeyPage() {
   const token = localStorage.getItem('token');
   const [streamKey, setStreamKey] = useState('');
+  const [publishKey, setPublishKey] = useState('');
   const [loading, setLoading] = useState(true);
   const [revealed, setRevealed] = useState(false);
   const [rotating, setRotating] = useState(false);
@@ -5251,14 +5252,14 @@ export function StreamKeyPage() {
     if (!token) { setLoading(false); return; }
     fetch('/api/stream-key', { headers: { Authorization: `Bearer ${token}` } })
       .then(r => r.json())
-      .then(d => { if (d.success) setStreamKey(d.data.key); })
+      .then(d => { if (d.success) { setStreamKey(d.data.key); setPublishKey(d.data.publishKey ?? d.data.key); } })
       .catch(() => {})
       .finally(() => setLoading(false));
   }, [token]);
   const [softTab, setSoftTab] = useState<'obs'|'streamlabs'|'larix'>('obs');
 
   const rtmpServer = 'rtmp://seewhylive.online/live';
-  const rtmpFull   = `${rtmpServer}/${streamKey}`;
+  const rtmpFull   = `${rtmpServer}/${publishKey}`;
   const whipUrl    = `https://seewhylive.online/api/whip/${streamKey}`;
 
   const copy = (text: string, label: string) => {
@@ -5304,10 +5305,13 @@ export function StreamKeyPage() {
         <Lbl>STREAM KEY</Lbl>
         <div style={{ display:'flex', gap:8, marginBottom:12 }}>
           <div style={{ flex:1, background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'9px 13px', fontFamily:"'IBM Plex Mono'", fontSize:11, color:C.sky, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>
-            {streamKey ? (revealed ? streamKey : '●'.repeat(Math.min(streamKey.length, 28))) : '—'}
+            {publishKey ? (revealed ? publishKey : '●'.repeat(Math.min(publishKey.length, 28))) : '—'}
           </div>
           <button onClick={() => setRevealed(v => !v)} style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'0 12px', cursor:'pointer', fontSize:14 }}>{revealed ? '🙈' : '👁'}</button>
-          <CopyBtn text={streamKey} label="key" />
+          <CopyBtn text={publishKey} label="key" />
+        </div>
+        <div style={{ fontSize:10, color:C.dim, marginBottom:12 }}>
+          Paste this whole value into OBS's <b>Stream Key</b> field. Your public watch link uses only the part before <span style={{ fontFamily:"'IBM Plex Mono'" }}>?s=</span>, so sharing it can't be used to stream as you.
         </div>
         {!rotating ? (
           <Btn variant="ghost" size="sm" style={{ color:C.amber }} onClick={() => setRotating(true)}>🔄 Rotate Key</Btn>
@@ -5318,7 +5322,7 @@ export function StreamKeyPage() {
               <Btn variant="ghost" size="sm" style={{ color:C.crimson }} onClick={() => {
             if (!token) return;
             fetch('/api/stream-key/rotate', { method:'POST', headers:{ Authorization:`Bearer ${token}` } })
-              .then(r => r.json()).then(d => { if (d.success) setStreamKey(d.data.key); })
+              .then(r => r.json()).then(d => { if (d.success) { setStreamKey(d.data.key); setPublishKey(d.data.publishKey ?? d.data.key); } })
               .catch(() => {});
             setRotated(true); setRotating(false); setRevealed(false);
           }}>Confirm Rotate</Btn>
