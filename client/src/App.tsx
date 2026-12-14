@@ -1,4 +1,5 @@
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import React from 'react';
+import { BrowserRouter as Router, Routes, Route, Navigate, useParams } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import Login from './components/Login';
 import Dashboard from './components/Dashboard';
@@ -25,6 +26,8 @@ import EmbedPlayer from './components/EmbedPlayer';
 import AlertOverlay from './components/AlertOverlay';
 import CreatorProfile from './components/seewhy/CreatorProfile';
 import WatchPage from './components/seewhy/WatchPage';
+import WorkspaceDashboard from './components/seewhy/WorkspaceDashboard';
+import AcceptInvitePage from './components/seewhy/AcceptInvitePage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, isLoading } = useAuth();
@@ -44,6 +47,28 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+function WorkspaceDashboardRoute() {
+  const { workspaceSlug } = useParams<{ workspaceSlug: string }>();
+  return <WorkspaceDashboard slug={workspaceSlug} />;
+}
+
+function DashboardRedirect() {
+  const [slug, setSlug] = React.useState<string | null>(null);
+  const [done, setDone] = React.useState(false);
+  React.useEffect(() => {
+    const token = localStorage.getItem('token');
+    if (!token) { setDone(true); return; }
+    fetch('/api/workspaces/mine', { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.json())
+      .then(list => { setSlug(Array.isArray(list) && list[0]?.slug ? list[0].slug : null); })
+      .catch(() => null)
+      .finally(() => setDone(true));
+  }, []);
+  if (!done) return null;
+  if (slug) return <Navigate to={`/dashboard/${slug}`} replace />;
+  return <WorkspaceDashboard />;
+}
+
 function AppRoutes() {
   return (
     <Routes>
@@ -52,6 +77,16 @@ function AppRoutes() {
       <Route path="/alerts/:streamKey" element={<AlertOverlay />} />
       <Route path="/creator/:username" element={<CreatorProfile />} />
       <Route path="/watch/:streamKey" element={<WatchPage />} />
+      <Route path="/invite/:token" element={<AcceptInvitePage />} />
+      <Route path="/dashboard" element={<ProtectedRoute><DashboardRedirect /></ProtectedRoute>} />
+      <Route
+        path="/dashboard/:workspaceSlug/*"
+        element={
+          <ProtectedRoute>
+            <WorkspaceDashboardRoute />
+          </ProtectedRoute>
+        }
+      />
       <Route
         path="/"
         element={

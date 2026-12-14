@@ -39,7 +39,8 @@ const navSections = [
   {
     label: 'SeeWhy Live',
     items: [
-      { name: 'SeeWhy Live', path: '/seewhy', icon: Star },
+      { name: 'SeeWhy Live',  path: '/seewhy',    icon: Star },
+      { name: 'Workspace',    path: '/dashboard', icon: Radio },
     ],
   },
   {

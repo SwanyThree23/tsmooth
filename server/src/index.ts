@@ -54,6 +54,7 @@ import reelsRoutes from './routes/reels';
 import raidsRoutes from './routes/raids';
 import brandKitRoutes from './routes/brandkit';
 import sessionsRoutes from './routes/sessions';
+import workspacesRoutes from './routes/workspaces';
 
 import { errorHandler } from './middleware/errorHandler';
 
@@ -197,6 +198,49 @@ io.on('connection', (socket) => {
     else io.emit('tip:received', data);
   });
 
+  // ── Stage: Hand raise / lower / bring ──────────────────────────────
+  socket.on('hand:raise', (data: { roomId?: string; name?: string; participantId?: string }) => {
+    if (data.roomId) {
+      socket.to(data.roomId).emit('hand:raise', {
+        participantId: data.participantId || socket.id,
+        name: data.name || 'Guest',
+        socketId: socket.id,
+        raisedAt: Date.now(),
+      });
+    }
+  });
+  socket.on('hand:lower', (data: { roomId?: string; participantId?: string }) => {
+    if (data.roomId) {
+      socket.to(data.roomId).emit('hand:lower', {
+        participantId: data.participantId || socket.id,
+        socketId: socket.id,
+      });
+    }
+  });
+  socket.on('stage:bring', (data: { roomId?: string; participantId?: string; name?: string }) => {
+    if (data.roomId) {
+      socket.to(data.roomId).emit('stage:bring', {
+        participantId: data.participantId,
+        name: data.name,
+        bringAt: Date.now(),
+      });
+    }
+  });
+  // Participant reports measured round-trip latency
+  socket.on('stage:latency', (data: { roomId?: string; latencyMs?: number; name?: string }) => {
+    if (data.roomId) {
+      socket.to(data.roomId).emit('stage:latency', {
+        socketId: socket.id,
+        name: data.name,
+        latencyMs: data.latencyMs,
+      });
+    }
+  });
+  // Simple ping/pong latency measurement
+  socket.on('ping:latency', (ts: number) => {
+    socket.emit('pong:latency', ts);
+  });
+
   socket.on('disconnect', () => {
     console.log('Client disconnected:', socket.id);
     for (const roomId of streamRoomsJoined) {
@@ -255,9 +299,61 @@ app.use('/api/reels', reelsRoutes);
 app.use('/api/raids', raidsRoutes);
 app.use('/api/brand-kit', brandKitRoutes);
 app.use('/api/sessions', sessionsRoutes);
+app.use('/api/workspaces', workspacesRoutes);
 
 app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString(), version: '2.0.0' });
+});
+
+// MediaMTX thumbnail proxy — streams a JPEG snapshot of the named path
+app.get('/api/mediamtx/thumb/:pathName', async (req, res) => {
+  const apiUrl = process.env.MEDIAMTX_API_URL ?? 'http://localhost:9997';
+  const target = `${apiUrl}/v3/paths/${encodeURIComponent(req.params.pathName)}/thumbnail`;
+  try {
+    const r = await fetch(target);
+    if (!r.ok) { res.status(502).end(); return; }
+    const buf = await r.arrayBuffer();
+    res.set('Content-Type', r.headers.get('content-type') ?? 'image/jpeg');
+    res.set('Cache-Control', 'no-store');
+    res.send(Buffer.from(buf));
+  } catch { res.status(502).end(); }
+});
+
+// Public discover feed — live & recently-live streams with guest channel counts
+app.get('/api/discover', async (_req, res) => {
+  const pool = new (require('pg').Pool)({ connectionString: process.env.DATABASE_URL });
+  try {
+    const { rows } = await pool.query(`
+      SELECT
+        ss.stream_key,
+        ss.started_at,
+        ss.ended_at,
+        u.username,
+        (SELECT COUNT(*) FROM stage_participants sp
+          WHERE sp.stream_key = ss.stream_key AND sp.status = 'on_stage') AS guest_count
+      FROM stream_sessions ss
+      LEFT JOIN users u ON u.id = ss.user_id
+      WHERE ss.started_at > NOW() - INTERVAL '24 hours'
+      ORDER BY ss.ended_at NULLS FIRST, ss.started_at DESC
+      LIMIT 20
+    `);
+    res.json(rows.map((r: Record<string, unknown>) => ({
+      stream_key: r.stream_key,
+      started_at: r.started_at,
+      live: r.ended_at === null,
+      username: r.username ?? 'Unknown',
+      guest_count: parseInt(String(r.guest_count), 10) || 0,
+    })));
+  } catch { res.json([]); }
+  finally { pool.end(); }
+});
+
+// Restream worker file download
+app.get('/api/restream-worker/download', (_req, res) => {
+  const workerPath = path.join(__dirname, '../../workers/restream.ts');
+  res.download(workerPath, 'restream-worker.ts', err => {
+    if (err) res.status(404).json({ error: 'Worker file not found' });
+  });
 });
 
 if (process.env.NODE_ENV === 'production') {
