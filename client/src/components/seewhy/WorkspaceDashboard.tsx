@@ -488,6 +488,14 @@ type ActivityEvent = {
   created_at: string;
 };
 
+type DiscoverStream = {
+  stream_key: string;
+  started_at: string;
+  live: boolean;
+  username: string;
+  guest_count: number;
+};
+
 function timeAgo(iso: string): string {
   const secs = Math.floor((Date.now() - new Date(iso).getTime()) / 1000);
   if (secs < 60) return `${secs}s ago`;
@@ -502,10 +510,16 @@ function OverviewPage() {
   const [upcomingRooms, setUpcomingRooms] = useState<UpcomingRoom[]>([]);
   const [fanout, setFanout] = useState<FanoutStats | null>(null);
   const [activity, setActivity] = useState<ActivityEvent[]>([]);
+  const [discover, setDiscover] = useState<DiscoverStream[]>([]);
 
   useEffect(() => {
     if (!workspace) return;
     const id = workspace.id;
+    // Fetch discover feed separately (public endpoint, no workspace prefix)
+    fetch('/api/discover').then(r => r.json()).then(d => {
+      if (Array.isArray(d)) setDiscover(d);
+    }).catch(() => null);
+
     Promise.allSettled([
       workspaceApi(`/workspaces/${id}/analytics/summary`),
       workspaceApi(`/workspaces/${id}/live-status`),
@@ -710,7 +724,7 @@ function OverviewPage() {
       {audit.length === 0 ? (
         <EmptyState icon="📋" text="No activity yet" />
       ) : (
-        <div style={s({ background: C.bg2, border: `1px solid ${C.border}`, borderRadius: 8, overflow: 'hidden' })}>
+        <div style={s({ background: C.bg2, border: `1px solid ${C.border}`, borderRadius: 8, overflow: 'hidden', marginBottom: 28 })}>
           {audit.map((row, i) => (
             <div key={i} style={s({ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px', borderBottom: i < audit.length - 1 ? `1px solid ${C.border}` : 'none' })}>
               <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 11, color: C.sky, flex: 1 })}>{row.action}</div>
@@ -721,6 +735,46 @@ function OverviewPage() {
             </div>
           ))}
         </div>
+      )}
+
+      {/* Discover — live streams on the platform */}
+      {discover.length > 0 && (
+        <>
+          <SectionTitle>Discover</SectionTitle>
+          <div style={s({ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 10, marginBottom: 28 })}>
+            {discover.map(stream => (
+              <a
+                key={stream.stream_key}
+                href={`/watch/${stream.stream_key}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={s({
+                  display: 'block', textDecoration: 'none',
+                  background: stream.live ? `${C.crimson}08` : C.bg2,
+                  border: `1px solid ${stream.live ? `${C.crimson}40` : C.border}`,
+                  borderRadius: 8, padding: '12px 14px',
+                  transition: 'border-color 0.15s',
+                })}
+              >
+                <div style={s({ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 })}>
+                  <span style={s({ fontFamily: 'Bebas Neue,sans-serif', fontSize: 15, color: C.snow, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' })}>{stream.username}</span>
+                  {stream.live
+                    ? <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: C.crimson, background: `${C.crimson}18`, border: `1px solid ${C.crimson}44`, padding: '1px 6px', borderRadius: 10, flexShrink: 0 })}>🔴 LIVE</span>
+                    : <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: C.muted, padding: '1px 6px', borderRadius: 10, flexShrink: 0 })}>{timeAgo(stream.started_at)}</span>
+                  }
+                </div>
+                <div style={s({ display: 'flex', gap: 6, flexWrap: 'wrap' })}>
+                  <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: C.dim, background: C.bg3, padding: '2px 7px', borderRadius: 10 })}>{stream.stream_key.slice(0, 10)}…</span>
+                  {stream.guest_count > 0 && (
+                    <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: C.violet, background: `${C.violet}18`, border: `1px solid ${C.violet}40`, padding: '2px 7px', borderRadius: 10 })}>
+                      🎙 {stream.guest_count} guest ch{stream.guest_count !== 1 ? 's' : ''}
+                    </span>
+                  )}
+                </div>
+              </a>
+            ))}
+          </div>
+        </>
       )}
     </div>
   );
