@@ -37,6 +37,48 @@ function useSwipeNav(pageIds: string[], currentId: string, setPage: (p: string) 
   return { onTouchStart, onTouchEnd };
 }
 
+function useGlobalKeydown(key: string, handler: () => void) {
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== key.toLowerCase()) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const tag = (document.activeElement as HTMLElement)?.tagName ?? '';
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return;
+      handler();
+    };
+    document.addEventListener('keydown', h);
+    return () => document.removeEventListener('keydown', h);
+  }, [key, handler]);
+}
+
+function buildIcs(events: { title: string; start: Date; durationMin: number; description?: string }[]): string {
+  const fmt = (d: Date) => d.toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
+  const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2)}@seewhylive.online`;
+  return [
+    'BEGIN:VCALENDAR', 'VERSION:2.0',
+    'PRODID:-//SeeWhy LIVE//Schedule//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
+    ...events.flatMap(ev => {
+      const end = new Date(ev.start.getTime() + ev.durationMin * 60_000);
+      return [
+        'BEGIN:VEVENT', `UID:${uid()}`, `DTSTAMP:${fmt(new Date())}`,
+        `DTSTART:${fmt(ev.start)}`, `DTEND:${fmt(end)}`,
+        `SUMMARY:${ev.title.replace(/[,;\\]/g, '\\$&')}`,
+        ...(ev.description ? [`DESCRIPTION:${ev.description.replace(/\n/g, '\\n')}`] : []),
+        'END:VEVENT',
+      ];
+    }),
+    'END:VCALENDAR',
+  ].join('\r\n');
+}
+
+function downloadIcs(content: string, filename = 'schedule.ics') {
+  const blob = new Blob([content], { type: 'text/calendar;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = Object.assign(document.createElement('a'), { href: url, download: filename });
+  document.body.appendChild(a); a.click();
+  document.body.removeChild(a); URL.revokeObjectURL(url);
+}
+
 function initials(name: string) {
   return name.split(' ').map(w => w[0]).join('').toUpperCase().slice(0, 2);
 }
@@ -210,7 +252,7 @@ const NAV_ITEMS = [
 
 // ── Left Rail ────────────────────────────────────────────
 
-function LeftRail({ page, setPage }: { page: string; setPage: (p: string) => void }) {
+function LeftRail({ page, setPage, live }: { page: string; setPage: (p: string) => void; live: boolean }) {
   const { can, workspace } = useWorkspace();
   const user = JSON.parse(localStorage.getItem('user') ?? '{}');
 
@@ -241,11 +283,11 @@ function LeftRail({ page, setPage }: { page: string; setPage: (p: string) => voi
       <nav style={s({ flex: 1, overflowY: 'auto', padding: '4px 0' })}>
         <NavLabel>Main</NavLabel>
         {NAV_ITEMS.slice(0, 4).map(item => (
-          <NavItem key={item.id} item={item} active={page === item.id} allowed={can(item.action)} onClick={() => setPage(item.id)} />
+          <NavItem key={item.id} item={item} active={page === item.id} allowed={can(item.action)} onClick={() => setPage(item.id)} live={live} />
         ))}
         <NavLabel>Manage</NavLabel>
         {NAV_ITEMS.slice(4).map(item => (
-          <NavItem key={item.id} item={item} active={page === item.id} allowed={can(item.action)} onClick={() => setPage(item.id)} />
+          <NavItem key={item.id} item={item} active={page === item.id} allowed={can(item.action)} onClick={() => setPage(item.id)} live={live} />
         ))}
       </nav>
 
@@ -274,7 +316,7 @@ function NavLabel({ children }: { children: React.ReactNode }) {
   return <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, letterSpacing: '0.12em', textTransform: 'uppercase', color: C.muted, padding: '10px 14px 4px' })}>{children}</div>;
 }
 
-function NavItem({ item, active, allowed, onClick }: { item: typeof NAV_ITEMS[0]; active: boolean; allowed: boolean; onClick: () => void }) {
+function NavItem({ item, active, allowed, onClick, live }: { item: typeof NAV_ITEMS[0]; active: boolean; allowed: boolean; onClick: () => void; live?: boolean }) {
   return (
     <button
       onClick={allowed ? onClick : undefined}
@@ -299,7 +341,10 @@ function NavItem({ item, active, allowed, onClick }: { item: typeof NAV_ITEMS[0]
     >
       <span style={{ fontSize: 13, width: 16, textAlign: 'center', flexShrink: 0 }}>{item.icon}</span>
       {item.label}
-      {!allowed && <span style={s({ marginLeft: 'auto', fontSize: 9, fontFamily: 'IBM Plex Mono,monospace', color: C.muted })}>locked</span>}
+      {item.id === 'live' && (
+        <span style={s({ width: 6, height: 6, borderRadius: '50%', marginLeft: 'auto', flexShrink: 0, background: live ? C.crimson : C.muted, animation: live ? 'blink 1.4s ease-in-out infinite' : 'none' })} />
+      )}
+      {!allowed && item.id !== 'live' && <span style={s({ marginLeft: 'auto', fontSize: 9, fontFamily: 'IBM Plex Mono,monospace', color: C.muted })}>locked</span>}
     </button>
   );
 }
@@ -420,9 +465,22 @@ type OverviewData = {
   posts: { pipeline_stage: string; view_count: number; title: string }[];
 };
 
+type UpcomingRoom = { id: string; title: string; scheduled_at: string; guest_count?: number };
+
+function formatStartingIn(scheduledAt: string): { label: string; pulsing: boolean } {
+  const ms = new Date(scheduledAt).getTime() - Date.now();
+  if (ms <= 0) return { label: 'Starting now', pulsing: true };
+  const mins = Math.floor(ms / 60_000);
+  const hours = Math.floor(mins / 60);
+  if (mins < 60) return { label: `Starting in ${mins}m`, pulsing: true };
+  if (hours < 24) return { label: `Starting in ${hours}h ${mins % 60}m`, pulsing: false };
+  return { label: `In ${Math.floor(hours / 24)}d`, pulsing: false };
+}
+
 function OverviewPage() {
   const { workspace } = useWorkspace();
   const [data, setData] = useState<OverviewData>({ analytics: null, liveStatus: null, audit: [], posts: [] });
+  const [upcomingRooms, setUpcomingRooms] = useState<UpcomingRoom[]>([]);
 
   useEffect(() => {
     if (!workspace) return;
@@ -432,13 +490,17 @@ function OverviewPage() {
       workspaceApi(`/workspaces/${id}/live-status`),
       workspaceApi(`/workspaces/${id}/audit`),
       workspaceApi(`/workspaces/${id}/videoposts`),
-    ]).then(([ana, live, aud, posts]) => {
+      workspaceApi(`/workspaces/${id}/rooms?upcoming=true&limit=3`),
+    ]).then(([ana, live, aud, posts, rooms]) => {
       setData({
         analytics: ana.status === 'fulfilled' && ana.value?.revenue ? ana.value : null,
         liveStatus: live.status === 'fulfilled' ? live.value : null,
         audit: aud.status === 'fulfilled' && Array.isArray(aud.value) ? aud.value.slice(0, 8) : [],
         posts: posts.status === 'fulfilled' && Array.isArray(posts.value) ? posts.value : [],
       });
+      if (rooms.status === 'fulfilled' && Array.isArray(rooms.value)) {
+        setUpcomingRooms(rooms.value);
+      }
     });
   }, [workspace?.id]);
 
@@ -481,6 +543,49 @@ function OverviewPage() {
         <StatCard label="Video Posts" value={analytics ? String(analytics.content.post_count) : '—'} />
         {liveStatus && <StatCard label="Stream Status" value={liveStatus.live ? '🔴 LIVE' : '⚫ Offline'} color={liveStatus.live ? C.crimson : C.dim} />}
       </div>
+
+      {/* Upcoming rooms strip */}
+      {upcomingRooms.length > 0 && (
+        <>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 8 }}>
+            <span style={{ fontFamily: 'IBM Plex Mono,monospace', fontSize: 10, letterSpacing: '0.1em', textTransform: 'uppercase', color: C.dim }}>Upcoming Rooms</span>
+            <button
+              onClick={() => {
+                const ics = buildIcs(upcomingRooms.map(r => ({
+                  title: r.title || 'Live Room',
+                  start: new Date(r.scheduled_at),
+                  durationMin: 60,
+                  description: `seewhylive.online/watch/${r.id}`,
+                })));
+                downloadIcs(ics, 'upcoming-rooms.ics');
+              }}
+              style={{ marginLeft: 'auto', fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, padding: '3px 10px', borderRadius: 4, border: `1px solid ${C.borderHi}`, background: 'transparent', color: C.dim, cursor: 'pointer' }}
+            >📅 Export .ics</button>
+          </div>
+          <div style={s({ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 24 })}>
+            {upcomingRooms.map(room => {
+              const { label, pulsing } = formatStartingIn(room.scheduled_at);
+              return (
+                <div key={room.id} style={s({ display: 'flex', alignItems: 'center', gap: 10, background: C.bg2, border: `1px solid ${C.border}`, borderRadius: 8, padding: '10px 14px' })}>
+                  <span style={{ fontSize: 13 }}>📅</span>
+                  <span style={s({ fontSize: 13, color: C.snow, flex: 1 })}>{room.title || 'Untitled Room'}</span>
+                  {room.guest_count != null && room.guest_count > 0 && (
+                    <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: C.sky })}>{room.guest_count} guests</span>
+                  )}
+                  <span style={{
+                    fontFamily: 'IBM Plex Mono,monospace', fontSize: 9,
+                    padding: '2px 7px', borderRadius: 10,
+                    background: pulsing ? `${C.crimson}20` : `${C.sky}18`,
+                    color: pulsing ? C.crimson : C.sky,
+                    border: `1px solid ${pulsing ? C.crimson : C.sky}44`,
+                    animation: pulsing ? 'blink 1.4s ease-in-out infinite' : 'none',
+                  }}>{label}</span>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
 
       {/* Today's Plan */}
       <SectionTitle>Today's Plan</SectionTitle>
@@ -537,6 +642,8 @@ function OverviewPage() {
 
 const DEFAULT_CARDS = { preview: true, chat: true, activity: true, health: true, stage: true, destinations: false };
 
+type ArrivalToast = { id: number; name: string; event: string; color: string };
+
 function LiveControlPage() {
   const { can, workspace } = useWorkspace();
   const [cards, setCards] = useState<Record<string, boolean>>(() => {
@@ -547,6 +654,7 @@ function LiveControlPage() {
   });
   const [liveStatus, setLiveStatus] = useState<{ live: boolean; stream_key: string | null; started_at: string | null }>({ live: false, stream_key: null, started_at: null });
   const [copied, setCopied] = useState(false);
+  const [toasts, setToasts] = useState<ArrivalToast[]>([]);
 
   useEffect(() => {
     if (!workspace) return;
@@ -560,6 +668,30 @@ function LiveControlPage() {
     const id = setInterval(poll, 10_000);
     return () => { cancelled = true; clearInterval(id); };
   }, [workspace?.id]);
+
+  // Guest arrival toasts
+  useEffect(() => {
+    if (!liveStatus.stream_key) return;
+    const socket = socketService.connect();
+    socket.emit('room:join', `stream:${liveStatus.stream_key}`);
+    let nextId = 0;
+    const onRaise = (data: { name?: string }) => {
+      const id = ++nextId;
+      setToasts(t => [...t, { id, name: data?.name ?? 'Someone', event: 'raised hand ✋', color: C.gold }]);
+      setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), 4000);
+    };
+    const onBring = (data: { name?: string }) => {
+      const id = ++nextId;
+      setToasts(t => [...t, { id, name: data?.name ?? 'Guest', event: 'joined the stage 🎙', color: C.emerald }]);
+      setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), 4000);
+    };
+    socketService.on('hand:raise', onRaise);
+    socketService.on('stage:bring', onBring);
+    return () => {
+      socketService.off('hand:raise', onRaise);
+      socketService.off('stage:bring', onBring);
+    };
+  }, [liveStatus.stream_key]);
 
   function toggleCard(id: string) {
     const next = { ...cards, [id]: !cards[id] };
@@ -589,7 +721,18 @@ function LiveControlPage() {
   const CARD_ICONS: Record<string, string> = { preview: '▶', chat: '💬', activity: '⚡', health: '📡', stage: '🎙', destinations: '📡' };
 
   return (
-    <div style={s({ padding: 16, display: 'flex', flexDirection: 'column', gap: 10, height: '100%', overflow: 'hidden' })}>
+    <div style={s({ padding: 16, display: 'flex', flexDirection: 'column', gap: 10, height: '100%', overflow: 'hidden', position: 'relative' })}>
+      {/* Arrival toasts */}
+      {toasts.length > 0 && (
+        <div style={{ position: 'absolute', top: 56, right: 16, zIndex: 50, display: 'flex', flexDirection: 'column', gap: 6, pointerEvents: 'none' }}>
+          {toasts.map(t => (
+            <div key={t.id} style={{ background: `${t.color}18`, border: `1px solid ${t.color}55`, borderRadius: 8, padding: '7px 12px', display: 'flex', gap: 7, alignItems: 'center', animation: 'swPageEnter 0.2s ease both', backdropFilter: 'blur(8px)' }}>
+              <span style={{ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: t.color, fontWeight: 700 }}>{t.name}</span>
+              <span style={{ fontFamily: 'DM Sans,sans-serif', fontSize: 9, color: C.ghost }}>{t.event}</span>
+            </div>
+          ))}
+        </div>
+      )}
       {/* Top bar */}
       <div style={s({ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' })}>
         <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 10, color: C.dim, letterSpacing: '0.08em', textTransform: 'uppercase', marginRight: 2 })}>Actions</span>
@@ -894,6 +1037,8 @@ function StageCard({ streamKey, workspaceId }: { streamKey: string | null; works
   const [waiting, setWaiting] = useState<StageParticipant[]>([]);
   const [raisedHands, setRaisedHands] = useState<StageParticipant[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
+  const [pinnedId, setPinnedId] = useState<string | null>(null);
+  const [dragOver, setDragOver] = useState<string | null>(null);
 
   const loadRoster = useCallback(() => {
     if (!workspaceId) return;
@@ -988,12 +1133,40 @@ function StageCard({ streamKey, workspaceId }: { streamKey: string | null; works
         {onStage.length > 0 && (
           <div style={s({ marginBottom: 4 })}>
             <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: C.crimson, letterSpacing: '0.08em', marginBottom: 3 })}>● ON STAGE</div>
-            {onStage.map(p => (
-              <div key={p.id} style={s({ display: 'flex', alignItems: 'center', gap: 6, padding: '3px 0' })}>
+            {[...onStage].sort((a, b) => (b.id === pinnedId ? 1 : 0) - (a.id === pinnedId ? 1 : 0)).map(p => (
+              <div
+                key={p.id}
+                draggable
+                onDragStart={e => e.dataTransfer.setData('text/plain', p.id)}
+                onDragOver={e => { e.preventDefault(); setDragOver(p.id); }}
+                onDragLeave={() => setDragOver(null)}
+                onDrop={e => {
+                  e.preventDefault();
+                  const draggedId = e.dataTransfer.getData('text/plain');
+                  if (draggedId === p.id) { setDragOver(null); return; }
+                  setOnStage(prev => {
+                    const from = prev.findIndex(x => x.id === draggedId);
+                    const to = prev.findIndex(x => x.id === p.id);
+                    if (from < 0 || to < 0) return prev;
+                    const next = [...prev];
+                    const [item] = next.splice(from, 1);
+                    next.splice(to, 0, item);
+                    return next;
+                  });
+                  setDragOver(null);
+                }}
+                style={s({ display: 'flex', alignItems: 'center', gap: 6, padding: '3px 0', borderRadius: 4, background: dragOver === p.id ? `${C.sky}18` : 'transparent', cursor: 'grab' })}
+              >
+                <span style={{ color: C.muted, fontSize: 10, cursor: 'grab', userSelect: 'none' }}>⠿</span>
                 <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: C.crimson })}>●</span>
                 <span style={s({ fontSize: 11, color: C.snow, flex: 1 })}>{p.name}</span>
                 {p.latency_ms != null && <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: p.latency_ms < 100 ? C.emerald : p.latency_ms < 300 ? C.amber : C.crimson })}>{p.latency_ms}ms</span>}
                 <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: C.muted })}>{joinAge(p.joined_at)}</span>
+                <button
+                  onClick={() => setPinnedId(id => id === p.id ? null : p.id)}
+                  title={pinnedId === p.id ? 'Unpin' : 'Pin to top'}
+                  style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, padding: '1px 5px', borderRadius: 3, border: `1px solid ${pinnedId === p.id ? C.gold : C.border}`, background: pinnedId === p.id ? `${C.gold}22` : 'transparent', color: pinnedId === p.id ? C.gold : C.muted, cursor: 'pointer' })}
+                >📌</button>
                 <button onClick={() => dismiss(p)} disabled={busy === p.id} style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, padding: '2px 6px', borderRadius: 3, border: `1px solid ${C.crimson}66`, background: `${C.crimson}18`, color: C.crimson, cursor: 'pointer' })}>✕</button>
               </div>
             ))}
@@ -1329,6 +1502,31 @@ function InviteModal({ workspaceId, onClose, onInvited }: { workspaceId: string;
   );
 }
 
+// ── Credential age ring ───────────────────────────────────
+
+function KeyAgeRing({ createdAt }: { createdAt: string }) {
+  const ageDays = Math.floor((Date.now() - new Date(createdAt).getTime()) / 86_400_000);
+  const ROTATE_DAYS = 30;
+  const pct = Math.min(ageDays / ROTATE_DAYS, 1);
+  const color = pct < 0.5 ? C.emerald : pct < 1 ? C.amber : C.crimson;
+  const R = 9; const circ = 2 * Math.PI * R;
+  return (
+    <div
+      title={pct >= 1
+        ? `${ageDays}d old — consider re-minting for security`
+        : `${ageDays}d old · recommended rotation in ${ROTATE_DAYS - ageDays}d`}
+      style={s({ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0, cursor: 'default' })}
+    >
+      <svg width={24} height={24} style={{ transform: 'rotate(-90deg)', display: 'block' }}>
+        <circle cx={12} cy={12} r={R} fill="none" stroke={C.bg3} strokeWidth={2.5} />
+        <circle cx={12} cy={12} r={R} fill="none" stroke={color} strokeWidth={2.5}
+          strokeDasharray={circ} strokeDashoffset={circ * (1 - pct)} strokeLinecap="round" />
+      </svg>
+      <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color, letterSpacing: '0.06em' })}>{ageDays}d</span>
+    </div>
+  );
+}
+
 // ── Settings Page ─────────────────────────────────────────
 
 type StreamKey = { id: number; key_value: string; label: string; created_at: string; live: boolean };
@@ -1418,6 +1616,7 @@ function SettingsPage() {
                     <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: C.crimson, background: 'rgba(240,62,62,0.1)', border: '1px solid rgba(240,62,62,0.3)', padding: '1px 6px', borderRadius: 3 })}>LIVE</span>
                   )}
                   <span style={s({ marginLeft: 'auto', fontSize: 11, color: C.muted })}>{new Date(k.created_at).toLocaleDateString()}</span>
+                  <KeyAgeRing createdAt={k.created_at} />
                 </div>
 
                 {/* RTMP URL */}
@@ -2113,6 +2312,24 @@ function BottomNav({
 function MobileNavSheet({ page, setPage, onClose }: { page: string; setPage: (p: string) => void; onClose: () => void }) {
   const { can } = useWorkspace();
   const MORE_ITEMS = NAV_ITEMS.slice(4);
+  const [translateY, setTranslateY] = useState(0);
+  const dragStartY = useRef(0);
+  const dragging = useRef(false);
+
+  function onTouchStart(e: React.TouchEvent) {
+    dragStartY.current = e.touches[0].clientY;
+    dragging.current = true;
+  }
+  function onTouchMove(e: React.TouchEvent) {
+    if (!dragging.current) return;
+    const dy = e.touches[0].clientY - dragStartY.current;
+    if (dy > 0) setTranslateY(dy);
+  }
+  function onTouchEnd() {
+    dragging.current = false;
+    if (translateY > 100) { onClose(); } else { setTranslateY(0); }
+  }
+
   return (
     <>
       <div
@@ -2122,6 +2339,9 @@ function MobileNavSheet({ page, setPage, onClose }: { page: string; setPage: (p:
       />
       <div
         className="sw-sheet-overlay sw-scroll"
+        onTouchStart={onTouchStart}
+        onTouchMove={onTouchMove}
+        onTouchEnd={onTouchEnd}
         style={s({
           position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 89,
           background: `linear-gradient(180deg, ${C.bg3} 0%, ${C.bg2} 100%)`,
@@ -2130,6 +2350,8 @@ function MobileNavSheet({ page, setPage, onClose }: { page: string; setPage: (p:
           paddingBottom: 'env(safe-area-inset-bottom, 0px)',
           maxHeight: '75vh',
           overflowY: 'auto',
+          transform: `translateY(${translateY}px)`,
+          transition: dragging.current ? 'none' : 'transform 0.25s cubic-bezier(0.32,0.72,0,1)',
         })}
       >
         <div style={s({ display: 'flex', justifyContent: 'center', padding: '12px 0 6px' })}>
@@ -2287,6 +2509,10 @@ function DashboardShell() {
   const pageIds = NAV_ITEMS.map(n => n.id);
   const { onTouchStart, onTouchEnd } = useSwipeNav(pageIds, page, setPage);
 
+  useGlobalKeydown('l', useCallback(() => setPage('live'), []));
+  useGlobalKeydown('s', useCallback(() => setPage('content'), []));
+  useGlobalKeydown('o', useCallback(() => setPage('overview'), []));
+
   useEffect(() => {
     if (!workspace) return;
     let cancelled = false;
@@ -2323,7 +2549,7 @@ function DashboardShell() {
   return (
     <div style={s({ display: 'flex', flexDirection: 'column', height: '100vh', background: C.bg0, fontFamily: 'DM Sans,system-ui,sans-serif' })}>
       <div style={s({ display: 'flex', flex: 1, minHeight: 0 })}>
-        <LeftRail page={page} setPage={setPage} />
+        <LeftRail page={page} setPage={setPage} live={liveStatus.live} />
         <div style={s({ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 })}>
           <TopHeader page={page} setPage={setPage} liveStatus={liveStatus} />
           <div
