@@ -359,10 +359,10 @@ router.post('/:id/videoposts', authenticate, requireWorkspaceRole('manage:conten
   );
   if (!sk.rows.length) { res.status(400).json({ error: 'No stream key on workspace' }); return; }
   const { rows } = await pool.query(
-    `INSERT INTO video_posts (stream_key, title, description, pipeline_stage, status, view_count)
-     VALUES ($1, $2, $3, 'draft', 'active', 0)
+    `INSERT INTO video_posts (user_id, stream_key, title, description, pipeline_stage, status, view_count)
+     VALUES ($1, $2, $3, $4, 'draft', 'uploading', 0)
      RETURNING id, title, description, pipeline_stage, status, view_count, created_at`,
-    [sk.rows[0].key_value, title.trim(), (description ?? '').trim()]
+    [req.user!.id, sk.rows[0].key_value, title.trim().slice(0, 200), (description ?? '').trim()]
   );
   await logAudit({ workspaceId: req.params.id, userId: req.user!.id, action: 'create:videopost', metadata: { id: rows[0].id, title } });
   res.status(201).json({ ...rows[0], stream_key: sk.rows[0].key_value });
@@ -762,8 +762,8 @@ router.patch('/:id/brandkit', authenticate, requireWorkspaceRole('manage:workspa
   if (!ws.rows.length) { res.status(404).json({ error: 'not found' }); return; }
   const kit = req.body as Record<string, unknown>;
   await pool.query(
-    `INSERT INTO user_profiles (user_id, brand_kit)
-     VALUES ($1, $2)
+    `INSERT INTO user_profiles (user_id, handle, brand_kit)
+     VALUES ($1, 'u_' || substr(md5($1), 1, 12), $2)
      ON CONFLICT (user_id) DO UPDATE SET brand_kit = EXCLUDED.brand_kit`,
     [ws.rows[0].owner_id, JSON.stringify(kit)]
   );
@@ -852,7 +852,10 @@ router.post('/:id/chatcmds', authenticate, requireWorkspaceRole('manage:content'
   if (!trigger?.trim() || !response?.trim()) {
     res.status(400).json({ error: 'trigger and response required' }); return;
   }
-  const clean = trigger.trim().replace(/^!/, '');
+  const clean = '!' + trigger.trim().replace(/^!+/, '');
+  if (clean.length < 2 || clean.length > 32 || response.trim().length > 500) {
+    res.status(400).json({ error: 'trigger 1–31 chars after "!", response max 500 chars' }); return;
+  }
   const { rows } = await pool.query(
     `INSERT INTO chat_commands (user_id, trigger, response)
      VALUES ($1, $2, $3)
@@ -929,8 +932,8 @@ router.post('/:id/polls', authenticate, requireWorkspaceRole('manage:polls'), as
   const keys = await workspaceStreamKeys(req.params.id);
   if (!keys.length) { res.status(404).json({ error: 'Workspace has no stream key' }); return; }
   const { question, options } = req.body as { question?: string; options?: string[] };
-  if (!question?.trim() || !Array.isArray(options) || options.length < 2) {
-    res.status(400).json({ error: 'question and at least 2 options required' }); return;
+  if (!question?.trim() || question.trim().length < 3 || question.trim().length > 200 || !Array.isArray(options) || options.length < 2) {
+    res.status(400).json({ error: 'question (3–200 chars) and at least 2 options required' }); return;
   }
   const cleanOpts = options.map((o: string) => o.trim()).filter(Boolean).slice(0, 4);
   if (cleanOpts.length < 2) { res.status(400).json({ error: 'at least 2 non-empty options required' }); return; }

@@ -21,8 +21,8 @@ router.put('/', async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const kit = req.body as Record<string, unknown>;
     await pool.query(
-      `INSERT INTO user_profiles (user_id, brand_kit, updated_at)
-       VALUES ($1, $2, NOW())
+      `INSERT INTO user_profiles (user_id, handle, brand_kit, updated_at)
+       VALUES ($1, 'u_' || substr(md5($1), 1, 12), $2, NOW())
        ON CONFLICT (user_id) DO UPDATE SET brand_kit = $2, updated_at = NOW()`,
       [req.user!.id, JSON.stringify(kit)]
     );

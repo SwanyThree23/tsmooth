@@ -2541,7 +2541,7 @@ function ChatCommandsSettings({ workspaceId }: { workspaceId: string }) {
         <div style={s({ background: C.bg2, border: `1px solid ${C.border}`, borderRadius: 8, overflow: 'hidden' })}>
           {cmds.map((c, i) => (
             <div key={c.id} style={s({ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 14px', borderBottom: i < cmds.length - 1 ? `1px solid ${C.border}` : 'none' })}>
-              <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 11, color: C.sky, flexShrink: 0 })}>!{c.trigger}</span>
+              <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 11, color: C.sky, flexShrink: 0 })}>{c.trigger.startsWith('!') ? c.trigger : `!${c.trigger}`}</span>
               <span style={s({ flex: 1, fontSize: 12, color: C.ghost, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' })}>{c.response}</span>
               <button onClick={() => del(c.id)} style={s({ background: 'none', border: `1px solid ${C.border}`, borderRadius: 4, color: C.crimson, fontSize: 9, padding: '2px 7px', cursor: 'pointer' })}>Delete</button>
             </div>
