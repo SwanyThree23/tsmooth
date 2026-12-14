@@ -21,29 +21,17 @@ const getStripe = () => {
   return new Stripe(key, { apiVersion: '2023-10-16' });
 };
 
-// Public: list a creator's subscription tiers for their profile page
-router.get('/tiers', async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const { username } = req.query as { username?: string };
-    if (!username) { res.status(400).json({ error: 'username required' }); return; }
-    const result = await pool.query(
-      `SELECT cst.id, cst.tier_name AS name, cst.price_cents, cst.perks
-       FROM creator_sub_tiers cst
-       JOIN "User" u ON u.id = cst.creator_user_id
-       WHERE u.name = $1 AND cst.active = true
-       ORDER BY cst.price_cents ASC`,
-      [username]
-    );
-    // Fallback to default tiers when creator hasn't customised
-    const rows = result.rows.length > 0
-      ? result.rows
-      : [
-          { id: 'fan',          name: 'Fan',          price_cents: 500,  perks: 'Support the creator' },
-          { id: 'supporter',    name: 'Supporter',    price_cents: 1000, perks: 'Early access + shoutout' },
-          { id: 'ride-or-die',  name: 'Ride or Die',  price_cents: 2000, perks: 'VIP access + private chat' },
-        ];
-    res.json({ success: true, data: rows });
-  } catch (error) { next(error); }
+// Public: subscription tiers are fixed platform-wide (Fan / Supporter / Ride or Die).
+const DEFAULT_TIERS = [
+  { id: 'fan',         name: 'Fan',         price_cents: 500,  perks: 'Support the creator' },
+  { id: 'supporter',   name: 'Supporter',   price_cents: 1000, perks: 'Early access + shoutout' },
+  { id: 'ride-or-die', name: 'Ride or Die', price_cents: 2000, perks: 'VIP access + private chat' },
+];
+
+router.get('/tiers', (req: Request, res: Response) => {
+  const { username } = req.query as { username?: string };
+  if (!username) { res.status(400).json({ error: 'username required' }); return; }
+  res.json({ success: true, data: DEFAULT_TIERS });
 });
 
 router.get('/', authenticate, async (req: AuthRequest, res: Response, next: NextFunction) => {
@@ -59,7 +47,7 @@ router.get('/', authenticate, async (req: AuthRequest, res: Response, next: Next
               vs.active
        FROM viewer_subscriptions vs
        JOIN "User" u ON u.id = vs.viewer_user_id
-       WHERE vs.creator_user_id = $1
+       WHERE vs.creator_user_id = $1 AND (vs.active OR vs.stripe_sub_id IS NOT NULL)
        ORDER BY vs.created_at DESC`,
       [userId]
     );
@@ -84,7 +72,7 @@ router.get('/my', authenticate, async (req: AuthRequest, res: Response, next: Ne
               vs.tier, vs.amount_cents, vs.active, vs.created_at
        FROM viewer_subscriptions vs
        JOIN "User" u ON u.id = vs.creator_user_id
-       WHERE vs.viewer_user_id = $1
+       WHERE vs.viewer_user_id = $1 AND (vs.active OR vs.stripe_sub_id IS NOT NULL)
        ORDER BY vs.created_at DESC`,
       [viewerId]
     );
@@ -113,11 +101,16 @@ router.post('/subscribe', authenticate, async (req: AuthRequest, res: Response, 
     if (creator.id === viewerId) throw createError('Cannot subscribe to yourself', 400);
     if (!creator.stripeAccountId) throw createError('Creator has not connected Stripe yet', 400);
 
-    const existing = await pool.query(
-      'SELECT active FROM viewer_subscriptions WHERE creator_user_id=$1 AND viewer_user_id=$2',
+    const existing = await pool.query<{ active: boolean; pending_checkout_id: string | null }>(
+      'SELECT active, pending_checkout_id FROM viewer_subscriptions WHERE creator_user_id=$1 AND viewer_user_id=$2',
       [creator.id, viewerId]
     );
     if (existing.rows[0]?.active) throw createError('Already subscribed', 409);
+
+    const stripe = getStripe();
+    // Expire any earlier unpaid checkout so a viewer can't end up paying for two subscriptions.
+    const pendingId = existing.rows[0]?.pending_checkout_id;
+    if (pendingId) await stripe.checkout.sessions.expire(pendingId).catch(() => null);
 
     const metadata = {
       kind: 'viewer_sub',
@@ -128,7 +121,6 @@ router.post('/subscribe', authenticate, async (req: AuthRequest, res: Response, 
     };
 
     // Tier prices are whole dollars, so Stripe's 10% application fee equals Math.floor(amountCents * 0.10).
-    const stripe = getStripe();
     const session = await stripe.checkout.sessions.create({
       mode: 'subscription',
       line_items: [{
@@ -150,6 +142,13 @@ router.post('/subscribe', authenticate, async (req: AuthRequest, res: Response, 
       cancel_url:  `${process.env.FRONTEND_URL || 'http://localhost:5173'}/seewhy/monetize`,
     });
 
+    await pool.query(
+      `INSERT INTO viewer_subscriptions (creator_user_id, viewer_user_id, tier, amount_cents, active, pending_checkout_id)
+       VALUES ($1,$2,$3,$4,false,$5)
+       ON CONFLICT (creator_user_id, viewer_user_id) DO UPDATE SET pending_checkout_id=$5, updated_at=NOW()`,
+      [creator.id, viewerId, tier, amountCents, session.id]
+    );
+
     res.json({ success: true, data: { checkoutUrl: session.url } });
   } catch (error) { next(error); }
 });
@@ -163,7 +162,14 @@ router.delete('/cancel/:creatorUserId', authenticate, async (req: AuthRequest, r
       [creatorUserId, viewerId]
     );
     const stripeSubId = rows[0]?.stripe_sub_id;
-    if (stripeSubId) await getStripe().subscriptions.cancel(stripeSubId);
+    if (stripeSubId) {
+      try {
+        await getStripe().subscriptions.cancel(stripeSubId);
+      } catch (err) {
+        // Already canceled or deleted in Stripe (e.g. from the dashboard): still mark it inactive here.
+        if (!(err instanceof Stripe.errors.StripeInvalidRequestError)) throw err;
+      }
+    }
     await pool.query(
       'UPDATE viewer_subscriptions SET active=false, updated_at=NOW() WHERE creator_user_id=$1 AND viewer_user_id=$2',
       [creatorUserId, viewerId]

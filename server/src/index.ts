@@ -109,14 +109,28 @@ io.use((socket, next) => {
   next();
 });
 
+// Watch-party and audio rooms have no stored owner; the first signed-in user to act as host claims the room.
+const roomHosts = new Map<string, string>();
+
 async function canHost(userId: string | undefined, roomId: string | undefined): Promise<boolean> {
   if (!userId || !roomId) return false;
-  if (roomId.startsWith('stream:')) return canManageStream(roomId.slice('stream:'.length), userId, 'moderate:chat');
-  return true;
+  if (roomId.startsWith('stream:')) {
+    try {
+      return await canManageStream(roomId.slice('stream:'.length), userId, 'moderate:chat');
+    } catch (err) {
+      console.error('[socket canHost]', err);
+      return false;
+    }
+  }
+  const host = roomHosts.get(roomId);
+  if (!host) { roomHosts.set(roomId, userId); return true; }
+  return host === userId;
 }
 
 io.on('connection', (socket) => {
   const authedUser = (): string | undefined => socket.data.userId as string | undefined;
+  const uid0 = authedUser();
+  if (uid0) socket.join(`user:${uid0}`);
   console.log('Client connected:', socket.id);
 
   const streamRoomsJoined = new Set<string>();
@@ -145,8 +159,8 @@ io.on('connection', (socket) => {
   });
 
   // Watch party events
-  socket.on('party:sync', (data: { roomCode?: string }) => {
-    if (authedUser() && data.roomCode) socket.to(data.roomCode).emit('party:sync', data);
+  socket.on('party:sync', async (data: { roomCode?: string }) => {
+    if (data.roomCode && await canHost(authedUser(), data.roomCode)) socket.to(data.roomCode).emit('party:sync', data);
   });
 
   // Chat events
@@ -172,22 +186,22 @@ io.on('connection', (socket) => {
     if (data.roomId) socket.to(data.roomId).emit('twist:vote', { optionIndex: data.optionIndex });
   });
   // Watch party synchronized scrubbing
-  socket.on('party:seek', (data: { roomId?: string; time?: number }) => {
-    if (data.roomId && authedUser()) socket.to(data.roomId).emit('party:seek', { time: data.time });
+  socket.on('party:seek', async (data: { roomId?: string; time?: number }) => {
+    if (data.roomId && await canHost(authedUser(), data.roomId)) socket.to(data.roomId).emit('party:seek', { time: data.time });
   });
 
   // Audio room relay events
-  socket.on('audio:promote', (data: { roomId?: string; name?: string }) => {
-    if (data.roomId && authedUser()) socket.to(`audioroom:${data.roomId}`).emit('audio:promote', data);
+  socket.on('audio:promote', async (data: { roomId?: string; name?: string }) => {
+    if (data.roomId && await canHost(authedUser(), `audioroom:${data.roomId}`)) socket.to(`audioroom:${data.roomId}`).emit('audio:promote', data);
   });
-  socket.on('audio:mute', (data: { roomId?: string; speakerId?: number }) => {
-    if (data.roomId && authedUser()) socket.to(`audioroom:${data.roomId}`).emit('audio:mute', data);
+  socket.on('audio:mute', async (data: { roomId?: string; speakerId?: number }) => {
+    if (data.roomId && await canHost(authedUser(), `audioroom:${data.roomId}`)) socket.to(`audioroom:${data.roomId}`).emit('audio:mute', data);
   });
   socket.on('audio:react', (data: { roomId?: string; emoji?: string }) => {
     if (data.roomId) socket.to(`audioroom:${data.roomId}`).emit('audio:react', { emoji: data.emoji });
   });
-  socket.on('audio:end', (data: { roomId?: string }) => {
-    if (data.roomId && authedUser()) socket.to(`audioroom:${data.roomId}`).emit('audio:end', {});
+  socket.on('audio:end', async (data: { roomId?: string }) => {
+    if (data.roomId && await canHost(authedUser(), `audioroom:${data.roomId}`)) socket.to(`audioroom:${data.roomId}`).emit('audio:end', {});
   });
 
   // Q&A: viewer asks a question → relay to host room
@@ -212,8 +226,8 @@ io.on('connection', (socket) => {
     if (uid) socket.emit('stream:status', { ...data, userId: uid });
   });
 
-  socket.on('raid:send', (data: { toStreamKey?: string; from?: string; viewerCount?: number; message?: string }) => {
-    if (data.toStreamKey && authedUser()) socket.to(`stream:${data.toStreamKey}`).emit('raid:incoming', { from: data.from, viewerCount: data.viewerCount, message: data.message, ts: new Date() });
+  socket.on('raid:send', async (data: { toStreamKey?: string; fromStreamKey?: string; from?: string; viewerCount?: number; message?: string }) => {
+    if (data.toStreamKey && await canHost(authedUser(), data.fromStreamKey ? `stream:${data.fromStreamKey}` : undefined)) socket.to(`stream:${data.toStreamKey}`).emit('raid:incoming', { from: data.from, viewerCount: data.viewerCount, message: data.message, ts: new Date() });
   });
 
   // ── Stage: Hand raise / lower / bring ──────────────────────────────
@@ -261,6 +275,10 @@ io.on('connection', (socket) => {
 
   socket.on('disconnect', () => {
     console.log('Client disconnected:', socket.id);
+    const uid = authedUser();
+    if (uid) {
+      for (const [room, host] of roomHosts) if (host === uid) roomHosts.delete(room);
+    }
     for (const roomId of streamRoomsJoined) {
       const count = io.sockets.adapter.rooms.get(roomId)?.size ?? 0;
       io.to(roomId).emit('viewer:leave', { room: roomId });

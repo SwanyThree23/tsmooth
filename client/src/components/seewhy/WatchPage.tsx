@@ -94,10 +94,13 @@ export default function WatchPage() {
         body: JSON.stringify({ streamKey, amountCents, giftName, displayName: nameSet ? name : 'Anonymous' }),
       });
       const json = await r.json() as { data?: { checkoutUrl?: string }; error?: string };
-      if (!r.ok || !json.data?.checkoutUrl) { setGiftSent(json.error ?? 'Gifting unavailable'); return; }
-      window.open(json.data.checkoutUrl, '_blank', 'noopener');
-      setGiftSent(`${icon} Finish checkout in the new tab`);
-      setTimeout(() => { setGiftSent(null); setShowGift(false); }, 4000);
+      if (!r.ok || !json.data?.checkoutUrl) {
+        setGiftSent(`⚠️ ${json.error ?? 'Gifting unavailable'}`);
+        setTimeout(() => setGiftSent(null), 3500);
+        return;
+      }
+      setGiftSent(`${icon} Opening checkout…`);
+      window.location.href = json.data.checkoutUrl;
     } catch {
       setGiftSent(null);
     } finally {

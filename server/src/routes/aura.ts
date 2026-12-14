@@ -106,7 +106,8 @@ router.post('/trigger', async (req: AuthRequest, res: Response, next: NextFuncti
     );
 
     const io = req.app.get('io');
-    if (io) io.to(`stream:${streamKey}`).emit('aura:message', { mode, text, trigger });
+    // Dashboards join stream:<key>; the AURA page joins stream:<sessionId>.
+    if (io) io.to([`stream:${streamKey}`, `stream:${streamId}`]).emit('aura:message', { mode, text, trigger });
 
     res.json({ success: true, data: { text, callCount: callCount + 1 } });
   } catch (error) {
@@ -219,7 +220,7 @@ export async function autoTriggerAura(
     );
 
     const io = app.get('io');
-    if (io) io.to(`stream:${streamKey}`).emit('aura:message', { mode: 'HYPE', text, trigger });
+    if (io) io.to([`stream:${streamKey}`, `stream:${streamId}`]).emit('aura:message', { mode: 'HYPE', text, trigger });
   } catch (err) {
     console.error('[autoTriggerAura]', err);
   }

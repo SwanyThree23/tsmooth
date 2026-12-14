@@ -48,3 +48,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS stream_keys_personal_user_idx
   ON stream_keys (user_id) WHERE workspace_id IS NULL;
 
 CREATE INDEX IF NOT EXISTS viewer_sub_stripe_idx ON viewer_subscriptions (stripe_sub_id);
+
+-- Stripe idempotency: a redelivered webhook must not record the same payment twice.
+ALTER TABLE golden_wall_entries ADD COLUMN IF NOT EXISTS stripe_ref TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS golden_wall_stripe_ref_idx ON golden_wall_entries (stripe_ref);
+
+-- Open Checkout session for a not-yet-paid subscription, expired if the viewer starts another.
+ALTER TABLE viewer_subscriptions ADD COLUMN IF NOT EXISTS pending_checkout_id TEXT;

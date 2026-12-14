@@ -139,18 +139,23 @@ function tierFor(amountCents: number): 'Fan' | 'Supporter' | 'Ride or Die' {
 async function recordWallEntry(
   app: Request['app'],
   streamKey: string,
-  e: { userId: string | null; displayName: string | null; amountCents: number; message: string | null; entryType: 'tip' | 'gift' },
+  e: { stripeRef: string; userId: string | null; displayName: string | null; amountCents: number; message: string | null; entryType: 'tip' | 'gift' },
 ) {
   const tier = tierFor(e.amountCents);
   const session = await pool.query<{ id: number }>(
     'SELECT id FROM stream_sessions WHERE stream_key=$1 ORDER BY started_at DESC LIMIT 1',
     [streamKey]
   );
+  // Stripe retries deliveries; the unique stripe_ref makes a repeat a no-op.
+  const sessionId = session.rows[0]?.id ?? null;
   const { rows } = await pool.query<{ id: number; created_at: Date }>(
-    `INSERT INTO golden_wall_entries (user_id, display_name, stream_id, stream_key, amount_cents, message, entry_type, tier)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id, created_at`,
-    [e.userId, e.displayName, session.rows[0]?.id ?? null, streamKey, e.amountCents, e.message, e.entryType, tier]
+    `INSERT INTO golden_wall_entries (stripe_ref, user_id, display_name, stream_id, stream_key, amount_cents, message, entry_type, tier)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+     ON CONFLICT (stripe_ref) DO NOTHING
+     RETURNING id, created_at`,
+    [e.stripeRef, e.userId, e.displayName, sessionId, streamKey, e.amountCents, e.message, e.entryType, tier]
   );
+  if (!rows.length) return null;
   const payload = {
     id: rows[0].id,
     user: `@${e.displayName ?? 'supporter'}`,
@@ -160,7 +165,8 @@ async function recordWallEntry(
     tier,
     ts: rows[0].created_at,
   };
-  app.get('io')?.to(`stream:${streamKey}`).emit('golden_wall:entry', payload);
+  const rooms = sessionId ? [`stream:${streamKey}`, `stream:${sessionId}`] : [`stream:${streamKey}`];
+  app.get('io')?.to(rooms).emit('golden_wall:entry', payload);
   return payload;
 }
 
@@ -194,19 +200,25 @@ router.post('/webhook', async (req: Request, res: Response, _next: NextFunction)
           [pi.metadata.receiverId]
         );
         const streamKey = keyRow.rows[0]?.key_value;
-        if (streamKey) {
-          await recordWallEntry(req.app, streamKey, {
-            userId: pi.metadata.senderId || null,
-            displayName: null,
-            amountCents: pi.amount,
-            message: pi.metadata.message || null,
-            entryType: 'tip',
-          });
-          req.app.get('io')?.to(`stream:${streamKey}`).emit('tip:received', {
+        const recorded = streamKey
+          ? await recordWallEntry(req.app, streamKey, {
+              stripeRef: pi.id,
+              userId: pi.metadata.senderId || null,
+              displayName: null,
+              amountCents: pi.amount,
+              message: pi.metadata.message || null,
+              entryType: 'tip',
+            })
+          : null;
+        if (recorded || !streamKey) {
+          const rooms = [`user:${pi.metadata.receiverId}`, ...(streamKey ? [`stream:${streamKey}`] : [])];
+          req.app.get('io')?.to(rooms).emit('tip:received', {
             amount: pi.amount / 100,
             receiverId: pi.metadata.receiverId,
             message: pi.metadata.message,
           });
+        }
+        if (recorded && streamKey) {
           autoTriggerAura(req.app, streamKey, 'tip_received', `$${(pi.amount / 100).toFixed(2)}`).catch(() => {});
         }
       }
@@ -218,22 +230,35 @@ router.post('/webhook', async (req: Request, res: Response, _next: NextFunction)
       if (md.kind === 'gift' && cs.payment_status === 'paid' && md.streamKey) {
         const amountCents = cs.amount_total ?? parseInt(md.amountCents ?? '0', 10);
         const payload = await recordWallEntry(req.app, md.streamKey, {
+          stripeRef: cs.id,
           userId: null,
           displayName: md.displayName ?? 'Anonymous',
           amountCents,
           message: `${md.giftName} from ${md.displayName}`,
           entryType: 'gift',
         });
-        req.app.get('io')?.to(`stream:${md.streamKey}`).emit('gift:received', { ...payload, giftName: md.giftName });
-        autoTriggerAura(req.app, md.streamKey, 'gift_received', `${md.giftName} from ${md.displayName}`).catch(() => {});
+        if (payload) {
+          req.app.get('io')?.to(`stream:${md.streamKey}`).emit('gift:received', { ...payload, giftName: md.giftName });
+          autoTriggerAura(req.app, md.streamKey, 'gift_received', `${md.giftName} from ${md.displayName}`).catch(() => {});
+        }
       }
       if (md.kind === 'viewer_sub' && md.creatorUserId && md.viewerUserId && md.tier) {
         const subId = typeof cs.subscription === 'string' ? cs.subscription : cs.subscription?.id ?? null;
+        const existing = await pool.query<{ stripe_sub_id: string | null }>(
+          'SELECT stripe_sub_id FROM viewer_subscriptions WHERE creator_user_id=$1 AND viewer_user_id=$2 AND active=true',
+          [md.creatorUserId, md.viewerUserId]
+        );
+        const current = existing.rows[0]?.stripe_sub_id;
+        if (current && subId && current !== subId) {
+          // A second checkout completed for a creator the viewer already supports: stop the duplicate.
+          await getStripe().subscriptions.cancel(subId);
+          return res.json({ received: true, duplicate: true });
+        }
         await pool.query(
           `INSERT INTO viewer_subscriptions (creator_user_id, viewer_user_id, tier, amount_cents, stripe_sub_id, active)
            VALUES ($1,$2,$3,$4,$5,true)
            ON CONFLICT (creator_user_id, viewer_user_id)
-           DO UPDATE SET tier=$3, amount_cents=$4, stripe_sub_id=$5, active=true, updated_at=NOW()`,
+           DO UPDATE SET tier=$3, amount_cents=$4, stripe_sub_id=$5, active=true, pending_checkout_id=NULL, updated_at=NOW()`,
           [md.creatorUserId, md.viewerUserId, md.tier, parseInt(md.amountCents ?? '0', 10), subId]
         );
       }

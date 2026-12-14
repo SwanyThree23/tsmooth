@@ -32,6 +32,13 @@ class SocketService {
     return this.socket;
   }
 
+  // Reconnects the same socket so the handshake carries the current token and existing listeners survive.
+  reauth() {
+    if (!this.socket) return;
+    this.socket.disconnect();
+    this.socket.connect();
+  }
+
   disconnect() {
     if (this.socket) {
       this.socket.disconnect();
