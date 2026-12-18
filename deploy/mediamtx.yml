@@ -24,10 +24,12 @@ rtmp: yes
 rtmpAddress: :1935
 rtmpEncryption: "no"
 
-# WebRTC: signalling stays on localhost (reached only through /api/whip); media uses UDP 8189 (open it in the firewall)
+# WebRTC: signalling stays on localhost (reached only through /api/whip); media uses UDP/TCP 8189 (open both in the firewall)
 webrtc: yes
 webrtcAddress: 127.0.0.1:8889
 webrtcLocalUDPAddress: :8189
+# ICE over TCP as a fallback for networks that block UDP (open TCP 8189 too)
+webrtcLocalTCPAddress: :8189
 
 # Internal RTSP for the AAC→Opus transcoder
 rtsp: yes
@@ -44,3 +46,7 @@ paths:
     runOnReadyRestart: yes
     runOnNotReady: /opt/tsmooth/deploy/mtx-hook.sh notready
   "~^watch/[A-Za-z0-9_-]+$":
+  # Guest panels: published and read only through the API (/api/whip/stage, /api/whip/whep-stage)
+  "~^stage/[A-Za-z0-9_-]+/[0-9a-f-]+$":
+    runOnReady: /opt/tsmooth/deploy/mtx-hook.sh stage-ready
+    runOnNotReady: /opt/tsmooth/deploy/mtx-hook.sh stage-notready

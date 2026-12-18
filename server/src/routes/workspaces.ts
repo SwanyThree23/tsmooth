@@ -35,7 +35,9 @@ function slugify(name: string): string {
 
 // POST /api/workspaces — create workspace, auto-add owner
 router.post('/', authenticate, async (req: AuthRequest, res: Response) => {
-  const { name, plan } = req.body as { name: string; plan?: string };
+  // Plans come from billing or an admin, never from the client creating the workspace.
+  const { name } = req.body as { name: string };
+  const plan = 'free';
   if (!name?.trim()) {
     res.status(400).json({ error: 'name is required' });
     return;
@@ -56,7 +58,7 @@ router.post('/', authenticate, async (req: AuthRequest, res: Response) => {
       `INSERT INTO workspaces (slug, name, plan, owner_id)
        VALUES ($1, $2, $3, $4)
        RETURNING *`,
-      [slug, name.trim(), plan ?? 'free', req.user!.id]
+      [slug, name.trim(), plan, req.user!.id]
     );
     const ws = rows[0];
     await client.query(

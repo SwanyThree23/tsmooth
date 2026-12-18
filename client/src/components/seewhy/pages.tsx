@@ -7,6 +7,9 @@ import { useViewers } from './state';
 import Chat from './Chat';
 import { useApp } from './context';
 import AgeGate from '../AgeGate';
+import { StageView } from './stage/StageView';
+import { StageHostControls, setStageFocus } from './stage/StageHostControls';
+import { useStageRoster } from './stage/useStageRoom';
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // TOP NAV
@@ -355,43 +358,11 @@ export function WatchPartyPage() {
 // ═══════════════════════════════════════════════════════════════════════════════
 // 20-PERSON PANEL
 // ═══════════════════════════════════════════════════════════════════════════════
-const GUEST_COLORS_P = [C.gold,C.emerald,C.sky,C.violet,C.rose,C.amber,C.cyan,C.lime,C.crimson,C.ghost];
-type Guest = { id:number; name:string; role:string; muted:boolean; cam:boolean; speaking:boolean; bitrate:number; latency:number; audioLevel:number; status:'on_stage'|'backstage'; volume:number; };
 
 
-type GreenGuest = { id:number|string; name:string; waiting:boolean; joinedAt:number; latency:number; hasRaised:boolean; };
-type StageRequest = { id:string; name:string; topic:string; requestedAt:number; };
 
-type LayoutMode = 'grid'|'spotlight'|'cinema'|'pip';
-type SceneMode = 'solo'|'interview'|'panel'|'cinema';
-
-function SignalBars({ bitrate }: { bitrate: number }) {
-  const bars = bitrate > 700 ? 4 : bitrate > 450 ? 3 : bitrate > 200 ? 2 : bitrate > 0 ? 1 : 0;
-  const color = bars >= 3 ? C.emerald : bars >= 2 ? C.amber : C.crimson;
-  return (
-    <div style={{ display:'flex', alignItems:'flex-end', gap:1.5, height:12 }}>
-      {[1,2,3,4].map(b => (
-        <div key={b} style={{ width:3, height:3+(b*2), borderRadius:1, background:b<=bars?color:`${C.ghost}44` }} />
-      ))}
-    </div>
-  );
-}
 
 function fmt(s: number) { const m=Math.floor(s/60); return `${String(m).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`; }
-
-function MiniAudioMeter({ level }: { level: number }) {
-  const bars = 8;
-  return (
-    <div style={{ display:'flex', gap:1.5, alignItems:'flex-end', height:14 }}>
-      {Array.from({ length: bars }, (_, i) => {
-        const threshold = (i + 1) / bars;
-        const active = level > threshold;
-        const color = i < 4 ? C.emerald : i < 7 ? C.amber : C.crimson;
-        return <div key={i} style={{ width:4, height:3+i*1.3, background:active?color:`${C.ghost}33`, borderRadius:1, transition:'background .08s' }} />;
-      })}
-    </div>
-  );
-}
 
 const SHARE_PLATFORMS = [
   { name:'Instagram', icon:'📸', color:'#E1306C', url:(u:string) => `https://www.instagram.com/share?url=${encodeURIComponent(u)}` },
@@ -418,31 +389,29 @@ const BACKDROPS = [
 export function PanelPage({ isLive }: { isLive:boolean }) {
   const [hostVerified, setHostVerified] = useState(false);
   const [hostDenied, setHostDenied] = useState(false);
-  const [guests, setGuests] = useState<Guest[]>([]);
-  const [layout, setLayout] = useState<LayoutMode>('grid');
-  const [scene, setScene] = useState<SceneMode>('panel');
-  const [spotlight, setSpotlight] = useState(1);
-  const [expandedId, setExpandedId] = useState<number|null>(null);
-  const [audioMode, setAudioMode] = useState(false);
   const [isPrivate, setIsPrivate] = useState(false);
   const [showShare, setShowShare] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
-  const [guestName, setGuestName] = useState('');
   const [onAirSecs, setOnAirSecs] = useState(0);
-  const [greenRoom, setGreenRoom] = useState<GreenGuest[]>([]);
   const [bitrateSim, setBitrateSim] = useState(5200);
   const [rtmpLive, setRtmpLive] = useState(false);
-  const [tick, setTick] = useState(0);
-  const [stageRequests, setStageRequests] = useState<StageRequest[]>([]);
   const [copyLabel, setCopyLabel] = useState('📋 Copy Link');
-  const [panelLimit, setPanelLimit] = useState(9); // default generous; real value loaded from /api/tiers/me
-  const [portraitMode, setPortraitMode] = useState(false);
-  const [marsMode, setMarsMode] = useState(false);
-  const cycleAspect = () => {
-    if (!portraitMode && !marsMode) { setPortraitMode(true); setMarsMode(false); }
-    else if (portraitMode && !marsMode) { setPortraitMode(false); setMarsMode(true); }
-    else { setPortraitMode(false); setMarsMode(false); }
-  };
+  const [stageKey, setStageKey] = useState<string | null>(null);
+  const { roster: stageRoster } = useStageRoster(stageKey ?? undefined);
+
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    if (!token) return;
+    fetch('/api/stream-key', { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.json())
+      .then((d: { success?: boolean; data?: { key: string } }) => {
+        if (d.success && d.data) {
+          setStageKey(d.data.key);
+          try { localStorage.setItem('sw-stream-key', d.data.key); } catch { /* storage blocked */ }
+        }
+      })
+      .catch(() => {});
+  }, []);
   const [activeBackdrop, setActiveBackdrop] = useState<string | null>(() => {
     try { return localStorage.getItem('sw-active-backdrop'); } catch { return null; }
   });
@@ -467,42 +436,6 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
   };
   const viewers = useViewers();
   const shareUrl = (() => { try { const k = localStorage.getItem('sw-stream-key'); return k ? `https://seewhylive.online/watch/${k}` : 'https://seewhylive.online'; } catch { return 'https://seewhylive.online'; } })();
-
-  // Fetch tier limits
-  useEffect(() => {
-    const token = localStorage.getItem('token');
-    if (!token) return;
-    fetch('/api/tiers/me', { headers: { Authorization: `Bearer ${token}` } })
-      .then(r => r.ok ? r.json() : null)
-      .then(json => { if (json?.data?.panelLimit) setPanelLimit(json.data.panelLimit as number); })
-      .catch(() => { /* use default */ });
-  }, []);
-
-  // Load roster from API on mount and when going live
-  const loadRoster = useCallback(async () => {
-    const token = localStorage.getItem('token');
-    const key = localStorage.getItem('sw-stream-key');
-    if (!token || !key) return;
-    try {
-      const res = await fetch(`/api/stage/roster?streamKey=${encodeURIComponent(key)}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!res.ok) return;
-      const { data } = await res.json();
-      setGuests((data.onStage ?? []).map((p: { id: string; name: string; role: string }) => ({
-        id: p.id.slice(0, 8).split('').reduce((a: number, c: string) => a + c.charCodeAt(0), 0),
-        name: p.name, role: p.role, muted: false, cam: true, speaking: false, bitrate: 480, latency: 70, audioLevel: 0,
-        status: 'on_stage', volume: 100,
-      })));
-      setGreenRoom((data.waiting ?? []).map((p: { id: string; name: string }) => ({ id: p.id, name: p.name, waiting: true, joinedAt: Date.now(), latency: 0, hasRaised: false })));
-    } catch { /* fall back to local state */ }
-  }, []);
-
-  useEffect(() => { loadRoster(); }, [loadRoster]);
-  useEffect(() => { if (isLive) loadRoster(); }, [isLive, loadRoster]);
-
-  // Tick every 2s to refresh green room join-time display
-  useEffect(() => { const iv = setInterval(() => setTick(t => t + 1), 2000); return () => clearInterval(iv); }, []);
 
   // Load Q&A, active poll, and listen for real-time stage/raid/qa/poll events
   useEffect(() => {
@@ -535,9 +468,6 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
 
     const socket = socketService.connect();
     socket.emit('room:join', `stream:${key}`);
-    const onRequest = (e: { name: string; topic: string; requestId: string }) => {
-      setStageRequests(r => [...r, { id: e.requestId || Date.now().toString(), name: e.name, topic: e.topic || 'Wants to join stage', requestedAt: Date.now() }]);
-    };
     const onRaidIn = (e: { from: string; viewerCount: number; message: string | null; ts: string }) => {
       setIncomingRaids(rs => [e, ...rs].slice(0, 5));
     };
@@ -547,12 +477,10 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
     const onPollVote = (e: { optionIdx: number }) => {
       setPollVotes(vs => vs.map((v, i) => i === e.optionIdx ? v + 1 : v));
     };
-    socketService.on('stage:request', onRequest);
     socketService.on('raid:incoming', onRaidIn);
     socketService.on('qa:new', onQaNew);
     socketService.on('poll:vote', onPollVote);
     return () => {
-      socketService.off('stage:request', onRequest);
       socketService.off('raid:incoming', onRaidIn);
       socketService.off('qa:new', onQaNew);
       socketService.off('poll:vote', onPollVote);
@@ -596,19 +524,7 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
     return () => clearInterval(iv);
   }, []);
 
-  // Tick every 2s to refresh green room join-time display
-  useEffect(() => { const iv = setInterval(() => setTick(t => t + 1), 2000); return () => clearInterval(iv); }, []);
 
-  useEffect(() => {
-    const iv = setInterval(() => {
-      setGuests(gs => gs.map(g => ({
-        ...g,
-        speaking: g.cam && !g.muted && Math.random() > 0.75,
-        audioLevel: g.cam && !g.muted ? Math.random() * 0.7 + 0.05 : 0,
-      })));
-    }, 2500);
-    return () => clearInterval(iv);
-  }, []);
 
   useEffect(() => {
     if (!isLive) return;
@@ -616,30 +532,6 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
     return () => clearInterval(iv);
   }, [isLive]);
 
-  const toggle = (id: number, field: 'muted'|'cam') => setGuests(gs => gs.map(g => g.id===id?{...g,[field]:!g[field]}:g));
-  const kick = (id: number) => {
-    setGuests(gs => gs.filter(g => g.id!==id));
-    const token = localStorage.getItem('token');
-    if (token) fetch(`/api/stage/dismiss/${id}`, { method:'POST', headers:{ Authorization:`Bearer ${token}` } }).catch(()=>{});
-  };
-  const toggleBackstage = (id: number) => setGuests(gs => gs.map(g => g.id===id?{...g,status:g.status==='backstage'?'on_stage' as const:'backstage' as const}:g));
-  const setVolume = (id: number, vol: number) => setGuests(gs => gs.map(g => g.id===id?{...g,volume:vol}:g));
-  const addGuest = () => { if (!guestName.trim()||guests.length>=panelLimit) return; setGuests(gs => [...gs,{id:Date.now(),name:guestName,role:'GUEST',muted:false,cam:true,speaking:false,bitrate:450,latency:80,audioLevel:0,status:'on_stage' as const,volume:100}]); setGuestName(''); };
-  const promoteFromGreen = (id: number | string) => {
-    const gr = greenRoom.find(g => String(g.id) === String(id));
-    if (!gr) return;
-    setGuests(gs => [...gs,{id: typeof id==='number'?id:Date.now(),name:gr.name,role:'GUEST',muted:false,cam:true,speaking:false,bitrate:480,latency:70,audioLevel:0,status:'on_stage' as const,volume:100}]);
-    setGreenRoom(r=>r.filter(g=>String(g.id)!==String(id)));
-    const token = localStorage.getItem('token');
-    if (token) fetch(`/api/stage/promote/${id}`, { method:'POST', headers:{ Authorization:`Bearer ${token}` } }).catch(()=>{});
-  };
-
-  const stageGuests = scene==='solo'?guests.slice(0,1):scene==='interview'?guests.slice(0,2):guests;
-  // Sort so expanded tile always renders first (Bigo-style full-width spotlight)
-  const sortedGuests = expandedId !== null
-    ? [...stageGuests].sort((a, b) => a.id === expandedId ? -1 : b.id === expandedId ? 1 : 0)
-    : stageGuests;
-  const cols = layout==='cinema'?'1fr':layout==='pip'?'1fr':expandedId!==null?'repeat(3,1fr)':'repeat(auto-fill,minmax(220px,1fr))';
 
   if (!hostVerified) {
     return hostDenied ? (
@@ -658,7 +550,7 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
       <div>
         {/* Stats bar */}
         <div style={{ display:'flex', gap:16, marginBottom:14, padding:'10px 14px', background:C.bg2, borderRadius:10, border:`1px solid ${C.border}` }}>
-          {[['STAGE BITRATE', `${(bitrateSim/1000).toFixed(1)} Mbps`, C.sky],['AVG PACKET LOSS','0.6%',C.emerald],['ACTIVE SOURCES',String(guests.filter(g=>g.cam).length),C.gold],['ON-AIR TIME', isLive?fmt(onAirSecs):'--:--', isLive?C.crimson:C.dim]].map(([lbl,val,col])=>(
+          {[['STAGE BITRATE', `${(bitrateSim/1000).toFixed(1)} Mbps`, C.sky],['AVG PACKET LOSS','0.6%',C.emerald],['ACTIVE SOURCES',String(1 + stageRoster.onStage.filter(m => m.publishing).length),C.gold],['ON-AIR TIME', isLive?fmt(onAirSecs):'--:--', isLive?C.crimson:C.dim]].map(([lbl,val,col])=>(
             <div key={lbl} style={{ flex:1, minWidth:0 }}>
               <div style={{ fontSize:11, color:C.dim, fontFamily:"'IBM Plex Mono'", letterSpacing:'.1em', textTransform:'uppercase', marginBottom:2 }}>{lbl}</div>
               <div style={{ fontFamily:"'Orbitron'", fontSize:14, fontWeight:700, color:col as string }}>{val}</div>
@@ -677,102 +569,28 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
               <span style={{ fontSize:10, color:C.emerald, fontWeight:700 }}>Backdrop synced to viewers</span>
             </div>
           )}
-          <button onClick={() => setAudioMode(a => !a)} aria-label={audioMode ? 'Disable audio-only mode' : 'Enable audio-only mode'} style={{ background:audioMode?`${C.amber}22`:'transparent', border:`1px solid ${audioMode?C.amber:C.border}`, color:audioMode?C.amber:C.ghost, borderRadius:7, padding:'0 10px', fontSize:12, cursor:'pointer', minHeight:44 }} title="Audio-only room">🎙 {audioMode?'AUDIO':'CAM'}</button>
           <button onClick={() => setIsPrivate(p => !p)} aria-label={isPrivate ? 'Make public' : 'Make private'} style={{ background:isPrivate?`${C.crimson}22`:'transparent', border:`1px solid ${isPrivate?C.crimson:C.border}`, color:isPrivate?C.crimson:C.ghost, borderRadius:7, padding:'0 10px', fontSize:12, cursor:'pointer', minHeight:44 }} title="Private room">{isPrivate?'🔒':'🔓'}</button>
           <Btn variant="ghost" size="sm" onClick={() => { navigator.clipboard.writeText(window.location.href); setCopyLabel('✓ Copied'); setTimeout(()=>setCopyLabel('📋 Copy Link'), 1500); }}>{copyLabel}</Btn>
           <Btn variant="gold" size="sm" onClick={() => setShowShare(true)}>📤 SHARE</Btn>
         </div>
 
-        {/* Layout + Scene tabs */}
-        <div style={{ display:'flex', gap:6, marginBottom:14, flexWrap:'wrap' }}>
-          <div style={{ display:'flex', gap:4, padding:'4px', background:C.bg2, borderRadius:8, border:`1px solid ${C.border}` }}>
-            {(['grid','spotlight','cinema','pip'] as const).map(l => (
-              <button key={l} onClick={() => setLayout(l)} aria-label={`Layout: ${l}`} aria-pressed={layout===l} style={{ background:layout===l?C.goldSoft:'transparent', border:`1px solid ${layout===l?C.goldDim:'transparent'}`, color:layout===l?C.gold:C.ghost, borderRadius:5, padding:'0 10px', fontSize:11, fontFamily:"'IBM Plex Mono'", fontWeight:700, cursor:'pointer', textTransform:'uppercase', letterSpacing:'.06em', minHeight:44 }}>{l}</button>
-            ))}
-          </div>
-          <div style={{ display:'flex', gap:4, padding:'4px', background:C.bg2, borderRadius:8, border:`1px solid ${C.border}` }}>
-            {(['solo','interview','panel','cinema'] as const).map(s => (
-              <button key={s} onClick={() => setScene(s)} aria-label={`Scene: ${s}`} aria-pressed={scene===s} style={{ background:scene===s?`${C.violet}22`:'transparent', border:`1px solid ${scene===s?C.violet:'transparent'}`, color:scene===s?C.violet:C.ghost, borderRadius:5, padding:'0 10px', fontSize:11, fontFamily:"'IBM Plex Mono'", fontWeight:700, cursor:'pointer', textTransform:'uppercase', letterSpacing:'.06em', minHeight:44 }}>{s}</button>
-            ))}
-          </div>
-          <button onClick={cycleAspect} title="Cycle aspect ratio: 16:9 → 9:16 → MARS dual" style={{ background:marsMode?`${C.crimson}22`:portraitMode?`${C.amber}22`:C.bg2, border:`1px solid ${marsMode?C.crimson:portraitMode?C.amber:C.border}`, color:marsMode?C.crimson:portraitMode?C.amber:C.ghost, borderRadius:8, padding:'0 12px', fontSize:12, fontFamily:"'IBM Plex Mono'", fontWeight:700, cursor:'pointer', display:'flex', alignItems:'center', gap:6, minHeight:44 }}>
-            {marsMode ? '🔴 MARS' : portraitMode ? '📱 9:16' : '🖥 16:9'}
-          </button>
-        </div>
+        <div style={{ fontSize:10, color:C.dim, marginBottom:10 }}>Click a panel to spotlight it for everyone watching. Guests join from the invite link below.</div>
 
-        {/* Stage grid */}
-        <div style={{ position:'relative', display:'grid', gridTemplateColumns:cols, gap:layout==='cinema'?0:8 }}>
-          {sortedGuests.map((g, idx) => {
-            const col = GUEST_COLORS_P[g.id % GUEST_COLORS_P.length];
-            const isBig = layout==='pip' && idx===0;
-            const isExpanded = expandedId === g.id && layout !== 'cinema' && layout !== 'pip';
-            const isHost = g.role === 'HOST';
-            const toggleExpand = () => { setSpotlight(g.id); setExpandedId(e => e === g.id ? null : g.id); };
-            return (
-              <div key={g.id} className="sw-guest-tile" onClick={toggleExpand} style={{ position:'relative', background:audioMode?`${col}08`:g.cam?`${col}12`:C.bg2, border:`2px solid ${isHost?C.gold:g.speaking?C.emerald:isExpanded?C.gold:spotlight===g.id?C.goldDim:C.border}`, borderRadius:layout==='cinema'?0:10, overflow:'hidden', aspectRatio:isExpanded?'21/9':portraitMode?'9/16':'16/9', animation:g.speaking?'speak 1.5s ease infinite':isExpanded?'goldWall .3s ease':undefined, cursor:'pointer', zIndex:isBig||isExpanded?2:1, gridColumn:isBig?'1/-1':isExpanded?'1/-1':undefined, opacity:g.status==='backstage'?0.4:1, boxShadow:isHost?`0 0 18px ${C.goldGlow}`:undefined, transition:'all .25s' }}>
-                <div style={{ width:'100%', height:'100%', display:'flex', alignItems:'center', justifyContent:'center', flexDirection:'column', gap:6 }}>
-                  {audioMode ? (
-                    // Audio-only mode: show waveform bars instead of camera
-                    <div style={{ display:'flex', flexDirection:'column', alignItems:'center', gap:8 }}>
-                      <div style={{ display:'flex', gap:3, alignItems:'flex-end', height:40 }}>
-                        {Array.from({ length: 12 }, (_, i) => {
-                          const active = g.audioLevel > (i + 1) / 12;
-                          const h = 4 + i * 3;
-                          return <div key={i} style={{ width:4, height:active?h:4, background:active?col:`${col}33`, borderRadius:2, transition:'height .1s' }} />;
-                        })}
-                      </div>
-                      <div style={{ width:isExpanded?60:40, height:isExpanded?60:40, borderRadius:'50%', background:`${col}22`, border:`2px solid ${col}`, display:'flex', alignItems:'center', justifyContent:'center', fontSize:isExpanded?24:16, fontWeight:700, color:col }}>{g.name[0]}</div>
-                    </div>
-                  ) : g.cam ? (
-                    <div style={{ width:isBig||isExpanded?80:44, height:isBig||isExpanded?80:44, borderRadius:'50%', background:col, display:'flex', alignItems:'center', justifyContent:'center', fontSize:isBig||isExpanded?28:18, fontWeight:700, color:C.bg0 }}>{g.name[0]}</div>
-                  ) : (
-                    <div style={{ textAlign:'center' }}><div style={{ fontSize:20, opacity:0.3 }}>📷</div></div>
-                  )}
-                </div>
-                <div style={{ position:'absolute', bottom:0, left:0, right:0, background:'linear-gradient(transparent,rgba(0,0,0,.85))', padding:'14px 10px 8px' }}>
-                  <div style={{ display:'flex', alignItems:'center', gap:5 }}>
-                    <span style={{ fontSize:11, fontWeight:700, color:col, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', flex:1 }}>{g.name}</span>
-                    <Badge color={g.role==='HOST'?C.gold:C.ghost} style={{ fontSize:9, padding:'1px 5px' }}>{g.role}</Badge>
-                    <SignalBars bitrate={g.bitrate} />
-                  </div>
-                  {g.cam && <div style={{ fontFamily:"'IBM Plex Mono'", fontSize:11, color:C.dim }}>{g.bitrate}kb/s · {g.latency}ms</div>}
-                  {g.cam && !g.muted && <div style={{ marginTop:3 }}><MiniAudioMeter level={g.audioLevel} /></div>}
-                </div>
-                {g.status==='backstage' && <div style={{ position:'absolute', top:6, left:6, background:'rgba(0,0,0,.7)', borderRadius:5, padding:'2px 7px', fontSize:9, fontWeight:700, color:'#a78bfa', letterSpacing:'.08em' }}>BACKSTAGE</div>}
-                {isHost && (
-                  <div style={{ position:'absolute', inset:0, pointerEvents:'none', zIndex:2 }}>
-                    <div style={{ position:'absolute', top:5, left:5, width:14, height:14, borderTop:`2px solid ${C.gold}`, borderLeft:`2px solid ${C.gold}`, borderRadius:'2px 0 0 0' }} />
-                    <div style={{ position:'absolute', top:5, right:5, width:14, height:14, borderTop:`2px solid ${C.gold}`, borderRight:`2px solid ${C.gold}`, borderRadius:'0 2px 0 0' }} />
-                    <div style={{ position:'absolute', bottom:5, left:5, width:14, height:14, borderBottom:`2px solid ${C.gold}`, borderLeft:`2px solid ${C.gold}`, borderRadius:'0 0 0 2px' }} />
-                    <div style={{ position:'absolute', bottom:5, right:5, width:14, height:14, borderBottom:`2px solid ${C.gold}`, borderRight:`2px solid ${C.gold}`, borderRadius:'0 0 2px 0' }} />
-                  </div>
-                )}
-                <div className="sw-guest-actions" style={{ position:'absolute', inset:0, background:'rgba(0,0,0,.72)', display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', gap:6, opacity:0, transition:'opacity .18s' }}>
-                  <div style={{ display:'flex', gap:5 }}>
-                    <button onClick={e => { e.stopPropagation(); toggle(g.id,'muted'); }} aria-label={g.muted?`Unmute ${g.name}`:`Mute ${g.name}`} style={{ background:g.muted?`${C.crimson}33`:C.bg3, border:`1px solid ${g.muted?C.crimson:C.border}`, color:g.muted?C.crimson:C.ghost, borderRadius:6, padding:'0 10px', cursor:'pointer', fontSize:13, minHeight:44, minWidth:44 }}>{g.muted?'🔇':'🎙'}</button>
-                    <button onClick={e => { e.stopPropagation(); toggleBackstage(g.id); }} aria-label={`${g.status==='backstage'?'Bring on stage':'Send backstage'} ${g.name}`} style={{ background:`${C.violet}22`, border:`1px solid ${C.violet}44`, color:C.violet, borderRadius:6, padding:'0 8px', cursor:'pointer', fontSize:13, minHeight:44, minWidth:44 }}>🎭</button>
-                    <button onClick={e => { e.stopPropagation(); kick(g.id); }} aria-label={`Remove ${g.name}`} style={{ background:`${C.crimson}22`, border:`1px solid ${C.crimson}44`, color:C.crimson, borderRadius:6, padding:'0 10px', cursor:'pointer', fontSize:13, minHeight:44, minWidth:44 }}>✕</button>
-                  </div>
-                  <div onClick={e => e.stopPropagation()} style={{ display:'flex', alignItems:'center', gap:6, width:'80%' }}>
-                    <span style={{ fontSize:10, color:C.dim, whiteSpace:'nowrap' }}>Vol</span>
-                    <input type="range" min="0" max="100" value={g.volume} onChange={e => setVolume(g.id, Number(e.target.value))} style={{ flex:1, accentColor:C.gold }} />
-                    <span style={{ fontSize:10, color:C.ghost, minWidth:24, textAlign:'right' }}>{g.volume}</span>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-          {/* PiP floating tiles */}
-          {layout==='pip' && stageGuests.slice(1).map((g, i) => {
-            const col = GUEST_COLORS_P[g.id % GUEST_COLORS_P.length];
-            return (
-              <div key={`pip-${g.id}`} style={{ position:'absolute', bottom:12, right:12+(i*90), width:80, height:50, background:`${col}22`, border:`2px solid ${g.speaking?C.emerald:col}66`, borderRadius:7, display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer', zIndex:10 }} onClick={() => setSpotlight(g.id)}>
-                <div style={{ fontSize:16, fontWeight:700, color:col }}>{g.name[0]}</div>
-              </div>
-            );
-          })}
-          {Array(Math.max(0,4-stageGuests.length)).fill(null).map((_,i) => <div key={`e${i}`} style={{ aspectRatio:portraitMode?'9/16':'16/9', background:C.bg2, border:`1px dashed ${C.border}`, borderRadius:10, display:'flex', alignItems:'center', justifyContent:'center', color:C.muted, fontSize:24 }}>+</div>)}
-        </div>
+        {/* Stage grid: real panels from the server roster (host broadcast + publishing guests) */}
+        {stageKey ? (
+          <StageView
+            streamKey={stageKey}
+            roster={stageRoster}
+            hostLabel="You"
+            hostIsSelf
+            muted={false}
+            onSelect={id => { setStageFocus(stageKey, id === 'host' || stageRoster.focusId === id ? null : id).catch(() => {}); }}
+          />
+        ) : (
+          <div style={{ aspectRatio:'16/9', background:C.bg2, border:`1px solid ${C.border}`, borderRadius:12, display:'flex', alignItems:'center', justifyContent:'center', color:C.dim, fontSize:12 }}>
+            Loading your stage…
+          </div>
+        )}
 
         {/* Backdrop picker strip */}
         <div style={{ marginTop:10, padding:'10px 12px', background:C.bg2, borderRadius:10, border:`1px solid ${C.border}` }}>
@@ -800,92 +618,11 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
           </div>
         </div>
 
-        {/* MARS dual-output portrait preview */}
-        {marsMode && (
-          <div style={{ marginTop:12 }}>
-            <div style={{ display:'flex', alignItems:'center', gap:8, marginBottom:8 }}>
-              <div style={{ background:`${C.crimson}18`, border:`1px solid ${C.crimson}44`, borderRadius:8, padding:'4px 12px', fontSize:10, color:C.crimson, fontFamily:"'IBM Plex Mono'", fontWeight:700, display:'flex', alignItems:'center', gap:6 }}>
-                <LiveDot size={5} />MARS — PORTRAIT OUTPUT · 9:16
-              </div>
-              <div style={{ fontSize:10, color:C.dim }}>Broadcasting landscape + portrait simultaneously</div>
-            </div>
-            <div style={{ display:'grid', gridTemplateColumns:`repeat(${Math.min(stageGuests.length,4)},1fr)`, gap:6 }}>
-              {stageGuests.slice(0,4).map(g => {
-                const col = GUEST_COLORS_P[g.id % GUEST_COLORS_P.length];
-                return (
-                  <div key={`mars${g.id}`} style={{ aspectRatio:'9/16', background:g.cam?`${col}12`:C.bg2, border:`2px solid ${g.role==='HOST'?C.gold:col}44`, borderRadius:10, overflow:'hidden', display:'flex', alignItems:'center', justifyContent:'center', flexDirection:'column', gap:4, opacity:0.85 }}>
-                    <div style={{ width:28, height:28, borderRadius:'50%', background:col, display:'flex', alignItems:'center', justifyContent:'center', fontSize:11, fontWeight:800, color:'#000' }}>{g.name[0]}</div>
-                    <div style={{ fontSize:9, color:C.ghost, fontFamily:"'IBM Plex Mono'", fontWeight:700 }}>{g.name.slice(0,8)}</div>
-                    <div style={{ fontSize:8, color:C.dim }}>9:16</div>
-                  </div>
-                );
-              })}
-            </div>
+        {stageKey && (
+          <div style={{ marginTop:14 }}>
+            <StageHostControls streamKey={stageKey} roster={stageRoster} />
           </div>
         )}
-
-        {/* Green room */}
-        {greenRoom.length > 0 && (
-          <Card style={{ marginTop:14, padding:12 }}>
-            <div style={{ display:'flex', alignItems:'center', gap:8, marginBottom:8 }}>
-              <Lbl>GREEN ROOM</Lbl>
-              <Badge color={C.emerald}>{greenRoom.length} waiting</Badge>
-            </div>
-            {greenRoom.map(g => {
-              const latColor = g.latency < 80 ? C.emerald : g.latency < 160 ? C.amber : C.crimson;
-              const joinSecs = Math.floor((Date.now() - g.joinedAt) / 1000);
-              void tick; // force re-render via tick dependency
-              return (
-                <div key={String(g.id)} style={{ display:'flex', alignItems:'center', gap:8, padding:'8px 0', borderBottom:`1px solid ${C.border}` }}>
-                  <div style={{ position:'relative', width:28, height:28, borderRadius:'50%', background:C.emerald, display:'flex', alignItems:'center', justifyContent:'center', fontSize:11, fontWeight:700, color:C.bg0, flexShrink:0 }}>
-                    {g.name[0]}
-                    {g.hasRaised && <div style={{ position:'absolute', top:-3, right:-3, width:10, height:10, borderRadius:'50%', background:C.amber, animation:'speak 1.5s ease infinite' }} />}
-                  </div>
-                  <div style={{ flex:1, minWidth:0 }}>
-                    <div style={{ fontSize:12, color:C.snow, fontWeight:600 }}>{g.hasRaised ? '✋ ' : ''}{g.name}</div>
-                    <div style={{ fontSize:10, color:C.dim }}>{joinSecs < 60 ? `${joinSecs}s ago` : `${Math.floor(joinSecs/60)}m ago`} · <span style={{ color:latColor }}>{g.latency}ms</span></div>
-                  </div>
-                  <Btn size="sm" variant={g.hasRaised?'gold':'emerald'} onClick={() => promoteFromGreen(String(g.id))}>{g.hasRaised?'✋ Bring on Stage':'Bring on Stage'}</Btn>
-                </div>
-              );
-            })}
-          </Card>
-        )}
-
-        {/* Stage Request Queue */}
-        <Card style={{ marginTop:14, padding:12 }}>
-          <div style={{ display:'flex', alignItems:'center', gap:8, marginBottom:8 }}>
-            <Lbl>STAGE REQUEST QUEUE</Lbl>
-            {stageRequests.length > 0 && <Badge color={C.amber}>{stageRequests.length} pending</Badge>}
-          </div>
-          {stageRequests.length === 0 ? (
-            <div style={{ fontSize:11, color:C.dim, padding:'4px 0' }}>No stage requests yet — viewers can request time via the audience link.</div>
-          ) : (
-            stageRequests.map((sr, idx) => {
-              void tick;
-              const waitSecs = Math.floor((Date.now() - sr.requestedAt) / 1000);
-              const waitLabel = waitSecs < 60 ? `${waitSecs}s` : `${Math.floor(waitSecs/60)}m ${waitSecs%60}s`;
-              return (
-                <div key={sr.id} style={{ display:'flex', alignItems:'center', gap:8, padding:'8px 0', borderBottom:`1px solid ${C.border}` }}>
-                  <div style={{ width:22, height:22, borderRadius:7, background:C.amber+'33', display:'flex', alignItems:'center', justifyContent:'center', fontSize:11, fontWeight:800, color:C.amber, flexShrink:0 }}>#{idx+1}</div>
-                  <div style={{ flex:1, minWidth:0 }}>
-                    <div style={{ fontSize:12, color:C.snow, fontWeight:600 }}>{sr.name}</div>
-                    <div style={{ fontSize:10, color:C.ghost, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>"{sr.topic}"</div>
-                    <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'" }}>Waiting {waitLabel}</div>
-                  </div>
-                  <div style={{ display:'flex', flexDirection:'column', gap:4 }}>
-                    <Btn size="sm" variant="emerald" onClick={() => {
-                      setGreenRoom(r => [...r, { id: sr.id, name: sr.name, waiting:true, joinedAt:Date.now(), latency:80, hasRaised:true }]);
-                      setStageRequests(r => r.filter(x => x.id !== sr.id));
-                    }}>Approve</Btn>
-                    <Btn size="sm" variant="ghost" style={{ color:C.crimson }} onClick={() => setStageRequests(r => r.filter(x => x.id !== sr.id))}>Decline</Btn>
-                  </div>
-                </div>
-              );
-            })
-          )}
-          {/* Socket: viewers emit stage:request → host sees it here */}
-        </Card>
 
         <Card style={{ marginTop:14, padding:13 }}>
           <Lbl>GUEST INVITE</Lbl>
@@ -983,25 +720,6 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
         </Card>
       </div>
       <div style={{ display:'flex', flexDirection:'column', gap:14 }}>
-        <Card>
-          <Lbl>STAGE MANAGER</Lbl>
-          <div style={{ display:'flex', gap:6, marginBottom:10 }}>
-            <Inp value={guestName} onChange={e => setGuestName(e.target.value)} placeholder="Guest name" style={{ fontSize:11 }} />
-            <Btn size="sm" onClick={addGuest} disabled={guests.length>=panelLimit}>+ ADD</Btn>
-          </div>
-          <Divider style={{ marginBottom:10 }} />
-          {guests.map(g => (
-            <div key={g.id} style={{ display:'flex', alignItems:'center', gap:7, padding:'6px 0', borderBottom:`1px solid ${C.border}` }}>
-              <div style={{ width:28, height:28, borderRadius:'50%', background:GUEST_COLORS_P[g.id%GUEST_COLORS_P.length], display:'flex', alignItems:'center', justifyContent:'center', fontSize:10, fontWeight:700, color:C.bg0, flexShrink:0 }}>{g.name[0]}</div>
-              <div style={{ flex:1, minWidth:0 }}><div style={{ fontSize:12, fontWeight:600, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{g.name}</div><div style={{ fontSize:11, color:C.dim }}>{g.role} · {g.latency}ms</div></div>
-              <SignalBars bitrate={g.bitrate} />
-              <button onClick={() => toggle(g.id,'muted')} aria-label={g.muted?`Unmute ${g.name}`:`Mute ${g.name}`} style={{ background:'none', border:'none', cursor:'pointer', fontSize:14, opacity:g.muted?1:0.4, minHeight:44, minWidth:44 }}>🔇</button>
-              <button onClick={() => kick(g.id)} aria-label={`Remove ${g.name}`} style={{ background:'none', border:'none', cursor:'pointer', fontSize:14, color:C.crimson, opacity:0.6, minHeight:44, minWidth:44 }}>✕</button>
-            </div>
-          ))}
-          <div style={{ marginTop:8, fontSize:12, color:C.dim, textAlign:'center' }}>{guests.length}/{panelLimit} · {panelLimit-guests.length} slots open</div>
-        </Card>
-
         <Card style={{ padding:13 }}>
           <div style={{ display:'flex', alignItems:'center', gap:8, marginBottom:10 }}>
             <Lbl>🙋 Q&amp;A QUEUE</Lbl>

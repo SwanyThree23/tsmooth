@@ -24,7 +24,9 @@ export default function Login() {
       } else {
         await login(email, password);
       }
-      navigate('/');
+      // Only same-site paths, so ?next= can't bounce users to another domain.
+      const next = new URLSearchParams(window.location.search).get('next');
+      navigate(next && next.startsWith('/') && !next.startsWith('//') ? next : '/');
     } catch (err: any) {
       setError(err.message || 'Authentication failed');
     } finally {

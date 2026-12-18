@@ -1459,6 +1459,7 @@ function StageCard({ streamKey, workspaceId }: { streamKey: string | null; works
   const [raisedHands, setRaisedHands] = useState<StageParticipant[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [pinnedId, setPinnedId] = useState<string | null>(null);
+  const [stageErr, setStageErr] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState<string | null>(null);
 
   const loadRoster = useCallback(() => {
@@ -1498,10 +1499,16 @@ function StageCard({ streamKey, workspaceId }: { streamKey: string | null; works
   async function bringOnStage(p: StageParticipant) {
     setBusy(p.id);
     try {
-      await fetch(`/api/stage/promote/${p.id}`, {
+      const r = await fetch(`/api/stage/promote/${p.id}`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
       });
+      if (!r.ok) {
+        const d = await r.json().catch(() => ({})) as { error?: string };
+        setStageErr(d.error ?? 'Could not bring them on stage');
+      } else {
+        setStageErr(null);
+      }
       loadRoster();
     } catch { /* ignore */ }
     setBusy(null);
@@ -1544,6 +1551,9 @@ function StageCard({ streamKey, workspaceId }: { streamKey: string | null; works
         </div>
       )}
       <div style={s({ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 })}>
+        {stageErr && (
+          <div role="alert" style={s({ fontSize: 10, color: C.crimson, background: `${C.crimson}12`, border: `1px solid ${C.crimson}44`, borderRadius: 5, padding: '4px 8px' })}>{stageErr}</div>
+        )}
         {/* Raised hands queue */}
         {raisedHands.length > 0 && (
           <div style={s({ background: `${C.gold}10`, border: `1px solid ${C.goldDim}`, borderRadius: 6, padding: '6px 8px', marginBottom: 4 })}>

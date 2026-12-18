@@ -32,6 +32,8 @@ DEST_ENCRYPT_KEY=        # AES-256-GCM for destination RTMP keys (openssl rand -
 MEDIAMTX_WEBHOOK_SECRET= # for ingest hook verification
 MEDIAMTX_API_URL=        # control API, http://127.0.0.1:9997 (stats, key test)
 MEDIAMTX_WEBRTC_URL=     # WHIP/WHEP server, http://127.0.0.1:8889
+TURN_SECRET=             # coturn static-auth-secret; empty = STUN only
+TURN_URLS=               # e.g. turn:seewhylive.online:3478?transport=udp,turns:seewhylive.online:5349?transport=tcp
 DATABASE_URL=
 JWT_SECRET=
 STRIPE_SECRET_KEY=
@@ -65,6 +67,7 @@ psql $DATABASE_URL -f server/migrations/023_stage_hands_dest_workspace.sql
 psql $DATABASE_URL -f server/migrations/024_text_user_ids.sql
 psql $DATABASE_URL -f server/migrations/025_aura_settings.sql
 psql $DATABASE_URL -f server/migrations/026_publish_secret.sql
+psql $DATABASE_URL -f server/migrations/027_stage_media.sql
 ```
 User IDs are Prisma cuid strings (`"User".id`), so every user reference column is TEXT. There is no `users` table.
 
@@ -78,6 +81,8 @@ User IDs are Prisma cuid strings (`"User".id`), so every user reference column i
 | Studio  | $149/mo | 9         | 9-panel, white-label embed, analytics   |
 
 Viewer subscription tiers per creator: Fan $5/mo, Supporter $10/mo, Ride or Die $20/mo.
+
+A creator's plan only counts when `creator_tiers.stripe_sub_id` (billing) or `granted_by` (admin, `PATCH /api/tiers/:userId`, role `admin`) is set — use `EFFECTIVE_PLAN_SQL` from `routes/tiers.ts`. Users can't set their own plan, and new workspaces are always `free`.
 
 ## Payment rules
 - Platform earns exactly 10%: `Math.floor(amountCents * 0.10)`
@@ -118,6 +123,15 @@ Viewer subscription tiers per creator: Fan $5/mo, Supporter $10/mo, Ride or Die 
 - 5-min chunks to S3; crash-safe (chunk-level granularity)
 - Retention: 30 days default; countdown badge < 7 days amber, < 1 day crimson
 - Clip trim: in/out handles stored in DB, applied at export time
+
+## Multi-panel stage (guests)
+- Guests open `/stage/:streamKey` (login + 21+ gate), test camera (falls back to audio-only, then watch-only) and join the green room per device (`device_id`, so a phone can be a second angle)
+- Host promotes from PanelPage (`StageHostControls`); server enforces `panel_limit - 1` guest slots (host is one panel; Free = solo) and assigns `slot`
+- On-stage guests WHIP-publish to MediaMTX `stage/<key>/<participantId>`; `mtx-hook.sh stage-ready/stage-notready` keeps `publishing` in sync (a dropped guest clears in ~15s), and the stage is cleared 2 min after the host's stream ends via `POST /api/whip/stage/:participantId`; every screen WHEP-reads each panel via `POST /api/whip/whep-stage/:participantId` (same paywall as the main stream)
+- Shared room state: `GET /api/stage/roster` (public fields only) + `stage:roster` socket event; spotlight in `stage_rooms.focus_id`; dismiss kicks the publisher at MediaMTX
+- Client: `stage/StageGrid.tsx` (layout engine), `StageView.tsx` (host + guest panels), `useStageRoom.ts` (roster, WHEP, real speaking detection)
+- Restream/YouTube output carries only the host's OBS feed; compositing guests into it needs a compositor (e.g. LiveKit Egress) later
+- ICE: `GET /api/turn/ice` returns STUN + short-lived coturn credentials; MediaMTX also accepts ICE over TCP 8189
 
 ## Panel grid layouts (Bigo-style expandable)
 - 1 panel: full width

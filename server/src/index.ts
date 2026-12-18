@@ -59,6 +59,7 @@ import raidsRoutes from './routes/raids';
 import brandKitRoutes from './routes/brandkit';
 import sessionsRoutes from './routes/sessions';
 import workspacesRoutes from './routes/workspaces';
+import turnRoutes from './routes/turn';
 
 import { errorHandler } from './middleware/errorHandler';
 
@@ -86,7 +87,7 @@ app.use(cors({ origin: allowedOrigins, credentials: true }));
 app.use(limiter);
 // Raw body for Stripe webhooks and WHIP/WHEP
 app.use('/api/tips/webhook', express.raw({ type: 'application/json' }));
-app.use('/api/whip', express.raw({ type: 'application/sdp' }));
+app.use('/api/whip', express.raw({ type: ['application/sdp', 'application/trickle-ice-sdpfrag'] }));
 app.use('/api/whep', express.raw({ type: 'application/sdp' }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
@@ -336,6 +337,7 @@ app.use('/api/raids', raidsRoutes);
 app.use('/api/brand-kit', brandKitRoutes);
 app.use('/api/sessions', sessionsRoutes);
 app.use('/api/workspaces', workspacesRoutes);
+app.use('/api/turn', turnRoutes);
 
 app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString(), version: '2.0.0' });
