@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { socketService } from '../../services/socket';
 import { BarChart, Bar, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts';
 import { C, REV_DATA, PAGES, TICKER, LANGUAGES } from './design';
@@ -10,6 +10,7 @@ import AgeGate from '../AgeGate';
 import { StageView } from './stage/StageView';
 import { StageHostControls, setStageFocus } from './stage/StageHostControls';
 import { useStageRoster } from './stage/useStageRoom';
+import { fetchStreamKey, rotateStreamKey, streamLinks, StreamKeyError } from '../../services/streamKey';
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // TOP NAV
@@ -54,6 +55,48 @@ export function TopNav({ page, setPage, isLive, setIsLive }: {
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // WATCH PARTY
+
+// Twist winner burst: pieces are generated once per burst (no re-randomising on re-render) and spray out of the
+// winning option before falling. Skipped entirely for people who ask for reduced motion.
+function TwistConfetti({ x, y, color }: { x: number; y: number; color: string }) {
+  const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  const pieces = useMemo(() => Array.from({ length: 70 }, (_, i) => {
+    const angle = -Math.PI / 2 + (Math.random() - 0.5) * Math.PI * 1.1;
+    const dist = 120 + Math.random() * 220;
+    return {
+      dx: Math.cos(angle) * dist,
+      dy: Math.sin(angle) * dist,
+      rot: (Math.random() - 0.5) * 720,
+      delay: Math.random() * 0.15,
+      dur: 1.4 + Math.random() * 0.8,
+      w: i % 3 === 0 ? 6 : 9,
+      h: i % 3 === 0 ? 6 : 4,
+      round: i % 3 === 0,
+      color: [color, color, C.gold, '#FFFFFF'][i % 4],
+    };
+  }), [color]);
+  if (reduced) return null;
+  return (
+    <div aria-hidden="true" style={{ position:'fixed', inset:0, pointerEvents:'none', zIndex:9999, overflow:'hidden' }}>
+      {pieces.map((p, i) => (
+        <div key={i} style={{
+          position:'absolute', left:x, top:y, width:p.w, height:p.h, background:p.color, borderRadius:p.round ? '50%' : 2,
+          animation:`sw-twist-burst ${p.dur}s ${p.delay}s cubic-bezier(.15,.7,.35,1) forwards`,
+          ['--dx' as string]: `${p.dx}px`, ['--dy' as string]: `${p.dy}px`, ['--rot' as string]: `${p.rot}deg`,
+        } as React.CSSProperties} />
+      ))}
+      <style>{`
+        @keyframes sw-twist-burst {
+          0% { transform: translate(0, 0) rotate(0deg); opacity: 1; }
+          55% { transform: translate(var(--dx), var(--dy)) rotate(var(--rot)); opacity: 1; }
+          100% { transform: translate(var(--dx), calc(var(--dy) + 320px)) rotate(calc(var(--rot) * 2)); opacity: 0; }
+        }
+        @keyframes sw-twist-win { 0% { transform: scale(1); } 40% { transform: scale(1.04); } 100% { transform: scale(1); } }
+      `}</style>
+    </div>
+  );
+}
+
 // ═══════════════════════════════════════════════════════════════════════════════
 type YTVideoItem = { id: string; title: string; channel: string; live: boolean };
 
@@ -95,7 +138,9 @@ export function WatchPartyPage() {
   const [showTwistSetup, setShowTwistSetup] = useState(false);
   const [twistQ, setTwistQ] = useState('');
   const [twistOpts, setTwistOpts] = useState('The hero forgives the villain,The hero exposes the villain,Plot twist: they were family');
-  const [twistBurst, setTwistBurst] = useState(false);
+  const [twistBurst, setTwistBurst] = useState<{ id: number; x: number; y: number; color: string } | null>(null);
+  const [twistHost, setTwistHost] = useState(false);
+  const twistOptionRefs = useRef<(HTMLDivElement | null)[]>([]);
   const [scrubTime, setScrubTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [customQueue, setCustomQueue] = useState<YTVideoItem[]>(() => {
@@ -183,7 +228,11 @@ export function WatchPartyPage() {
       setTwistPoll(p => p && p.open ? { ...p, options: p.options.map((o, i) => i === data.optionIndex ? { ...o, votes: o.votes + 1 } : o) } : p);
     };
     const onTwistLaunch = (data: { poll: TwistPoll }) => {
+      setTwistHost(false);
       setTwistPoll({ ...data.poll, open: true, winner: null });
+    };
+    const onTwistClose = (data: { winnerIndex?: number }) => {
+      if (typeof data.winnerIndex === 'number') revealTwistWinner(data.winnerIndex);
     };
     const onSeek = (data: { time: number }) => {
       if (synced && ytPlayerRef.current) ytPlayerRef.current.seekTo(data.time, true);
@@ -192,12 +241,14 @@ export function WatchPartyPage() {
     socketService.on('party:sync', onSync);
     socketService.on('twist:vote', onTwistVote);
     socketService.on('twist:launch', onTwistLaunch);
+    socketService.on('twist:close', onTwistClose);
     socketService.on('party:seek', onSeek);
     return () => {
       socketService.off('party:reaction', onReaction);
       socketService.off('party:sync', onSync);
       socketService.off('twist:vote', onTwistVote);
       socketService.off('twist:launch', onTwistLaunch);
+      socketService.off('twist:close', onTwistClose);
       socketService.off('party:seek', onSeek);
     };
   }, [partyRoom, synced]);
@@ -214,6 +265,7 @@ export function WatchPartyPage() {
     if (!twistQ.trim() || opts.length < 2) return;
     const poll: TwistPoll = { question: twistQ.trim(), options: opts.map(label => ({ label, votes: 0 })), open: true, winner: null };
     setTwistPoll(poll);
+    setTwistHost(true);
     setShowTwistSetup(false);
     socketService.emit('twist:launch', { roomId: partyRoom, poll });
   };
@@ -223,14 +275,26 @@ export function WatchPartyPage() {
     socketService.emit('twist:vote', { roomId: partyRoom, optionIndex: idx });
   };
 
-  const closeTwistPoll = () => {
+  // Shared by the host's own reveal and the twist:close every viewer receives, so all screens burst together.
+  const revealTwistWinner = (winnerIndex: number) => {
     setTwistPoll(p => {
-      if (!p) return p;
-      const winner = p.options.reduce((best, o) => o.votes > best.votes ? o : best, p.options[0]);
-      return { ...p, open: false, winner: winner.label };
+      if (!p || !p.options[winnerIndex]) return p;
+      return { ...p, open: false, winner: p.options[winnerIndex].label };
     });
-    setTwistBurst(true);
-    setTimeout(() => setTwistBurst(false), 2600);
+    const el = twistOptionRefs.current[winnerIndex];
+    const r = el?.getBoundingClientRect();
+    const color = [C.gold, C.emerald, C.sky, C.crimson][winnerIndex % 4];
+    setTwistBurst({ id: Date.now(), x: r ? r.left + r.width / 2 : window.innerWidth / 2, y: r ? r.top + r.height / 2 : window.innerHeight / 2, color });
+    setTimeout(() => setTwistBurst(null), 2600);
+  };
+
+  // The host crowns an option directly, or closes the vote and the top option wins (ties go to the first listed).
+  const closeTwistPoll = (crownIndex?: number) => {
+    if (!twistPoll) return;
+    const top = twistPoll.options.reduce((best, o, i) => (o.votes > twistPoll.options[best].votes ? i : best), 0);
+    const winnerIndex = crownIndex ?? top;
+    revealTwistWinner(winnerIndex);
+    socketService.emit('twist:close', { roomId: partyRoom, winnerIndex });
   };
 
   const handleScrub = (time: number) => {
@@ -266,19 +330,12 @@ export function WatchPartyPage() {
           </div>
         </Card>
         {/* Drama twist voting */}
-        {twistBurst && (
-          <div style={{ position:'fixed', inset:0, pointerEvents:'none', zIndex:9999, overflow:'hidden' }}>
-            {Array.from({length:40},(_, i)=>(
-              <div key={i} style={{ position:'absolute', top:'50%', left:`${10+Math.random()*80}%`, width:8, height:4, background:['#D4AF37','#0ECF7C','#5C6BC0','#F03E3E'][i%4], borderRadius:2, animation:`sw-confetti ${1.1+Math.random()*0.9}s ${Math.random()*0.4}s ease-in forwards`, transform:`rotate(${Math.random()*360}deg)` }}/>
-            ))}
-            <style>{`@keyframes sw-confetti{0%{transform:translateY(-10px) rotate(0deg);opacity:1}100%{transform:translateY(80vh) rotate(540deg);opacity:0}}`}</style>
-          </div>
-        )}
+        {twistBurst && <TwistConfetti key={twistBurst.id} x={twistBurst.x} y={twistBurst.y} color={twistBurst.color} />}
         <Card style={{ padding:14, marginBottom:14 }}>
           <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:twistPoll ? 12 : 0 }}>
             <Lbl>🎭 SCENE TWIST VOTE</Lbl>
             {!twistPoll && <Btn size="sm" variant="violet" onClick={() => setShowTwistSetup(s => !s)}>{showTwistSetup ? 'Cancel' : '+ New Twist Vote'}</Btn>}
-            {twistPoll && twistPoll.open && <Btn size="sm" variant="crimson" onClick={closeTwistPoll}>Close &amp; Reveal Winner</Btn>}
+            {twistPoll && twistPoll.open && twistHost && <Btn size="sm" variant="crimson" onClick={() => closeTwistPoll()}>Close &amp; Reveal Winner</Btn>}
             {twistPoll && !twistPoll.open && <Btn size="sm" variant="ghost" onClick={() => { setTwistPoll(null); setShowTwistSetup(false); }}>Reset</Btn>}
           </div>
           {showTwistSetup && !twistPoll && (
@@ -296,7 +353,13 @@ export function WatchPartyPage() {
                 <div style={{ background:`${C.gold}18`, border:`1px solid ${C.gold}44`, borderRadius:9, padding:'10px 14px', marginBottom:10, display:'flex', alignItems:'center', gap:8 }}>
                   <span style={{ fontSize:18 }}>🏆</span>
                   <div>
-                    <div style={{ fontSize:11, color:C.gold, fontWeight:700 }}>AUDIENCE CHOSE:</div>
+                    <div style={{ fontSize:11, color:C.gold, fontWeight:700 }}>
+                      {(() => {
+                        const top = Math.max(...twistPoll.options.map(o => o.votes));
+                        const w = twistPoll.options.find(o => o.label === twistPoll.winner);
+                        return w && w.votes === top && top > 0 ? 'AUDIENCE CHOSE:' : 'HOST PICKED:';
+                      })()}
+                    </div>
                     <div style={{ fontSize:14, color:C.snow, fontWeight:700 }}>{twistPoll.winner}</div>
                   </div>
                 </div>
@@ -307,15 +370,15 @@ export function WatchPartyPage() {
                   const pct = Math.round(opt.votes / total * 100);
                   const isWinner = !twistPoll.open && twistPoll.winner === opt.label;
                   return (
-                    <div key={i} style={{ marginBottom:8 }}>
+                    <div key={i} ref={el => { twistOptionRefs.current[i] = el; }} style={{ marginBottom:8, animation: isWinner ? 'sw-twist-win .6s ease' : undefined }}>
                       <div style={{ display:'flex', justifyContent:'space-between', fontSize:12, marginBottom:3 }}>
                         <span style={{ color: isWinner ? C.gold : C.snow, fontWeight: isWinner ? 700 : 400 }}>{opt.label}</span>
                         <span style={{ color:C.ghost }}>{pct}%</span>
                       </div>
                       <div style={{ position:'relative', height:28, background:C.bg3, borderRadius:7, overflow:'hidden', cursor:twistPoll.open?'pointer':'default', border:`1px solid ${isWinner ? C.gold+'66' : 'transparent'}` }}
-                        onClick={() => twistPoll.open && voteTwist(i)}>
+                        onClick={() => { if (!twistPoll.open) return; if (twistHost) closeTwistPoll(i); else voteTwist(i); }}>
                         <div style={{ position:'absolute', left:0, top:0, bottom:0, width:`${pct}%`, background: isWinner ? `${C.gold}44` : `${C.violet}44`, transition:'width .4s' }}/>
-                        <span style={{ position:'relative', fontSize:10, paddingLeft:8, lineHeight:'28px', color:C.snow }}>{opt.votes} votes{twistPoll.open && ' — tap to vote'}</span>
+                        <span style={{ position:'relative', fontSize:10, paddingLeft:8, lineHeight:'28px', color:C.snow }}>{opt.votes} votes{twistPoll.open && (twistHost ? ' — tap to crown the winner' : ' — tap to vote')}</span>
                       </div>
                     </div>
                   );
@@ -4966,19 +5029,20 @@ export function StreamKeyPage() {
   const [copied, setCopied] = useState<string|null>(null);
   const [testState, setTestState] = useState<null | 'testing' | { reachable: boolean; latencyMs: number }>(null);
 
+  const [keyError, setKeyError] = useState<string | null>(null);
+
   useEffect(() => {
-    if (!token) { setLoading(false); return; }
-    fetch('/api/stream-key', { headers: { Authorization: `Bearer ${token}` } })
-      .then(r => r.json())
-      .then(d => { if (d.success) { setStreamKey(d.data.key); setPublishKey(d.data.publishKey ?? d.data.key); } })
-      .catch(() => {})
+    fetchStreamKey()
+      .then(k => { setStreamKey(k.key); setPublishKey(k.publishKey); setKeyError(null); })
+      .catch((e: unknown) => setKeyError(e instanceof StreamKeyError ? e.message : 'Could not load your stream key'))
       .finally(() => setLoading(false));
   }, [token]);
   const [softTab, setSoftTab] = useState<'obs'|'streamlabs'|'larix'>('obs');
 
   const rtmpServer = 'rtmp://seewhylive.online/live';
   const rtmpFull   = `${rtmpServer}/${publishKey}`;
-  const whipUrl    = `https://seewhylive.online/api/whip/${streamKey}`;
+  const links      = streamLinks(streamKey);
+  const whipUrl    = `${window.location.origin}/api/whip/${streamKey}`;
 
   const copy = (text: string, label: string) => {
     navigator.clipboard.writeText(text);
@@ -5023,7 +5087,7 @@ export function StreamKeyPage() {
         <Lbl>STREAM KEY</Lbl>
         <div style={{ display:'flex', gap:8, marginBottom:12 }}>
           <div style={{ flex:1, background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'9px 13px', fontFamily:"'IBM Plex Mono'", fontSize:11, color:C.sky, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>
-            {publishKey ? (revealed ? publishKey : '●'.repeat(Math.min(publishKey.length, 28))) : '—'}
+            {publishKey ? (revealed ? publishKey : '●'.repeat(Math.min(publishKey.length, 28))) : (keyError ?? '—')}
           </div>
           <button onClick={() => setRevealed(v => !v)} style={{ background:C.bg3, border:`1px solid ${C.border}`, borderRadius:8, padding:'0 12px', cursor:'pointer', fontSize:14 }}>{revealed ? '🙈' : '👁'}</button>
           <CopyBtn text={publishKey} label="key" />
@@ -5038,10 +5102,9 @@ export function StreamKeyPage() {
             <div style={{ fontSize:12, color:C.snow, marginBottom:10 }}>⚠️ Rotating your key will disconnect any active stream software. Update OBS/Streamlabs after rotating.</div>
             <div style={{ display:'flex', gap:8 }}>
               <Btn variant="ghost" size="sm" style={{ color:C.crimson }} onClick={() => {
-            if (!token) return;
-            fetch('/api/stream-key/rotate', { method:'POST', headers:{ Authorization:`Bearer ${token}` } })
-              .then(r => r.json()).then(d => { if (d.success) { setStreamKey(d.data.key); setPublishKey(d.data.publishKey ?? d.data.key); } })
-              .catch(() => {});
+            rotateStreamKey()
+              .then(k => { setStreamKey(k.key); setPublishKey(k.publishKey); setKeyError(null); })
+              .catch((e: unknown) => setKeyError(e instanceof StreamKeyError ? e.message : 'Could not rotate your stream key'));
             setRotated(true); setRotating(false); setRevealed(false);
           }}>Confirm Rotate</Btn>
               <Btn variant="ghost" size="sm" onClick={() => setRotating(false)}>Cancel</Btn>
@@ -5070,7 +5133,9 @@ export function StreamKeyPage() {
           { label:'RTMP Server', value:rtmpServer, id:'server' },
           { label:'Full RTMP URL', value:rtmpFull, id:'full'   },
           { label:'WHIP (Browser)', value:whipUrl, id:'whip'   },
-        ].map(row => (
+          { label:'Watch link (share this)', value:links.watchUrl, id:'watch' },
+          { label:'WHEP playback', value:links.whepUrl, id:'whep' },
+        ].filter(() => !!streamKey).map(row => (
           <div key={row.id} style={{ marginBottom:10 }}>
             <div style={{ fontSize:9, color:C.dim, fontFamily:"'IBM Plex Mono'", marginBottom:4 }}>{row.label}</div>
             <div style={{ display:'flex', gap:8 }}>

@@ -3,6 +3,7 @@ import type React from 'react';
 import { C } from './design';
 import { Card, Btn, Badge, Lbl, Divider } from './primitives';
 import { RecordingList, useChunkRecorder } from './Recording';
+import { fetchStreamKey, rotateStreamKey, streamLinks, StreamKeyError } from '../../services/streamKey';
 
 // ── Audio level meter ─────────────────────────────────────────────────────────
 function AudioMeter({ level }: { level: number }) {
@@ -268,25 +269,28 @@ export function StudioPage() {
   const [publishKey, setPublishKey] = useState('');
   const [keyError, setKeyError] = useState<string | null>(null);
 
+  const [copiedLink, setCopiedLink] = useState<string | null>(null);
+
   useEffect(() => {
-    const token = localStorage.getItem('token');
-    if (!token) { setKeyError('Sign in to get your stream key'); return; }
-    fetch('/api/stream-key', { headers: { Authorization: `Bearer ${token}` } })
-      .then(r => r.json())
-      .then((d: { success?: boolean; data?: { key: string; publishKey: string } }) => {
-        if (d.success && d.data) { setStreamKey(d.data.key); setPublishKey(d.data.publishKey); }
-        else setKeyError('Could not load your stream key');
-      })
-      .catch(() => setKeyError('Could not load your stream key'));
+    fetchStreamKey()
+      .then(k => { setStreamKey(k.key); setPublishKey(k.publishKey); setKeyError(null); })
+      .catch((e: unknown) => setKeyError(e instanceof StreamKeyError ? e.message : 'Could not load your stream key'));
   }, []);
 
   const rotateKey = async () => {
-    const token = localStorage.getItem('token');
-    if (!token || !confirm('Rotate your stream key? OBS will need the new key.')) return;
-    const r = await fetch('/api/stream-key/rotate', { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
-    const d = await r.json() as { success?: boolean; data?: { key: string; publishKey: string } };
-    if (d.success && d.data) { setStreamKey(d.data.key); setPublishKey(d.data.publishKey); }
+    if (!confirm('Rotate your stream key? OBS will need the new key.')) return;
+    try {
+      const k = await rotateStreamKey();
+      setStreamKey(k.key); setPublishKey(k.publishKey); setKeyError(null);
+    } catch (e) {
+      setKeyError(e instanceof StreamKeyError ? e.message : 'Could not rotate your stream key');
+    }
   };
+
+  const copyLink = (text: string, id: string) => {
+    navigator.clipboard.writeText(text).then(() => { setCopiedLink(id); setTimeout(() => setCopiedLink(null), 1500); }).catch(() => {});
+  };
+  const links = streamKey ? streamLinks(streamKey) : null;
   const [ingress, setIngress] = useState<'idle' | 'connecting' | 'live'>('idle');
   const [isLive, setIsLive] = useState(false);
   const [goLiveError, setGoLiveError] = useState<string | null>(null);
@@ -692,11 +696,27 @@ export function StudioPage() {
         <div style={{ marginBottom: 12 }}>
           <div style={{ fontSize: 11, color: C.dim, marginBottom: 4, fontFamily: "'IBM Plex Mono'" }}>STREAM KEY</div>
           <div style={{ display: 'flex', gap: 8 }}>
-            <div style={{ flex: 1, background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 7, padding: '8px 12px', fontFamily: "'IBM Plex Mono'", fontSize: 11, color: keyError ? C.crimson : C.gold, wordBreak: 'break-all' }}>{keyError ?? (publishKey || 'Loading…')}</div>
+            <div style={{ flex: 1, background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 7, padding: '8px 12px', fontFamily: "'IBM Plex Mono'", fontSize: 11, color: keyError ? C.crimson : C.gold, wordBreak: 'break-all' }}>{keyError ?? (publishKey || 'Loading your stream key…')}</div>
             <Btn variant="ghost" size="sm" aria-label="Rotate stream key" onClick={rotateKey} disabled={!publishKey}>Rotate</Btn>
             <Btn variant="sky" size="sm" aria-label="Download OBS profile JSON" onClick={() => downloadOBSProfile(RTMP_HOST, publishKey)} disabled={!publishKey}>Send to OBS ↓</Btn>
           </div>
         </div>
+        {links && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 12 }}>
+            {[
+              { id: 'watch', label: 'WATCH LINK (share this)', value: links.watchUrl },
+              { id: 'whep', label: 'WHEP PLAYBACK URL', value: links.whepUrl },
+            ].map(l => (
+              <div key={l.id}>
+                <div style={{ fontSize: 11, color: C.dim, marginBottom: 4, fontFamily: "'IBM Plex Mono'" }}>{l.label}</div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <div style={{ flex: 1, minWidth: 0, background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 7, padding: '8px 12px', fontFamily: "'IBM Plex Mono'", fontSize: 11, color: C.sky, wordBreak: 'break-all' }}>{l.value}</div>
+                  <Btn variant="ghost" size="sm" aria-label={`Copy ${l.label}`} onClick={() => copyLink(l.value, l.id)}>{copiedLink === l.id ? '✓' : 'Copy'}</Btn>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
         <Divider />
       </Card>
 
