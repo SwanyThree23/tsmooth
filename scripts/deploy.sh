@@ -35,16 +35,35 @@ cp -r "$APP_DIR/client/dist" "$APP_DIR/server/public"
 echo "==> Building server"
 cd "$APP_DIR/server"
 npm ci --prefer-offline --include=dev
+# The schema lives in src/prisma, so generate explicitly; without it the server crashes on start.
+npx prisma generate
 npm run build
 
 echo "==> Running DB migrations"
 cd "$APP_DIR"
 # DIRECT_URL skips PgBouncer — required for psql CLI and DDL statements
 MIGRATION_URL="${DIRECT_URL:-${DATABASE_URL%%\?*}}"
+FAILED=""
 for f in server/migrations/0*.sql; do
   echo "    applying $f"
-  psql "$MIGRATION_URL" -f "$f" --single-transaction -q 2>&1 || true
+  if ! psql "$MIGRATION_URL" -v ON_ERROR_STOP=1 -f "$f" --single-transaction -q; then
+    FAILED="$FAILED $f"
+  fi
 done
+# Every migration is safe to re-run, so a failure is real: stop before the new code goes live.
+if [ -n "$FAILED" ]; then
+  echo "ERROR: migrations failed:$FAILED"
+  echo "Not reloading the app. Fix the migration(s) and re-run this script."
+  exit 1
+fi
+
+echo "==> MediaMTX config"
+chmod +x "$APP_DIR/deploy/mtx-hook.sh"
+if ! cmp -s "$APP_DIR/deploy/mediamtx.yml" /etc/mediamtx/mediamtx.yml; then
+  cp "$APP_DIR/deploy/mediamtx.yml" /etc/mediamtx/mediamtx.yml
+  systemctl restart mediamtx
+  echo "    updated and restarted"
+fi
 
 echo "==> Reloading PM2 (zero-downtime)"
 cd "$APP_DIR"
