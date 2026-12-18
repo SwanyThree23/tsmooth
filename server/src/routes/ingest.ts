@@ -3,26 +3,36 @@ import { Pool } from 'pg';
 import crypto from 'crypto';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { autoTriggerAura } from './aura';
+import { clearStage, setPublishing } from './stage';
 
 const router = Router();
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
+function verifyHookSecret(req: Request, res: Response): boolean {
+  const secret = process.env.MEDIAMTX_WEBHOOK_SECRET;
+  if (!secret) {
+    res.status(503).json({ error: 'Ingest webhook secret not configured' });
+    return false;
+  }
+  const header = req.headers['x-mediamtx-secret'];
+  const given = Buffer.from(typeof header === 'string' ? header : '');
+  const expected = Buffer.from(secret);
+  if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
+    res.status(401).json({ error: 'Forbidden' });
+    return false;
+  }
+  return true;
+}
+
+// A short OBS reconnect shouldn't drop guests, so the stage is cleared only if the host stays offline.
+const STAGE_GRACE_MS = 2 * 60 * 1000;
+const stageClearTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
 // ── Webhook from MediaMTX (no JWT — internal VPS traffic, secret header) ──────
 router.post('/hook', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const secret = process.env.MEDIAMTX_WEBHOOK_SECRET;
-    if (!secret) {
-      res.status(503).json({ error: 'Ingest webhook secret not configured' });
-      return;
-    }
-    const header = req.headers['x-mediamtx-secret'];
-    const given = Buffer.from(typeof header === 'string' ? header : '');
-    const expected = Buffer.from(secret);
-    if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
-      res.status(401).json({ error: 'Forbidden' });
-      return;
-    }
+    if (!verifyHookSecret(req, res)) return;
 
     const { key: rawKey, live } = req.body as { key: string; live: boolean };
     if (typeof rawKey !== 'string' || typeof live !== 'boolean') {
@@ -55,6 +65,39 @@ router.post('/hook', async (req: Request, res: Response, next: NextFunction) => 
 
     autoTriggerAura(req.app, key, live ? 'stream_start' : 'stream_end').catch(() => {});
 
+    const pending = stageClearTimers.get(key);
+    if (pending) { clearTimeout(pending); stageClearTimers.delete(key); }
+    if (live) {
+      // Guests from a long-past session (e.g. the grace timer was lost to a restart) don't carry over.
+      await pool.query(
+        `UPDATE stage_participants SET status = 'dismissed', slot = NULL, publishing = false
+         WHERE stream_key = $1 AND status IN ('waiting', 'on_stage') AND joined_at < now() - interval '12 hours'`,
+        [key]
+      );
+    } else {
+      const app = req.app;
+      stageClearTimers.set(key, setTimeout(() => {
+        stageClearTimers.delete(key);
+        pool.query<{ live: boolean }>('SELECT live FROM ingest_state WHERE stream_key = $1', [key])
+          .then(r => (r.rows[0]?.live ? undefined : clearStage(app, key)))
+          .catch(err => console.error('[stage clear]', err));
+      }, STAGE_GRACE_MS));
+    }
+
+    res.json({ ok: true });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// ── Guest panel ready / not-ready from MediaMTX (deploy/mtx-hook.sh) ───────────
+router.post('/stage-hook', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!verifyHookSecret(req, res)) return;
+    const { path, ready } = req.body as { path?: string; ready?: boolean };
+    const m = typeof path === 'string' ? /^stage\/([A-Za-z0-9_-]+)\/([0-9a-f-]{36})$/.exec(path) : null;
+    if (!m || typeof ready !== 'boolean') { res.status(400).json({ error: 'path and ready required' }); return; }
+    await setPublishing(req.app, m[1], m[2], ready);
     res.json({ ok: true });
   } catch (error) {
     next(error);

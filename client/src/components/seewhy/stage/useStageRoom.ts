@@ -29,15 +29,19 @@ export function useStageRoster(streamKey: string | undefined): { roster: StageRo
   useEffect(() => {
     if (!streamKey) return;
     let cancelled = false;
-    fetch(`/api/stage/roster?streamKey=${encodeURIComponent(streamKey)}`)
-      .then(r => r.json())
-      .then((d: { data?: StageRoster }) => { if (!cancelled && d.data) setRoster(d.data); })
-      .catch(() => {});
+    const load = () => {
+      fetch(`/api/stage/roster?streamKey=${encodeURIComponent(streamKey)}`)
+        .then(r => r.json())
+        .then((d: { data?: StageRoster }) => { if (!cancelled && d.data) setRoster(d.data); })
+        .catch(() => {});
+    };
+    load();
 
     const socket = socketService.connect();
     const room = `stream:${streamKey}`;
-    const join = () => socket.emit('room:join', room);
-    join();
+    // After a reconnect, roster events sent while offline are lost, so re-join and re-fetch.
+    const join = () => { socket.emit('room:join', room); load(); };
+    socket.emit('room:join', room);
     socket.on('connect', join);
     const onRoster = (d: StageRoster & { streamKey?: string }) => {
       if (!d.streamKey || d.streamKey === streamKey) setRoster(d);

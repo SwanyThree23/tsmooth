@@ -25,6 +25,13 @@ router.post('/:streamKey', authenticate, async (req: AuthRequest, res: Response)
     });
     const body = await upstream.text();
     res.setHeader('Content-Type', upstream.headers.get('content-type') ?? 'application/sdp');
+    // OBS needs the WHIP resource URL (to end or trickle the session) and the ICE servers in Link.
+    const sessionId = upstream.headers.get('location')?.split('/').pop();
+    if (sessionId && /^[0-9a-f-]{36}$/i.test(sessionId)) {
+      res.setHeader('Location', `/api/whip/${encodeURIComponent(streamKey)}/session/${sessionId}`);
+    }
+    const link = upstream.headers.get('link');
+    if (link) res.setHeader('Link', link);
     res.status(upstream.status).send(body);
   } catch {
     res.status(502).json({ error: 'MediaMTX unreachable' });
@@ -64,6 +71,23 @@ async function proxySdp(url: string, req: AuthRequest, res: Response): Promise<n
   res.status(upstream.status).send(body);
   return upstream.status;
 }
+
+// WHIP resource for OBS: PATCH (trickle ICE) and DELETE (stop) on the session Location above.
+router.all('/:streamKey/session/:sessionId', authenticate, async (req: AuthRequest, res: Response) => {
+  try {
+    const { streamKey, sessionId } = req.params;
+    if (!['PATCH', 'DELETE'].includes(req.method) || !/^[0-9a-f-]{36}$/i.test(sessionId)) { res.sendStatus(405); return; }
+    if (!(await canManageStream(streamKey, req.user!.id))) { res.status(403).json({ error: 'Not your stream key' }); return; }
+    const upstream = await fetch(`${MTX_URL}/live/${encodeURIComponent(streamKey)}/whip/${sessionId}`, {
+      method: req.method,
+      headers: req.method === 'PATCH' ? { 'Content-Type': (req.headers['content-type'] as string) || 'application/trickle-ice-sdpfrag' } : {},
+      body: req.method === 'PATCH' ? (req.body as Buffer) : undefined,
+    });
+    res.status(upstream.status).send(await upstream.text());
+  } catch {
+    if (!res.headersSent) res.status(502).json({ error: 'MediaMTX unreachable' });
+  }
+});
 
 // Guest panel publish: only the signed-in owner of an on-stage participant may publish to stage/<key>/<id>.
 router.post('/stage/:participantId', authenticate, async (req: AuthRequest, res: Response) => {

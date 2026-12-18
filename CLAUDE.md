@@ -82,6 +82,8 @@ User IDs are Prisma cuid strings (`"User".id`), so every user reference column i
 
 Viewer subscription tiers per creator: Fan $5/mo, Supporter $10/mo, Ride or Die $20/mo.
 
+A creator's plan only counts when `creator_tiers.stripe_sub_id` (billing) or `granted_by` (admin, `PATCH /api/tiers/:userId`, role `admin`) is set — use `EFFECTIVE_PLAN_SQL` from `routes/tiers.ts`. Users can't set their own plan, and new workspaces are always `free`.
+
 ## Payment rules
 - Platform earns exactly 10%: `Math.floor(amountCents * 0.10)`
 - Creator receives: `amountCents - platformFeeCents`
@@ -125,7 +127,7 @@ Viewer subscription tiers per creator: Fan $5/mo, Supporter $10/mo, Ride or Die 
 ## Multi-panel stage (guests)
 - Guests open `/stage/:streamKey` (login + 21+ gate), test camera (falls back to audio-only, then watch-only) and join the green room per device (`device_id`, so a phone can be a second angle)
 - Host promotes from PanelPage (`StageHostControls`); server enforces `panel_limit - 1` guest slots (host is one panel; Free = solo) and assigns `slot`
-- On-stage guests WHIP-publish to MediaMTX `stage/<key>/<participantId>` via `POST /api/whip/stage/:participantId`; every screen WHEP-reads each panel via `POST /api/whip/whep-stage/:participantId` (same paywall as the main stream)
+- On-stage guests WHIP-publish to MediaMTX `stage/<key>/<participantId>`; `mtx-hook.sh stage-ready/stage-notready` keeps `publishing` in sync (a dropped guest clears in ~15s), and the stage is cleared 2 min after the host's stream ends via `POST /api/whip/stage/:participantId`; every screen WHEP-reads each panel via `POST /api/whip/whep-stage/:participantId` (same paywall as the main stream)
 - Shared room state: `GET /api/stage/roster` (public fields only) + `stage:roster` socket event; spotlight in `stage_rooms.focus_id`; dismiss kicks the publisher at MediaMTX
 - Client: `stage/StageGrid.tsx` (layout engine), `StageView.tsx` (host + guest panels), `useStageRoom.ts` (roster, WHEP, real speaking detection)
 - Restream/YouTube output carries only the host's OBS feed; compositing guests into it needs a compositor (e.g. LiveKit Egress) later

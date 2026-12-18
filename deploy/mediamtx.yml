@@ -48,3 +48,5 @@ paths:
   "~^watch/[A-Za-z0-9_-]+$":
   # Guest panels: published and read only through the API (/api/whip/stage, /api/whip/whep-stage)
   "~^stage/[A-Za-z0-9_-]+/[0-9a-f-]+$":
+    runOnReady: /opt/tsmooth/deploy/mtx-hook.sh stage-ready
+    runOnNotReady: /opt/tsmooth/deploy/mtx-hook.sh stage-notready

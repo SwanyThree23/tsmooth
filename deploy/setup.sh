@@ -63,7 +63,32 @@ systemctl enable mediamtx
 echo "==> coturn (TURN relay for strict networks)"
 apt-get install -y -q coturn
 TURN_SECRET_VALUE=$(grep -E '^TURN_SECRET=' "$APP_DIR/.env" 2>/dev/null | cut -d= -f2-)
+if [ -z "$TURN_SECRET_VALUE" ]; then
+  TURN_SECRET_VALUE=$(openssl rand -hex 32)
+  if [ -f "$APP_DIR/.env" ]; then
+    sed -i '/^TURN_SECRET=/d' "$APP_DIR/.env"
+    echo "TURN_SECRET=$TURN_SECRET_VALUE" >> "$APP_DIR/.env"
+  fi
+fi
+PUBLIC_IP="${PUBLIC_IP:-2.24.194.112}"
 cat >/etc/turnserver.conf <<TURNCONF
+listening-port=3478
+tls-listening-port=5349
+fingerprint
+use-auth-secret
+static-auth-secret=${TURN_SECRET_VALUE}
+realm=seewhylive.online
+cert=/etc/letsencrypt/live/seewhylive.online/fullchain.pem
+pkey=/etc/letsencrypt/live/seewhylive.online/privkey.pem
+min-port=49160
+max-port=49200
+no-multicast-peers
+no-cli
+# Relay only to this server's own public address (MediaMTX); everything else, IPv4 and IPv6, is refused.
+denied-peer-ip=0.0.0.0-255.255.255.255
+denied-peer-ip=::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+allowed-peer-ip=${PUBLIC_IP}
+TURNCONF
 listening-port=3478
 tls-listening-port=5349
 fingerprint

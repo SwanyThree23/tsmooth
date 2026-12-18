@@ -2,11 +2,12 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { Pool } from 'pg';
 import { authenticate, optionalAuth, AuthRequest } from '../middleware/auth';
 import { canManageStream, streamKeyOwner } from '../middleware/streamAuth';
-import { PLAN_LIMITS } from './tiers';
+import { PLAN_LIMITS, EFFECTIVE_PLAN_SQL } from './tiers';
 
 const router = Router();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 const MAX_WAITING = 50;
+const MAX_DEVICES_PER_USER = 3;
 
 type Participant = {
   id: string; stream_key: string; user_id: string | null; name: string; role: string;
@@ -24,17 +25,15 @@ export async function stageParticipant(id: string): Promise<Participant | null> 
 
 // The host's own feed is one panel, so guests get panel_limit - 1 slots (Free = solo).
 export async function panelLimitFor(streamKey: string): Promise<number> {
-  const { rows } = await pool.query<{ tier_limit: number | null; ws_plan: string | null }>(
-    `SELECT ct.panel_limit AS tier_limit, w.plan AS ws_plan
+  const { rows } = await pool.query<{ plan: string | null }>(
+    `SELECT ${EFFECTIVE_PLAN_SQL} AS plan
      FROM stream_keys sk
      LEFT JOIN workspaces w ON w.id = sk.workspace_id
      LEFT JOIN creator_tiers ct ON ct.user_id = COALESCE(sk.user_id, w.owner_id)
      WHERE sk.key_value = $1`,
     [streamKey]
   );
-  const r = rows[0];
-  if (!r) return 1;
-  return Math.max(r.tier_limit ?? 1, PLAN_LIMITS[r.ws_plan ?? 'free']?.panelLimit ?? 1);
+  return PLAN_LIMITS[rows[0]?.plan ?? 'free']?.panelLimit ?? 1;
 }
 
 async function roster(streamKey: string) {
@@ -78,6 +77,26 @@ async function kickPublisher(streamKey: string, participantId: string) {
   } catch { /* MediaMTX unreachable: the guest's client also stops on the roster update */ }
 }
 
+// Clears a stream's stage (after the host's broadcast has really ended).
+export async function clearStage(app: Request['app'], streamKey: string) {
+  const { rows } = await pool.query<{ id: string }>(
+    `UPDATE stage_participants SET status = 'dismissed', slot = NULL, publishing = false
+     WHERE stream_key = $1 AND status IN ('waiting', 'on_stage') RETURNING id`,
+    [streamKey]
+  );
+  await pool.query('UPDATE stage_rooms SET focus_id = NULL WHERE stream_key = $1', [streamKey]);
+  await Promise.all(rows.map(r => kickPublisher(streamKey, r.id)));
+  if (rows.length) await emitRoster(app, streamKey);
+}
+
+export async function setPublishing(app: Request['app'], streamKey: string, participantId: string, publishing: boolean) {
+  const upd = await pool.query(
+    `UPDATE stage_participants SET publishing = $3 WHERE id = $1 AND stream_key = $2 AND status = 'on_stage' AND publishing <> $3`,
+    [participantId, streamKey, publishing]
+  );
+  if (upd.rowCount) await emitRoster(app, streamKey);
+}
+
 async function removeFromStage(app: Request['app'], p: Participant) {
   await pool.query(
     `UPDATE stage_participants SET status = 'dismissed', slot = NULL, publishing = false WHERE id = $1`,
@@ -116,21 +135,34 @@ router.post('/join', async (req: AuthRequest, res: Response, next: NextFunction)
     );
     let participant = existing.rows[0];
     if (!participant) {
-      const waiting = await pool.query<{ n: string }>(
-        `SELECT COUNT(*) AS n FROM stage_participants WHERE stream_key = $1 AND status = 'waiting'`,
-        [streamKey]
+      const counts = await pool.query<{ waiting: string; mine: string }>(
+        `SELECT COUNT(*) FILTER (WHERE status = 'waiting') AS waiting,
+                COUNT(*) FILTER (WHERE user_id = $2) AS mine
+         FROM stage_participants WHERE stream_key = $1 AND status IN ('waiting', 'on_stage')`,
+        [streamKey, userId]
       );
-      if (parseInt(waiting.rows[0].n, 10) >= MAX_WAITING) { res.status(429).json({ error: 'Waiting room is full' }); return; }
+      if (parseInt(counts.rows[0].mine, 10) >= MAX_DEVICES_PER_USER) { res.status(429).json({ error: `You can join from at most ${MAX_DEVICES_PER_USER} devices` }); return; }
+      if (parseInt(counts.rows[0].waiting, 10) >= MAX_WAITING) { res.status(429).json({ error: 'Waiting room is full' }); return; }
       const ins = await pool.query<Participant>(
         `INSERT INTO stage_participants (stream_key, name, role, user_id, device_id, status, hand_raised_at)
          VALUES ($1, $2, 'GUEST', $3, $4, 'waiting', now())
+         ON CONFLICT (stream_key, user_id, device_id) WHERE status <> 'dismissed' DO NOTHING
          RETURNING id, stream_key, user_id, name, role, status, slot, publishing`,
         [streamKey, cleanName, userId, device]
       );
-      participant = ins.rows[0];
-      req.app.get('io')?.to(`stream:${streamKey}`).emit('stage:request', {
-        name: cleanName, topic: 'Wants to join stage', requestId: participant.id,
-      });
+      if (ins.rows[0]) {
+        participant = ins.rows[0];
+        req.app.get('io')?.to(`stream:${streamKey}`).emit('stage:request', {
+          name: cleanName, topic: 'Wants to join stage', requestId: participant.id,
+        });
+      } else {
+        const again = await pool.query<Participant>(
+          `SELECT id, stream_key, user_id, name, role, status, slot, publishing FROM stage_participants
+           WHERE stream_key = $1 AND user_id = $2 AND device_id = $3 AND status <> 'dismissed' LIMIT 1`,
+          [streamKey, userId, device]
+        );
+        participant = again.rows[0];
+      }
     }
     await emitRoster(req.app, streamKey);
     res.status(201).json({ success: true, data: { id: participant.id, status: participant.status, slot: participant.slot } });
@@ -165,14 +197,18 @@ router.post('/promote/:id', async (req: AuthRequest, res: Response, next: NextFu
       res.status(409).json({ error: limit <= 1 ? 'Your plan is solo-only — upgrade to add guest panels' : `All ${limit - 1} guest panels are full`, panelLimit: limit });
       return;
     }
-    // Re-checks the slot in the same statement so two concurrent promotes can't share a panel.
-    const upd = await pool.query(
-      `UPDATE stage_participants SET status = 'on_stage', promoted_at = now(), slot = $2, hand_raised_at = NULL
-       WHERE id = $1 AND status = 'waiting'
-         AND NOT EXISTS (SELECT 1 FROM stage_participants o WHERE o.stream_key = $3 AND o.status = 'on_stage' AND o.slot = $2)`,
-      [p.id, slot, p.stream_key]
-    );
-    if (!upd.rowCount) { res.status(409).json({ error: 'Panel was just taken — try again' }); return; }
+    // uq_stage_slot makes a concurrent promote into the same slot fail instead of sharing the panel.
+    try {
+      const upd = await pool.query(
+        `UPDATE stage_participants SET status = 'on_stage', promoted_at = now(), slot = $2, hand_raised_at = NULL
+         WHERE id = $1 AND status = 'waiting'`,
+        [p.id, slot]
+      );
+      if (!upd.rowCount) { res.status(409).json({ error: 'Guest is no longer waiting' }); return; }
+    } catch (err) {
+      if ((err as { code?: string }).code === '23505') { res.status(409).json({ error: 'Panel was just taken — try again' }); return; }
+      throw err;
+    }
     await emitRoster(req.app, p.stream_key);
     res.json({ success: true, data: { slot } });
   } catch (error) { next(error); }

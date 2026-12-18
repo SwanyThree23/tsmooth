@@ -4,6 +4,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { createError } from '../middleware/errorHandler';
 import { canManageStream } from '../middleware/streamAuth';
+import { EFFECTIVE_PLAN_SQL } from './tiers';
 
 const router = Router();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -28,7 +29,7 @@ const TRIGGER_PROMPTS: Record<string, string> = {
 
 async function streamOwnerPlan(streamKey: string): Promise<{ ownerId: string | null; plan: string }> {
   const { rows } = await pool.query<{ owner_id: string | null; plan: string | null }>(
-    `SELECT COALESCE(sk.user_id::text, w.owner_id) AS owner_id, ct.plan
+    `SELECT COALESCE(sk.user_id::text, w.owner_id) AS owner_id, ${EFFECTIVE_PLAN_SQL} AS plan
      FROM stream_keys sk
      LEFT JOIN workspaces w ON w.id = sk.workspace_id
      LEFT JOIN creator_tiers ct ON ct.user_id::text = COALESCE(sk.user_id::text, w.owner_id)

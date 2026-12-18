@@ -361,8 +361,6 @@ export function WatchPartyPage() {
 
 
 
-type LayoutMode = 'grid'|'spotlight'|'cinema'|'pip';
-type SceneMode = 'solo'|'interview'|'panel'|'cinema';
 
 function fmt(s: number) { const m=Math.floor(s/60); return `${String(m).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`; }
 
@@ -391,9 +389,6 @@ const BACKDROPS = [
 export function PanelPage({ isLive }: { isLive:boolean }) {
   const [hostVerified, setHostVerified] = useState(false);
   const [hostDenied, setHostDenied] = useState(false);
-  const [layout, setLayout] = useState<LayoutMode>('grid');
-  const [scene, setScene] = useState<SceneMode>('panel');
-  const [audioMode, setAudioMode] = useState(false);
   const [isPrivate, setIsPrivate] = useState(false);
   const [showShare, setShowShare] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
@@ -417,13 +412,6 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
       })
       .catch(() => {});
   }, []);
-  const [portraitMode, setPortraitMode] = useState(false);
-  const [marsMode, setMarsMode] = useState(false);
-  const cycleAspect = () => {
-    if (!portraitMode && !marsMode) { setPortraitMode(true); setMarsMode(false); }
-    else if (portraitMode && !marsMode) { setPortraitMode(false); setMarsMode(true); }
-    else { setPortraitMode(false); setMarsMode(false); }
-  };
   const [activeBackdrop, setActiveBackdrop] = useState<string | null>(() => {
     try { return localStorage.getItem('sw-active-backdrop'); } catch { return null; }
   });
@@ -581,28 +569,12 @@ export function PanelPage({ isLive }: { isLive:boolean }) {
               <span style={{ fontSize:10, color:C.emerald, fontWeight:700 }}>Backdrop synced to viewers</span>
             </div>
           )}
-          <button onClick={() => setAudioMode(a => !a)} aria-label={audioMode ? 'Disable audio-only mode' : 'Enable audio-only mode'} style={{ background:audioMode?`${C.amber}22`:'transparent', border:`1px solid ${audioMode?C.amber:C.border}`, color:audioMode?C.amber:C.ghost, borderRadius:7, padding:'0 10px', fontSize:12, cursor:'pointer', minHeight:44 }} title="Audio-only room">🎙 {audioMode?'AUDIO':'CAM'}</button>
           <button onClick={() => setIsPrivate(p => !p)} aria-label={isPrivate ? 'Make public' : 'Make private'} style={{ background:isPrivate?`${C.crimson}22`:'transparent', border:`1px solid ${isPrivate?C.crimson:C.border}`, color:isPrivate?C.crimson:C.ghost, borderRadius:7, padding:'0 10px', fontSize:12, cursor:'pointer', minHeight:44 }} title="Private room">{isPrivate?'🔒':'🔓'}</button>
           <Btn variant="ghost" size="sm" onClick={() => { navigator.clipboard.writeText(window.location.href); setCopyLabel('✓ Copied'); setTimeout(()=>setCopyLabel('📋 Copy Link'), 1500); }}>{copyLabel}</Btn>
           <Btn variant="gold" size="sm" onClick={() => setShowShare(true)}>📤 SHARE</Btn>
         </div>
 
-        {/* Layout + Scene tabs */}
-        <div style={{ display:'flex', gap:6, marginBottom:14, flexWrap:'wrap' }}>
-          <div style={{ display:'flex', gap:4, padding:'4px', background:C.bg2, borderRadius:8, border:`1px solid ${C.border}` }}>
-            {(['grid','spotlight','cinema','pip'] as const).map(l => (
-              <button key={l} onClick={() => setLayout(l)} aria-label={`Layout: ${l}`} aria-pressed={layout===l} style={{ background:layout===l?C.goldSoft:'transparent', border:`1px solid ${layout===l?C.goldDim:'transparent'}`, color:layout===l?C.gold:C.ghost, borderRadius:5, padding:'0 10px', fontSize:11, fontFamily:"'IBM Plex Mono'", fontWeight:700, cursor:'pointer', textTransform:'uppercase', letterSpacing:'.06em', minHeight:44 }}>{l}</button>
-            ))}
-          </div>
-          <div style={{ display:'flex', gap:4, padding:'4px', background:C.bg2, borderRadius:8, border:`1px solid ${C.border}` }}>
-            {(['solo','interview','panel','cinema'] as const).map(s => (
-              <button key={s} onClick={() => setScene(s)} aria-label={`Scene: ${s}`} aria-pressed={scene===s} style={{ background:scene===s?`${C.violet}22`:'transparent', border:`1px solid ${scene===s?C.violet:'transparent'}`, color:scene===s?C.violet:C.ghost, borderRadius:5, padding:'0 10px', fontSize:11, fontFamily:"'IBM Plex Mono'", fontWeight:700, cursor:'pointer', textTransform:'uppercase', letterSpacing:'.06em', minHeight:44 }}>{s}</button>
-            ))}
-          </div>
-          <button onClick={cycleAspect} title="Cycle aspect ratio: 16:9 → 9:16 → MARS dual" style={{ background:marsMode?`${C.crimson}22`:portraitMode?`${C.amber}22`:C.bg2, border:`1px solid ${marsMode?C.crimson:portraitMode?C.amber:C.border}`, color:marsMode?C.crimson:portraitMode?C.amber:C.ghost, borderRadius:8, padding:'0 12px', fontSize:12, fontFamily:"'IBM Plex Mono'", fontWeight:700, cursor:'pointer', display:'flex', alignItems:'center', gap:6, minHeight:44 }}>
-            {marsMode ? '🔴 MARS' : portraitMode ? '📱 9:16' : '🖥 16:9'}
-          </button>
-        </div>
+        <div style={{ fontSize:10, color:C.dim, marginBottom:10 }}>Click a panel to spotlight it for everyone watching. Guests join from the invite link below.</div>
 
         {/* Stage grid: real panels from the server roster (host broadcast + publishing guests) */}
         {stageKey ? (

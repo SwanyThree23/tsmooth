@@ -87,7 +87,7 @@ app.use(cors({ origin: allowedOrigins, credentials: true }));
 app.use(limiter);
 // Raw body for Stripe webhooks and WHIP/WHEP
 app.use('/api/tips/webhook', express.raw({ type: 'application/json' }));
-app.use('/api/whip', express.raw({ type: 'application/sdp' }));
+app.use('/api/whip', express.raw({ type: ['application/sdp', 'application/trickle-ice-sdpfrag'] }));
 app.use('/api/whep', express.raw({ type: 'application/sdp' }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));

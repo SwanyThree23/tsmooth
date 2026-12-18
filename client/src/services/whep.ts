@@ -30,20 +30,24 @@ async function gatherIce(pc: RTCPeerConnection): Promise<void> {
   });
 }
 
+// Closes the peer connection on any failure: callers retry every few seconds, and leaked
+// connections would pile up until the browser refuses to create more.
 async function exchange(pc: RTCPeerConnection, url: string): Promise<void> {
-  await pc.setLocalDescription(await pc.createOffer());
-  await gatherIce(pc);
-  const token = localStorage.getItem('token');
-  const r = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/sdp', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-    body: pc.localDescription?.sdp ?? '',
-  });
-  if (!r.ok) {
+  try {
+    await pc.setLocalDescription(await pc.createOffer());
+    await gatherIce(pc);
+    const token = localStorage.getItem('token');
+    const r = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/sdp', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: pc.localDescription?.sdp ?? '',
+    });
+    if (!r.ok) throw new WhepError(r.status, r.status === 402 ? 'Subscription required' : 'Stream unavailable');
+    await pc.setRemoteDescription({ type: 'answer', sdp: await r.text() });
+  } catch (err) {
     pc.close();
-    throw new WhepError(r.status, r.status === 402 ? 'Subscription required' : 'Stream unavailable');
+    throw err;
   }
-  await pc.setRemoteDescription({ type: 'answer', sdp: await r.text() });
 }
 
 // Non-trickle WHEP read through the API proxy, which enforces the creator's live paywall.

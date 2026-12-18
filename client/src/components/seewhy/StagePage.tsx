@@ -53,6 +53,7 @@ export default function StagePage() {
   const [micOn, setMicOn] = useState(true);
   const [camOn, setCamOn] = useState(true);
   const [removed, setRemoved] = useState(false);
+  const [joining, setJoining] = useState(false);
   const [ageStep, setAgeStep] = useState<'none' | 'asking' | 'ok' | 'denied'>('none');
   const [publishState, setPublishState] = useState<'idle' | 'connecting' | 'live' | 'retrying'>('idle');
   const previewRef = useRef<HTMLVideoElement>(null);
@@ -146,7 +147,8 @@ export default function StagePage() {
   };
 
   const doJoin = async () => {
-    if (!streamKey || !token || !name.trim()) return;
+    if (!streamKey || !token || !name.trim() || joining) return;
+    setJoining(true);
     setError(null);
     setRemoved(false);
     try {
@@ -160,6 +162,8 @@ export default function StagePage() {
       setParticipantId(d.data.id);
     } catch {
       setError('Could not join — check your connection');
+    } finally {
+      setJoining(false);
     }
   };
 
@@ -261,8 +265,8 @@ export default function StagePage() {
                   placeholder="Your name on stage"
                   style={{ background: C.bg3, border: `1px solid ${C.border}`, borderRadius: 7, padding: '9px 12px', color: C.snow, fontSize: 13, outline: 'none' }}
                 />
-                <button onClick={join} disabled={!name.trim() || !media || media.mode === 'none' || ageStep === 'denied'} style={{ ...pill(C.gold), opacity: !name.trim() || !media || media.mode === 'none' || ageStep === 'denied' ? 0.5 : 1 }}>
-                  Join the green room
+                <button onClick={join} disabled={joining || !name.trim() || !media || media.mode === 'none' || ageStep === 'denied'} style={{ ...pill(C.gold), opacity: joining || !name.trim() || !media || media.mode === 'none' || ageStep === 'denied' ? 0.5 : 1 }}>
+                  {joining ? 'Joining…' : 'Join the green room'}
                 </button>
                 {ageStep === 'denied' && <div style={{ fontSize: 11, color: C.amber }}>Co-hosting is 21+. You can keep watching.</div>}
                 {media?.mode === 'none' && <div style={{ fontSize: 11, color: C.dim }}>You're watching. Allow camera or mic to request a panel.</div>}
