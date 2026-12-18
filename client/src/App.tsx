@@ -28,6 +28,7 @@ import CreatorProfile from './components/seewhy/CreatorProfile';
 import WatchPage from './components/seewhy/WatchPage';
 import WorkspaceDashboard from './components/seewhy/WorkspaceDashboard';
 import AcceptInvitePage from './components/seewhy/AcceptInvitePage';
+import StagePage from './components/seewhy/StagePage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, isLoading } = useAuth();
@@ -77,6 +78,7 @@ function AppRoutes() {
       <Route path="/alerts/:streamKey" element={<AlertOverlay />} />
       <Route path="/creator/:username" element={<CreatorProfile />} />
       <Route path="/watch/:streamKey" element={<WatchPage />} />
+      <Route path="/stage/:streamKey" element={<StagePage />} />
       <Route path="/invite/:token" element={<AcceptInvitePage />} />
       <Route path="/dashboard" element={<ProtectedRoute><DashboardRedirect /></ProtectedRoute>} />
       <Route

@@ -59,6 +59,7 @@ import raidsRoutes from './routes/raids';
 import brandKitRoutes from './routes/brandkit';
 import sessionsRoutes from './routes/sessions';
 import workspacesRoutes from './routes/workspaces';
+import turnRoutes from './routes/turn';
 
 import { errorHandler } from './middleware/errorHandler';
 
@@ -336,6 +337,7 @@ app.use('/api/raids', raidsRoutes);
 app.use('/api/brand-kit', brandKitRoutes);
 app.use('/api/sessions', sessionsRoutes);
 app.use('/api/workspaces', workspacesRoutes);
+app.use('/api/turn', turnRoutes);
 
 app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString(), version: '2.0.0' });

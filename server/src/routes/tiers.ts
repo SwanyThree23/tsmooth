@@ -5,7 +5,7 @@ import { authenticate, AuthRequest } from '../middleware/auth';
 const router = Router();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
-const PLAN_LIMITS: Record<string, { panelLimit: number; features: string[] }> = {
+export const PLAN_LIMITS: Record<string, { panelLimit: number; features: string[] }> = {
   free:    { panelLimit: 1,  features: ['solo'] },
   creator: { panelLimit: 3,  features: ['paywall', 'videoposts'] },
   pro:     { panelLimit: 6,  features: ['paywall', 'videoposts', 'aura', 'audio_rooms'] },
@@ -36,10 +36,11 @@ router.get('/me', async (req: AuthRequest, res: Response, next: NextFunction) =>
   } catch (error) { next(error); }
 });
 
-// PATCH /api/tiers/me — upsert tier (called after Stripe webhook or manually)
-router.patch('/me', async (req: AuthRequest, res: Response, next: NextFunction) => {
+// PATCH /api/tiers/:userId — admin only. Plans change only through billing or an admin, never by the user themselves.
+router.patch('/:userId', async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
-    const userId = req.user!.id;
+    if (req.user!.role !== 'admin') { res.status(403).json({ error: 'Admin only' }); return; }
+    const { userId } = req.params;
     const { plan } = req.body as { plan: string };
     if (!plan || !PLAN_LIMITS[plan]) { res.status(400).json({ error: 'Invalid plan' }); return; }
     const panelLimit = PLAN_LIMITS[plan].panelLimit;
@@ -50,7 +51,7 @@ router.patch('/me', async (req: AuthRequest, res: Response, next: NextFunction) 
          SET plan = EXCLUDED.plan, panel_limit = EXCLUDED.panel_limit, updated_at = now()`,
       [userId, plan, panelLimit]
     );
-    res.json({ success: true, data: { plan, panelLimit, features: PLAN_LIMITS[plan].features } });
+    res.json({ success: true, data: { userId, plan, panelLimit, features: PLAN_LIMITS[plan].features } });
   } catch (error) { next(error); }
 });
 

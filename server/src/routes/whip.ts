@@ -1,8 +1,11 @@
 import { Router, Response } from 'express';
+import { Pool } from 'pg';
 import { authenticate, optionalAuth, AuthRequest } from '../middleware/auth';
 import { canManageStream, liveAccess } from '../middleware/streamAuth';
+import { stageParticipant, emitRoster } from './stage';
 
 const router = Router();
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 // MediaMTX's WebRTC server (WHIP/WHEP), separate from its control API on MEDIAMTX_API_URL.
 const MTX_URL = process.env.MEDIAMTX_WEBRTC_URL || 'http://127.0.0.1:8889';
 
@@ -21,7 +24,7 @@ router.post('/:streamKey', authenticate, async (req: AuthRequest, res: Response)
       body: req.body as Buffer,
     });
     const body = await upstream.text();
-    upstream.headers.forEach((v, k) => res.setHeader(k, v));
+    res.setHeader('Content-Type', upstream.headers.get('content-type') ?? 'application/sdp');
     res.status(upstream.status).send(body);
   } catch {
     res.status(502).json({ error: 'MediaMTX unreachable' });
@@ -42,10 +45,52 @@ router.post('/whep/:streamKey', optionalAuth, async (req: AuthRequest, res: Resp
       body: req.body as Buffer,
     });
     const body = await upstream.text();
-    upstream.headers.forEach((v, k) => res.setHeader(k, v));
+    res.setHeader('Content-Type', upstream.headers.get('content-type') ?? 'application/sdp');
     res.status(upstream.status).send(body);
   } catch {
     res.status(502).json({ error: 'MediaMTX unreachable' });
+  }
+});
+
+async function proxySdp(url: string, req: AuthRequest, res: Response): Promise<number> {
+  const upstream = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': (req.headers['content-type'] as string) || 'application/sdp' },
+    body: req.body as Buffer,
+  });
+  const body = await upstream.text();
+  // Only the SDP goes back: MediaMTX's session headers (Location, Link, framing) don't apply through the proxy.
+  res.setHeader('Content-Type', upstream.headers.get('content-type') ?? 'application/sdp');
+  res.status(upstream.status).send(body);
+  return upstream.status;
+}
+
+// Guest panel publish: only the signed-in owner of an on-stage participant may publish to stage/<key>/<id>.
+router.post('/stage/:participantId', authenticate, async (req: AuthRequest, res: Response) => {
+  try {
+    const p = await stageParticipant(req.params.participantId);
+    if (!p || p.user_id !== req.user!.id) { res.status(404).json({ error: 'Participant not found' }); return; }
+    if (p.status !== 'on_stage') { res.status(403).json({ error: 'Not on stage yet' }); return; }
+    const status = await proxySdp(`${MTX_URL}/stage/${encodeURIComponent(p.stream_key)}/${p.id}/whip`, req, res);
+    if (status < 300) {
+      await pool.query('UPDATE stage_participants SET publishing = true WHERE id = $1', [p.id]);
+      await emitRoster(req.app, p.stream_key);
+    }
+  } catch {
+    if (!res.headersSent) res.status(502).json({ error: 'MediaMTX unreachable' });
+  }
+});
+
+// Guest panel playback: same paywall as the main stream.
+router.post('/whep-stage/:participantId', optionalAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const p = await stageParticipant(req.params.participantId);
+    if (!p || p.status !== 'on_stage') { res.status(404).json({ error: 'Not on stage' }); return; }
+    const access = await liveAccess(p.stream_key, req.user?.id ?? null);
+    if (!access.hasAccess) { res.status(402).json({ error: 'Subscription required', required: access.required }); return; }
+    await proxySdp(`${MTX_URL}/stage/${encodeURIComponent(p.stream_key)}/${p.id}/whep`, req, res);
+  } catch {
+    if (!res.headersSent) res.status(502).json({ error: 'MediaMTX unreachable' });
   }
 });
 

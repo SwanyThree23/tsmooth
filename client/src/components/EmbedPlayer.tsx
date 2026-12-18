@@ -2,8 +2,10 @@ import { useState, useEffect, useRef } from 'react';
 import { useParams } from 'react-router-dom';
 import { socketService } from '../services/socket';
 import { connectWhep, WhepError } from '../services/whep';
+import { StageView } from './seewhy/stage/StageView';
+import { useStageRoster } from './seewhy/stage/useStageRoom';
 
-type PlayerState = 'checking' | 'connecting' | 'playing' | 'locked' | 'offline';
+type PlayerState = 'checking' | 'connecting' | 'playing' | 'stage' | 'locked' | 'offline';
 const TIER_LABEL: Record<string, string> = { fan: 'Fan · $5/mo', supporter: 'Supporter · $10/mo', rideordie: 'Ride or Die · $20/mo' };
 
 interface ChatMsg { id: number; name: string; text: string; }
@@ -19,6 +21,9 @@ export default function EmbedPlayer() {
   const [player, setPlayer] = useState<PlayerState>('checking');
   const [lock, setLock] = useState<{ required: string; creatorName: string | null } | null>(null);
   const [muted, setMuted] = useState(true);
+  const { roster } = useStageRoster(streamKey);
+  // With guests on stage, the unified grid carries the host too, so the single-video connection is skipped.
+  const hasGuests = roster.onStage.some(m => m.publishing);
 
   useEffect(() => {
     if (!streamKey) return;
@@ -42,6 +47,7 @@ export default function EmbedPlayer() {
         if (!r.ok) { setPlayer('offline'); scheduleRetry(); return; }
         const { data } = await r.json() as { data: { required: string; hasAccess: boolean; creatorName: string | null } };
         if (!data.hasAccess) { setLock({ required: data.required, creatorName: data.creatorName }); setPlayer('locked'); return; }
+        if (hasGuests) { setPlayer('stage'); return; }
         setPlayer('connecting');
         const conn = await connectWhep(streamKey!);
         if (cancelled) { conn.pc.close(); return; }
@@ -71,7 +77,7 @@ export default function EmbedPlayer() {
       if (retry) clearTimeout(retry);
       pc?.close();
     };
-  }, [streamKey]);
+  }, [streamKey, hasGuests]);
 
   // Socket.io: join stream room, receive real viewer count + chat
   useEffect(() => {
@@ -133,7 +139,7 @@ export default function EmbedPlayer() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', background: '#000', color: '#fff', fontFamily: 'system-ui, sans-serif' }}>
       {/* Video area */}
-      <div style={{ position: 'relative', aspectRatio: '16/9', background: '#111', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+      <div style={{ position: 'relative', aspectRatio: player === 'stage' ? undefined : '16/9', background: '#111', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, maxHeight: player === 'stage' ? '78vh' : undefined, overflowY: player === 'stage' ? 'auto' : undefined }}>
         <video
           ref={videoRef}
           autoPlay
@@ -141,7 +147,12 @@ export default function EmbedPlayer() {
           muted={muted}
           style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain', background: '#000', display: player === 'playing' ? 'block' : 'none' }}
         />
-        {player !== 'playing' && (
+        {player === 'stage' && streamKey && (
+          <div style={{ width: '100%', padding: 4, background: '#000' }}>
+            <StageView streamKey={streamKey} roster={roster} muted={muted} />
+          </div>
+        )}
+        {player !== 'playing' && player !== 'stage' && (
           <div style={{ textAlign: 'center', color: '#9ca3af', padding: 20 }}>
             {player === 'locked' ? (
               <>
@@ -170,16 +181,16 @@ export default function EmbedPlayer() {
             )}
           </div>
         )}
-        {player === 'playing' && muted && (
+        {(player === 'playing' || player === 'stage') && muted && (
           <button
             onClick={() => { setMuted(false); videoRef.current?.play().catch(() => {}); }}
-            style={{ position: 'absolute', bottom: 10, left: 10, background: 'rgba(0,0,0,.7)', border: '1px solid rgba(255,255,255,.25)', color: '#fff', borderRadius: 5, padding: '4px 10px', fontSize: 11, cursor: 'pointer' }}
+            style={{ position: 'absolute', bottom: 10, left: '50%', transform: 'translateX(-50%)', zIndex: 2, background: 'rgba(0,0,0,.7)', border: '1px solid rgba(255,255,255,.25)', color: '#fff', borderRadius: 5, padding: '4px 10px', fontSize: 11, cursor: 'pointer' }}
           >
             🔇 Tap to unmute
           </button>
         )}
-        {player === 'playing' && (
-          <div style={{ position: 'absolute', top: 10, left: 10, background: '#dc2626', borderRadius: 5, padding: '3px 8px', fontSize: 11, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
+        {(player === 'playing' || player === 'stage') && (
+          <div style={{ position: 'absolute', top: 10, left: 10, zIndex: 2, background: '#dc2626', borderRadius: 5, padding: '3px 8px', fontSize: 11, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
             <div style={{ width: 6, height: 6, borderRadius: '50%', background: '#fff', animation: 'pulse 1.5s ease infinite' }} />
             LIVE
           </div>
