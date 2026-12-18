@@ -183,6 +183,11 @@ io.on('connection', (socket) => {
   socket.on('twist:launch', async (data: { roomId?: string; poll?: unknown }) => {
     if (data.roomId && await canHost(authedUser(), data.roomId)) socket.to(data.roomId).emit('twist:launch', { poll: data.poll });
   });
+  socket.on('twist:close', async (data: { roomId?: string; winnerIndex?: number }) => {
+    if (data.roomId && Number.isInteger(data.winnerIndex) && await canHost(authedUser(), data.roomId)) {
+      socket.to(data.roomId).emit('twist:close', { winnerIndex: data.winnerIndex });
+    }
+  });
   socket.on('twist:vote', (data: { roomId?: string; optionIndex?: number }) => {
     if (data.roomId) socket.to(data.roomId).emit('twist:vote', { optionIndex: data.optionIndex });
   });

@@ -3,6 +3,7 @@ import { C, DASHBOARD_CSS } from './design';
 import { WorkspaceProvider, useWorkspace, Workspace, workspaceApi } from '../../context/WorkspaceContext';
 import { socketService } from '../../services/socket';
 import { connectWhep } from '../../services/whep';
+import { streamLinks } from '../../services/streamKey';
 
 // ── Helpers ─────────────────────────────────────────────
 
@@ -1414,7 +1415,8 @@ function HealthCard({ live, startedAt, streamKey }: { live: boolean; startedAt: 
     : '—';
 
   const ingestUrl = streamKey ? 'rtmp://seewhylive.online/live' : null;
-  const whipUrl = streamKey ? `https://seewhylive.online/api/whip/${streamKey}` : null;
+  const whipUrl = streamKey ? `${window.location.origin}/api/whip/${streamKey}` : null;
+  const links = streamKey ? streamLinks(streamKey) : null;
 
   return (
     <div style={moduleCard}>
@@ -1440,6 +1442,18 @@ function HealthCard({ live, startedAt, streamKey }: { live: boolean; startedAt: 
             <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: C.amber, wordBreak: 'break-all' })}>{whipUrl}</div>
           </div>
         )}
+        {links && [
+          { label: 'WATCH LINK', value: links.watchUrl, color: C.emerald },
+          { label: 'WHEP PLAYBACK', value: links.whepUrl, color: C.sky },
+        ].map(l => (
+          <div key={l.label} style={s({ background: C.bg3, borderRadius: 5, padding: '6px 8px', display: 'flex', flexDirection: 'column', gap: 4 })}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <span style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 8, color: C.muted, letterSpacing: '0.08em', flex: 1 })}>{l.label}</span>
+              <button onClick={() => copyUrl(l.value)} style={{ fontFamily: 'IBM Plex Mono,monospace', fontSize: 7, padding: '1px 5px', borderRadius: 3, border: `1px solid ${C.border}`, background: 'transparent', color: copiedUrl === l.value ? C.emerald : C.muted, cursor: 'pointer' }}>{copiedUrl === l.value ? '✓' : '📋'}</button>
+            </div>
+            <div style={s({ fontFamily: 'IBM Plex Mono,monospace', fontSize: 9, color: l.color, wordBreak: 'break-all' })}>{l.value}</div>
+          </div>
+        ))}
       </div>
     </div>
   );
