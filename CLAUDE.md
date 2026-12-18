@@ -46,6 +46,7 @@ AWS_S3_BUCKET=
 
 ## Database migrations (run on VPS in order)
 ```bash
+psql $DATABASE_URL -f server/migrations/000_prisma_base.sql
 psql $DATABASE_URL -f server/migrations/001_ingest_state.sql
 psql $DATABASE_URL -f server/migrations/003_recordings_stage.sql
 psql $DATABASE_URL -f server/migrations/004_destinations.sql
@@ -70,6 +71,7 @@ psql $DATABASE_URL -f server/migrations/026_publish_secret.sql
 psql $DATABASE_URL -f server/migrations/027_stage_media.sql
 ```
 User IDs are Prisma cuid strings (`"User".id`), so every user reference column is TEXT. There is no `users` table.
+`scripts/deploy.sh` runs every `server/migrations/0*.sql` on each deploy (all are safe to re-run) and stops before reloading if one fails. Prisma's tables come from `000_prisma_base.sql`; never run `prisma db push` against the real DB — it drops every table the SQL migrations own.
 
 ## Platform tiers
 
